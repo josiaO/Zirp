@@ -245,6 +245,44 @@ def _read_confidence(capture: dict | None, native: dict) -> float | None:
     return None
 
 
+def _trace_calibration_check(camera, capture, verdict) -> None:
+    """The last calibration check before a read is stored, as a trace record.
+
+    Refusals were logged; accepted reads left no trace of where the plate was
+    or which rules passed, so a read stored outside the zone could not be
+    explained afterwards. Never raises.
+    """
+    try:
+        from app.core import latency_trace
+        from app.services import capture_calibration as _calibration
+
+        config = _calibration.for_camera(int(camera.id))
+        record = {"camera": int(camera.id), "visit_id": str((capture or {}).get("visit_id") or "") or None,
+                  "source": str((capture or {}).get("source") or "") or None,
+                  "snap_type": (capture or {}).get("snap_type"),
+                  "calibration_version": config.get("version") if config.get("enabled") else None}
+        if verdict is None:
+            latency_trace.emit("capture.calibration_check", verdict="uncalibrated", **record)
+            return
+        box = verdict.box or {}
+        place = {}
+        try:
+            w, h = float(box.get("image_width") or 0), float(box.get("image_height") or 0)
+            if w > 0 and h > 0:
+                place = {"cx": round((float(box["x1"]) + float(box["x2"])) / 2 / w, 4),
+                         "cy": round((float(box["y1"]) + float(box["y2"])) / 2 / h, 4)}
+        except (KeyError, TypeError, ValueError):
+            place = {}
+        latency_trace.emit(
+            "capture.calibration_check", verdict="stored" if verdict.eligible else "refused",
+            reasons=list(verdict.reasons) or None, advisory=list(verdict.advisory) or None,
+            in_zone=verdict.in_zone, past_line=verdict.past_line, place=place or None,
+            plate_w_px=round(verdict.width_px), **record,
+        )
+    except Exception:
+        pass
+
+
 def persist_event(
     db: Session,
     camera: Camera,
@@ -345,6 +383,7 @@ def persist_event(
         verdict = _calibration.check_capture(int(camera.id), box, jpeg,
                                              plate=_read_plate(capture, _native_read),
                                              plate_confidence=_read_confidence(capture, _native_read))
+        _trace_calibration_check(camera, capture, verdict)
         if verdict is not None and not verdict.eligible:
             _calibration.note_rejected(
                 int(camera.id), plate=str(_native_read.get("plate") or (capture or {}).get("plate") or ""),
