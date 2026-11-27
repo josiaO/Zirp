@@ -155,8 +155,9 @@ def recognize_arrival_bytes(
         confidence=float(best_box.get("confidence") or 0),
     )
     persist = bool(save_evidence if save_evidence is not None else getattr(settings, "alpr_save_debug_frames", False))
+    rejected: list = []
     try:
-        hits = _hits_from_detections(engine, bgr, [detection], save_crops=persist)
+        hits = _hits_from_detections(engine, bgr, [detection], save_crops=persist, rejected=rejected)
     except Exception as exc:
         from app.services.redaction import redact_text
         return {"ok": False, "backend": "fastalpr", "pipeline": "arrival_crop_ocr", "plates": [],
@@ -171,6 +172,7 @@ def recognize_arrival_bytes(
         "count": len(plates),
         "best": best.as_dict() if best else None,
         "detail": "plate cropped, then read" if best else "plate crop was not readable",
+        "ocr_rejected": rejected or None,
         "latency_ms": round((time.monotonic() - started) * 1000, 1),
         "detector_ms": meta.get("detector_ms"),
     }

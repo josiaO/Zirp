@@ -493,6 +493,7 @@ def _trace_read(camera: Camera, jpeg: bytes, native: dict, info: dict, result, s
             detector_ms=result.get("detector_ms"), crop_ms=timings.get("crop_ms"), ocr_ms=timings.get("ocr_ms"),
             pipeline=result.get("pipeline"), total_ms=round((time.perf_counter() - started) * 1000, 1),
             detail=str(result.get("detail") or result.get("error") or "")[:120] or None,
+            ocr_rejected=result.get("ocr_rejected") or None,
             calibration_version=config.get("version") if config.get("enabled") else None,
             rules={k: enforce.get(k) for k in ("zone", "zone_before", "zone_after", "start_line", "end_line")}
             if config.get("enabled") else None,

@@ -229,6 +229,27 @@ class PlateFusionTests(unittest.TestCase):
         hits = _hits_from_detections(engine, frame, [ghost, zc, real])
         self.assertEqual([hit.plate_normalized for hit in hits], ["T366ECR"])
 
+    def test_a_refused_ocr_read_says_what_it_saw_and_why(self):
+        """'plate crop was not readable' alone could not tell a dirty plate
+        from a foreign one: the read trace now carries the refused text."""
+        import numpy as np
+        from types import SimpleNamespace
+        from app.services.alpr import _hits_from_detections
+
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+        real = SimpleNamespace(bounding_box=SimpleNamespace(x1=300, y1=220, x2=460, y2=265), confidence=0.9)
+
+        class FakeOcr:
+            def predict(self, crop):
+                return SimpleNamespace(text="T1", confidence=0.91)
+
+        rejected = []
+        hits = _hits_from_detections(SimpleNamespace(ocr=FakeOcr()), frame, [real], rejected=rejected)
+        self.assertEqual(hits, [])
+        self.assertEqual(len(rejected), 1)
+        self.assertEqual(rejected[0]["text"], "T1")
+        self.assertEqual(rejected[0]["why"], "too few characters")
+
     def test_a_bad_perspective_warp_falls_back_to_the_plain_crop(self):
         """SITE-PC01: the warp turned clear plates (T610EMG, STL6502) into an
         empty OCR view while the plain padded crop read them at 0.999."""

@@ -69,6 +69,10 @@ def report(folder: str, start: float, end: float) -> str:
         reasons = collections.Counter(reason for r in rows for reason in (r.get("refused_reasons") or []))
         if reasons:
             lines.append("  refused because: " + ", ".join(f"{k} {v}" for k, v in reasons.most_common(5)))
+        unreadable = collections.Counter(
+            str(seen.get("why")).split(" < ")[0] for r in rows for seen in (r.get("ocr_rejected") or []))
+        if unreadable:
+            lines.append("  plate box found, OCR text refused: " + ", ".join(f"{k} {v}" for k, v in unreadable.most_common(5)))
         stored_out = [c for c in checks.get(camera, []) if c.get("verdict") == "stored" and c.get("in_zone") is False]
         verdicts = collections.Counter(c.get("verdict") for c in checks.get(camera, []))
         if verdicts:

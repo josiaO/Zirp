@@ -123,26 +123,31 @@ def plate_box_ok(bbox, image_width: int, image_height: int) -> bool:
     aspect = width / float(height)
     return MIN_PLATE_ASPECT <= aspect <= MAX_PLATE_ASPECT
 
-def accept_ocr_plate(text: str, confidence: float, *, bbox=None, image_size: tuple[int, int] | None = None) -> bool:
-    """Do not invent a plate from an empty scene or a non-plate crop."""
+def ocr_plate_refusal(text: str, confidence: float, *, bbox=None, image_size: tuple[int, int] | None = None) -> str:
+    """Why an OCR result is not taken as a plate; empty when it is."""
     plate = normalize_plate(clean_ocr_text(text))
     if len(plate) < MIN_PLATE_CHARS:
-        return False
+        return "too few characters"
     if is_empty_scene_ocr(plate, confidence=confidence):
-        return False
+        return "empty-scene text"
     # The site's plate rule from the screen, not zirp.env's install default.
     assessed = assess_plate(plate, _site_plate_validation() or "NONE", confidence=confidence)
     if not assessed.get("likely"):
-        return False
+        return "does not match the site's plate rule"
     floor = float(getattr(settings, "alpr_min_ocr_confidence", 0.40) or 0.40)
     if plate_shape_score(plate) >= 2:
         floor = min(floor, float(getattr(settings, "alpr_min_ocr_confidence_shaped", 0.28) or 0.28))
     if float(confidence or 0) < floor:
-        return False
+        return f"OCR confidence {float(confidence or 0):.2f} < {floor:.2f}"
     if bbox is not None and image_size:
         if not plate_box_ok(bbox, image_size[0], image_size[1]):
-            return False
-    return True
+            return "box is not plate-shaped"
+    return ""
+
+
+def accept_ocr_plate(text: str, confidence: float, *, bbox=None, image_size: tuple[int, int] | None = None) -> bool:
+    """Do not invent a plate from an empty scene or a non-plate crop."""
+    return not ocr_plate_refusal(text, confidence, bbox=bbox, image_size=image_size)
 
 def _predict_crop_then_ocr(engine, bgr, *, save_crops: bool = False) -> list[PlateHit]:
     """Detect on the given frame, then OCR only the padded plate crop.
@@ -154,7 +159,10 @@ def _predict_crop_then_ocr(engine, bgr, *, save_crops: bool = False) -> list[Pla
     detections = engine.detector.predict(bgr)
     return _hits_from_detections(engine, bgr, detections, save_crops=save_crops)
 
-def _hits_from_detections(engine, bgr, detections, *, save_crops: bool = False) -> list[PlateHit]:
+def _hits_from_detections(engine, bgr, detections, *, save_crops: bool = False,
+                          rejected: list | None = None) -> list[PlateHit]:
+    """OCR each plate box. ``rejected`` (optional) collects what OCR saw on
+    boxes that gave no plate, and why, for the read trace."""
     hits: list[PlateHit] = []
     image_w = int(bgr.shape[1])
     image_h = int(bgr.shape[0])
@@ -220,7 +228,11 @@ def _hits_from_detections(engine, bgr, detections, *, save_crops: bool = False) 
                     break
         ocr_finished = time.monotonic()
         raw_conf = max(0.0, min(float(conf or 0), 1.0))
-        if not accept_ocr_plate(plate, raw_conf, bbox=bbox, image_size=(image_w, image_h)):
+        refusal = ocr_plate_refusal(plate, raw_conf, bbox=bbox, image_size=(image_w, image_h))
+        if refusal:
+            if rejected is not None:
+                rejected.append({"text": normalize_plate(clean_ocr_text(plate))[:16], "confidence": round(raw_conf, 3),
+                                 "why": refusal, "low_light": bool(low_light)})
             continue
         box = bbox_dict(bbox) or {}
         box["image_width"] = image_w
