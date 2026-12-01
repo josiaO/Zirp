@@ -25,6 +25,9 @@ def modules_for_route(path: str) -> tuple[str, ...]:
             return ("payments.core", "payments.public_web")
         if parts[1] == "webhooks":
             return ("payments.core",)
+    if root in {"kiosk", "kiosk-cash"}:
+        # Android cash kiosks and their supervisor screens.
+        return ("payments.core", "payments.kiosk")
     if root in {"sessions", "sim"}:
         if parts[-1] == "pay":
             return ("parking.sessions", "payments.core", "payments.kiosk")

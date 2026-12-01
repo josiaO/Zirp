@@ -105,3 +105,23 @@ class PaymentTransaction(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
     extra: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
+
+class CashBoxCollection(Base):
+    """One count of a kiosk's cash box, compared with what the ledger says went in.
+
+    ``ledger_amount`` is the face value of every note the device reported since
+    the previous count; ``change_due`` is what the attendant should have paid
+    out of their float over the same period.
+    """
+    __tablename__ = "cash_box_collections"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kiosk_device_id: Mapped[int] = mapped_column(ForeignKey("kiosk_devices.id"), index=True)
+    period_start: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
+    counted_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow, index=True)
+    counted_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    ledger_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    change_due: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    notes_count: Mapped[int] = mapped_column(Integer, default=0)
+    currency: Mapped[str] = mapped_column(String(8), default="TZS")
+    counted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    note: Mapped[str] = mapped_column(String(400), default="")

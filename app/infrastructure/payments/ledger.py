@@ -195,8 +195,14 @@ def record_succeeded_payment(
     intent: PaymentIntent | None = None,
     provider_transaction_id: str | None = None,
     extra: dict | None = None,
+    settle_intent: bool = True,
 ) -> dict:
     """Write an immutable SUCCEEDED transaction and recompute session paid state.
+
+    ``settle_intent=False`` credits the transaction but leaves the linked
+    intent's status alone: a kiosk cash operation is one intent that collects
+    several notes, and it closes when the kiosk completes it, not on the first
+    note.
 
     Call this only after a kiosk operator confirms cash/local payment, or after
     a verified provider webhook. Do not call from a public browser POST.
@@ -216,7 +222,7 @@ def record_succeeded_payment(
             select(PaymentTransaction).where(PaymentTransaction.provider_transaction_id == provider_transaction_id)
         )
     if existing is not None:
-        if intent is not None and intent.status != SUCCEEDED:
+        if settle_intent and intent is not None and intent.status != SUCCEEDED:
             intent.status = SUCCEEDED
         apply_session_payment_state(db, row)
         db.commit()
@@ -237,7 +243,7 @@ def record_succeeded_payment(
             extra={"source": "ledger"},
         )
         db.add(intent)
-    else:
+    elif settle_intent:
         intent.status = SUCCEEDED
     try:
         db.flush()
@@ -259,7 +265,7 @@ def record_succeeded_payment(
         if fresh_row is None:
             raise RuntimeError("Payment session disappeared while resolving a duplicate transaction")
         fresh_intent = db.get(PaymentIntent, existing.intent_id) if existing.intent_id else None
-        if fresh_intent is not None and fresh_intent.status != SUCCEEDED:
+        if settle_intent and fresh_intent is not None and fresh_intent.status != SUCCEEDED:
             fresh_intent.status = SUCCEEDED
         apply_session_payment_state(db, fresh_row)
         db.commit()
@@ -302,7 +308,7 @@ def record_succeeded_payment(
         if fresh_row is None:
             raise RuntimeError("Payment session disappeared while resolving a duplicate transaction")
         fresh_intent = db.get(PaymentIntent, existing.intent_id) if existing.intent_id else None
-        if fresh_intent is not None and fresh_intent.status != SUCCEEDED:
+        if settle_intent and fresh_intent is not None and fresh_intent.status != SUCCEEDED:
             fresh_intent.status = SUCCEEDED
         apply_session_payment_state(db, fresh_row)
         db.commit()

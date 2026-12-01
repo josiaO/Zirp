@@ -61,8 +61,14 @@ async def pay_public_session(
     amount: float | None = None,
     operator_id: int | None = None,
     audience: str = "driver",
+    request_id: str | None = None,
 ) -> dict:
     """Settle via simulated mobile or kiosk ledger path.
+
+    Cash: ``amount`` is what the operator received. The visit is credited at
+    most what it owes and the rest is reported as ``change_due`` (and kept on
+    the ledger row), so the books never show less than was taken.
+    ``request_id`` makes a retried partial payment the same payment.
 
     Real mobile-money aggregators must replace SimulatedPaymentProvider with a
     webhook that calls record_succeeded_payment only after verification.
@@ -78,11 +84,11 @@ async def pay_public_session(
         return {"ok": True, "already_paid": True, **public_session_payload(db, row, audience=audience)}
 
     method = (method or "MOBILE_SIMULATED").strip().upper()
-    pay_amount = float(amount) if amount is not None else remaining
-    if pay_amount <= 0:
+    tendered = float(amount) if amount is not None else remaining
+    if tendered <= 0:
         raise ValueError("Nothing to pay")
-    if pay_amount > remaining + 0.01:
-        pay_amount = remaining
+    pay_amount = min(tendered, remaining)
+    change_due = round(max(0.0, tendered - pay_amount), 2)
 
     if method in {"MOBILE_SIMULATED", "MOBILE_MONEY", "SIMULATED", "CARD_SIMULATED"}:
         from app.config import settings
@@ -121,6 +127,8 @@ async def pay_public_session(
     if method in {"KIOSK_CASH", "CASH", "KIOSK"}:
         if operator_id is None:
             raise PermissionError("Kiosk cash requires a signed-in operator")
+        key = (f"session:{int(row.id)}:cash:req:{request_id}" if request_id
+               else cash_settlement_key(row.id, paid, pay_amount))
         recorded = record_succeeded_payment(
             db,
             row,
@@ -128,12 +136,15 @@ async def pay_public_session(
             method="KIOSK_CASH",
             provider_id="kiosk_manual",
             operator_id=operator_id,
-            idempotency_key=cash_settlement_key(row.id, paid, pay_amount),
+            idempotency_key=key,
+            extra={"tendered": tendered, "change_due": change_due},
         )
+        txn = recorded["transaction"]
         return {
             "ok": True,
             "method": "KIOSK_CASH",
-            "transaction": transaction_dict(recorded["transaction"]),
+            "transaction": transaction_dict(txn),
+            "change_due": float((txn.extra or {}).get("change_due") or 0),
             "duplicate": recorded["duplicate"],
             **public_session_payload(db, recorded["session"], audience=audience),
         }

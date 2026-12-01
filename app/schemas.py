@@ -225,6 +225,10 @@ class SimExitRequest(BaseModel):
 class PaymentConfirm(BaseModel):
     method: str = "KIOSK_CASH"
     amount: float | None = None
+    # A client-generated id for this one payment. With it, a retry after a lost
+    # response is recognised as the same payment even when a partial amount
+    # already changed the balance.
+    request_id: str | None = Field(default=None, min_length=8, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class ExitQrScanRequest(BaseModel):

@@ -665,7 +665,7 @@ async def kiosk_receipt_pay(
     try:
         result = await pay_public_session(
             db, row, method=_rt._operator_payment_method(payload.method), amount=payload.amount, operator_id=user.id,
-            audience="operator",
+            audience="operator", request_id=payload.request_id,
         )
     except PermissionError as exc:
         raise HTTPException(403, str(exc))
@@ -762,7 +762,7 @@ def session_near_matches(plate: str = "", db: Session = Depends(get_db), _: User
     return near_matches(db, plate)
 
 
-STAFF_PHOTO_PERMISSIONS = {"cameras.view", "kiosk.use", "sessions.view"}
+STAFF_PHOTO_PERMISSIONS = {"cameras.view", "kiosk.use", "kiosk.lookup", "sessions.view"}
 
 
 def _staff_may_see_photos(db: Session, request: Request | None) -> bool:

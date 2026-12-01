@@ -106,13 +106,17 @@ class Users(QWidget):
 class KioskDevicesBox(QGroupBox):
     """Enrol and revoke kiosk PCs (revocable device credentials, Phase 2.3)."""
 
+    KIND_CHOICES={"Desktop kiosk (a person confirms cash)": "DESKTOP",
+                  "Android cash kiosk (banknote validator)": "ANDROID_CASH"}
+    KIND_LABELS={"DESKTOP": "Desktop", "ANDROID_CASH": "Android cash"}
+
     def __init__(self):
         super().__init__("Kiosk devices")
         l=QVBoxLayout(self)
         note=QLabel("A kiosk PC signs in with its own device credential and stays signed in through a shift. "
                     "Revoke a lost or replaced kiosk here; it is signed out at once.")
         note.setWordWrap(True); note.setObjectName("muted"); l.addWidget(note)
-        self.table=QTableWidget(0,5); self.table.setHorizontalHeaderLabels(["Device id","Name","Status","Last seen","Created"])
+        self.table=QTableWidget(0,7); self.table.setHorizontalHeaderLabels(["Device id","Name","Kind","Status","Last seen","App version","Created"])
         configure_table(self.table); l.addWidget(self.table)
         row=QHBoxLayout()
         add=QPushButton("Enrol kiosk…"); add.clicked.connect(self.create_device)
@@ -133,8 +137,10 @@ class KioskDevicesBox(QGroupBox):
         self.rows=rows
         self.table.setRowCount(len(rows))
         for r,d in enumerate(rows):
-            values=[d.get("device_id"), d.get("name") or "—", d.get("status"),
-                    (d.get("last_seen_at") or "never").replace("T"," ")[:16], (d.get("created_at") or "").replace("T"," ")[:16]]
+            kind=self.KIND_LABELS.get(d.get("kind") or "DESKTOP", d.get("kind") or "—")
+            values=[d.get("device_id"), d.get("name") or "—", kind, d.get("status"),
+                    (d.get("last_seen_at") or "never").replace("T"," ")[:16], d.get("app_version") or "—",
+                    (d.get("created_at") or "").replace("T"," ")[:16]]
             for c,v in enumerate(values):
                 self.table.setItem(r,c,QTableWidgetItem(str(v)))
 
@@ -142,10 +148,15 @@ class KioskDevicesBox(QGroupBox):
         name, ok = QInputDialog.getText(self, "Enrol kiosk", "Kiosk name (for example 'Exit B kiosk'):")
         if not ok or not name.strip():
             return
+        choices=list(self.KIND_CHOICES)
+        label, ok = QInputDialog.getItem(self, "Enrol kiosk", "What kind of kiosk is it?", choices, 0, False)
+        if not ok:
+            return
+        kind=self.KIND_CHOICES.get(label, "DESKTOP")
         def done(created):
             self.refresh()
             self.show_credential(created or {})
-        run_task(self, lambda: api.post("/kiosk-devices", {"name": name.strip()}), done,
+        run_task(self, lambda: api.post("/kiosk-devices", {"name": name.strip(), "kind": kind}), done,
                  buttons=self.add_btn, busy_text="Enrolling…", title="Enrol kiosk")
 
     def show_credential(self, created):

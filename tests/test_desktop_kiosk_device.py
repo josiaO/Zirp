@@ -97,6 +97,7 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
     global _APP
     _APP = QApplication.instance() or QApplication([])  # keep a reference: a freed app crashes Qt
     calls = []
+    payloads = []
     devices = [{"id": 1, "device_id": "kiosk-1", "name": "Exit B", "status": "ACTIVE",
                 "last_seen_at": None, "created_at": "2026-11-15T08:00:00"}]
 
@@ -107,6 +108,8 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
 
         def post(self, path, payload=None):
             calls.append(("POST", path))
+            if path == "/kiosk-devices":
+                payloads.append(payload)
             return {**devices[0], "credential": "shown-once"}
 
         def can(self, permission):
@@ -120,6 +123,7 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
     # thread; the test drives it directly and inline.
     with patch.object(desktop, "api", FakeApi()), patch.object(desktop_common, "TASKS_INLINE", True), \
          patch.object(desktop.QInputDialog, "getText", new=lambda *_a, **_k: ("Exit B", True)), \
+         patch.object(desktop.QInputDialog, "getItem", new=lambda _p, _t, _l, items, *_a, **_k: (items[1], True)), \
          patch.object(desktop.KioskDevicesBox, "show_credential", new=lambda _self, created: shown.append(created["credential"])), \
          patch.object(desktop.QMessageBox, "question", new=lambda *_a, **_k: QMessageBox.Yes):
         box = desktop.KioskDevicesBox()
@@ -130,3 +134,4 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
         box.table.setCurrentCell(0, 0)
         box.revoke_device()
     assert ("POST", "/kiosk-devices") in calls and ("POST", "/kiosk-devices/1/revoke") in calls
+    assert payloads == [{"name": "Exit B", "kind": "ANDROID_CASH"}]
