@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/josiaO/ParkSystem/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/josiaO/ParkSystem?include_prereleases&label=download&color=1d3b8a"></a>
+  <a href="https://github.com/josiaO/Zirp/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/josiaO/Zirp?include_prereleases&label=download&color=1d3b8a"></a>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/runs%20on-Windows%2010%20%7C%2011-1d3b8a">
   <img alt="PostgreSQL" src="https://img.shields.io/badge/database-PostgreSQL-1d3b8a">
   <img alt="Payments" src="https://img.shields.io/badge/mobile%20money-ClickPesa-1d3b8a">
@@ -85,10 +85,10 @@ video, plate recognition and barrier in one table.
 ## Download and install
 
 1. Download **`Zirp-Setup-<version>.exe`** from the
-   [latest release](https://github.com/josiaO/ParkSystem/releases).
+   [latest release](https://github.com/josiaO/Zirp/releases).
 2. Check the download against the `.sha256` file from the same release:
    ```powershell
-   Get-FileHash .\Zirp-Setup-1.0.0-rc4.exe -Algorithm SHA256
+   Get-FileHash .\Zirp-Setup-<version>.exe -Algorithm SHA256
    ```
 3. Run it as administrator and pick the role of this computer.
 4. Open **Zirp** from the Start menu. The setup wizard connects the database
@@ -125,7 +125,7 @@ detailed version is in [docs/architecture.md](docs/architecture.md).
 | **Connect a camera**, fix a black picture, calibrate where cars are read | [Connecting cameras](docs/cameras.md) |
 | See how a car goes from camera picture to plate read to barrier, and why | [Recognition decision flow](docs/recognition-decision-flow.md) |
 | Wire barriers and ground loops, open a barrier by hand, set up owner alerts | [Barriers and loops](docs/gates-and-loops.md) · [loop board protocol](docs/loop-boards.md) |
-| Take cash, kiosk or mobile-money payments | [Payments](docs/payments.md) |
+| Take cash, kiosk or mobile-money payments | [Payments](docs/payments.md) · [Android cash kiosk](docs/architecture/android-kiosk-architecture.md) |
 | Manage company fleets, family cars and visitor passes | [Linked vehicles](docs/vehicle-groups.md) |
 | Set up PostgreSQL, back up, restore | [Database](docs/database.md) |
 | Check services, read logs, recover from failures | [Running a site](docs/operations.md) |
@@ -138,7 +138,7 @@ There's also a browsable version of these guides in [`docs-site/`](docs-site/)
 ## For developers
 
 ```bash
-git clone https://github.com/josiaO/ParkSystem.git && cd ParkSystem
+git clone https://github.com/josiaO/Zirp.git && cd Zirp
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
 pytest -q
@@ -156,14 +156,5 @@ portal/         Next.js back office and driver pay page
 tools/          camera lab, field tests, SDK host for QY/HVX cameras
 packaging/      Windows installer and zirpctl
 docs/           the guides linked above
-tests/          ~1,400 tests
+tests/          automated tests (pytest)
 ```
-
-## Status
-
-Zirp is running on a live site with four lane cameras. The current builds are
-release candidates. Before calling it 1.0 we still want installs on clean
-machines and a set of on-site hardware checks (camera cable pulls, barrier
-relay failure, a real power cut). See the
-[November 2026 audit](docs/audit-2026-11.md) for what's tested and what's
-still open.
