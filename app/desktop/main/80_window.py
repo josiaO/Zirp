@@ -78,6 +78,8 @@ class MainWindow(DesktopShell):
         worker=Worker(lambda: api.get("/health/live", timeout=3))
         worker.done.connect(lambda live: self._show_link(live, None))
         worker.failed.connect(lambda error: self._show_link(None, error))
+        # The worker deletes itself when done; drop the reference first.
+        worker.finished.connect(lambda: setattr(self, "_link_worker", None))
         self._link_worker=worker
         worker.start()
     def _show_link(self, live, error):
@@ -128,6 +130,7 @@ class MainWindow(DesktopShell):
         worker=Worker(lambda: api.get("/manual-opens?unacknowledged=true&limit=20", timeout=5))
         worker.done.connect(self._show_manual_opens)
         worker.failed.connect(lambda error: None)  # the link banner already reports outages
+        worker.finished.connect(lambda: setattr(self, "_manual_open_worker", None))
         self._manual_open_worker=worker
         worker.start()
     def _show_manual_opens(self, rows):

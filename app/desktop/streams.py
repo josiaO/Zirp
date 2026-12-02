@@ -34,6 +34,14 @@ class MjpegStream(QThread):
         # direct). Anything else, or any failure, uses the MJPEG relay, and
         # the relay hands back to the local host as soon as it is there again
         # (an SDK host restart used to leave the view on the relay for good).
+        try:
+            self._run_streams()
+        finally:
+            from .common import forget_foreign_thread
+
+            forget_foreign_thread()
+
+    def _run_streams(self):
         direct = getattr(self, "_run_from_local_host", None)
         while not self._stop:
             try:

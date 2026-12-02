@@ -20,7 +20,7 @@ def run_with_progress(text, fn):
     box.setMinimumWidth(380)
     outcome={}
     loop=QEventLoop()
-    worker=Worker(fn)
+    worker=Worker(fn, auto_delete=False)
     worker.done.connect(lambda value: outcome.update(value=value))
     worker.failed.connect(lambda _message: outcome.update(error=getattr(worker, "error", None) or RuntimeError(_message)))
     worker.finished.connect(loop.quit)

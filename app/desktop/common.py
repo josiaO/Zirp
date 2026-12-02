@@ -110,13 +110,38 @@ class Worker(QThread):
     """
     done=Signal(object)
     failed=Signal(str)
-    def __init__(self, fn):
+    def __init__(self, fn, *, auto_delete=True):
         super().__init__(); self.fn=fn; self.error=None
+        # Callers connect lambdas holding the worker to its own signals; Qt
+        # keeps those, so Python never frees a finished worker. Deleting the
+        # Qt object drops them. A caller that waits on the worker after it
+        # finishes passes auto_delete=False.
+        if auto_delete:
+            self.finished.connect(self.deleteLater)
     def run(self):
         try: self.done.emit(self.fn())
         except Exception as e:
             self.error=e
             self.failed.emit(friendly_error(e))
+        finally:
+            forget_foreign_thread()
+
+
+def forget_foreign_thread():
+    """Drop Python's record of this Qt thread before it exits.
+
+    Python 3.11 registers a ``threading._DummyThread`` the first time a thread
+    it did not start calls ``threading.current_thread()`` (every log line
+    does) and never removes it. Each record owns a lock, which on Windows is
+    a kernel semaphore. One new QThread per desktop request leaked about 16
+    semaphores a second: 571,000 handles and 3.2 GB after 22 hours.
+    """
+    import threading
+
+    ident = threading.get_ident()
+    if isinstance(threading._active.get(ident), threading._DummyThread):
+        with threading._active_limbo_lock:
+            threading._active.pop(ident, None)
 
 
 # Tests drive page methods without a running Qt event loop. With this set,
