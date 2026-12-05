@@ -73,8 +73,7 @@ class MainWindow(DesktopShell):
         # Render-only UI doubles have no base_url; never turn them into requests.
         if not hasattr(api, "base_url"):
             return
-        running=getattr(self._link_worker, "isRunning", None)
-        if callable(running) and running():
+        if worker_running(self._link_worker):
             return  # previous check still waiting; never stack requests
         worker=Worker(lambda: api.get("/health/live", timeout=3))
         worker.done.connect(lambda live: self._show_link(live, None))
@@ -125,8 +124,7 @@ class MainWindow(DesktopShell):
     def _poll_manual_opens(self):
         if self.manual_open_bar is None or not hasattr(api, "base_url"):
             return
-        running=getattr(self._manual_open_worker, "isRunning", None)
-        if callable(running) and running():
+        if worker_running(self._manual_open_worker):
             return
         worker=Worker(lambda: api.get("/manual-opens?unacknowledged=true&limit=20", timeout=5))
         worker.done.connect(self._show_manual_opens)
@@ -196,8 +194,7 @@ class MainWindow(DesktopShell):
     def _poll_kiosk_help(self):
         if self.kiosk_help_bar is None or not hasattr(api, "base_url"):
             return
-        running=getattr(self._kiosk_help_worker, "isRunning", None)
-        if callable(running) and running():
+        if worker_running(self._kiosk_help_worker):
             return
         worker=Worker(lambda: api.get("/kiosk-cash/help", timeout=5))
         worker.done.connect(self._show_kiosk_help)
@@ -248,21 +245,15 @@ class MainWindow(DesktopShell):
         help_timer=getattr(self, "_kiosk_help_timer", None)
         if help_timer is not None:
             help_timer.stop()
-        help_wait=getattr(getattr(self, "_kiosk_help_worker", None), "wait", None)
-        if callable(help_wait):
-            help_wait(4000)
+        wait_worker(getattr(self, "_kiosk_help_worker", None), 4000)
         timer=getattr(self, "_link_timer", None)
         if timer is not None:
             timer.stop()
         manual_timer=getattr(self, "_manual_open_timer", None)
         if manual_timer is not None:
             manual_timer.stop()
-        manual_wait=getattr(getattr(self, "_manual_open_worker", None), "wait", None)
-        if callable(manual_wait):
-            manual_wait(4000)
-        wait=getattr(getattr(self, "_link_worker", None), "wait", None)
-        if callable(wait):
-            wait(4000)
+        wait_worker(getattr(self, "_manual_open_worker", None), 4000)
+        wait_worker(getattr(self, "_link_worker", None), 4000)
         for page in self.pages:
             if page is None: continue
             fn=getattr(page, "shutdown", None)

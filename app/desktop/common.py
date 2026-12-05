@@ -127,6 +127,33 @@ class Worker(QThread):
             forget_foreign_thread()
 
 
+def worker_running(worker) -> bool:
+    """True while ``worker`` is still running; False once it finished or was deleted.
+
+    A Worker deletes itself when it finishes (see above). The "forget it on
+    finish" lambda callers connect does not always run first: on SERVER01
+    (5 Dec 2026) the next poll asked a deleted worker ``isRunning()`` and the
+    desktop closed with "Internal C++ object (Worker) already deleted".
+    """
+    if worker is None:
+        return False
+    try:
+        from shiboken6 import isValid
+
+        return bool(isValid(worker) and worker.isRunning())
+    except (RuntimeError, ImportError, AttributeError):
+        return False
+
+
+def wait_worker(worker, wait_ms: int) -> None:
+    """Wait for ``worker`` to finish, if it still exists and runs."""
+    if worker_running(worker):
+        try:
+            worker.wait(wait_ms)
+        except RuntimeError:
+            pass
+
+
 def forget_foreign_thread():
     """Drop Python's record of this Qt thread before it exits.
 
