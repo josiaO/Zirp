@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/scroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/surface">
+
+    <LinearLayout
+        android:id="@+id/form"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+            <ImageView android:layout_width="56dp" android:layout_height="56dp" android:importantForAccessibility="no" android:src="@mipmap/ic_launcher" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="16dp" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/setup_title" android:textColor="@color/ink" android:textSize="28sp" android:textStyle="bold" />
+                <TextView android:id="@+id/version" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/muted" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 1. Connect: the Zirp PC's address and a name; the PC approves it. No code to copy. -->
+        <LinearLayout style="@style/SetupCard">
+            <TextView style="@style/SetupHeading" android:text="@string/connect_title" />
+            <TextView style="@style/SetupLabel" android:text="@string/server_address" />
+            <EditText android:id="@+id/serverUrl" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/server_address_hint" android:inputType="textUri" />
+            <TextView style="@style/SetupLabel" android:text="@string/kiosk_name" />
+            <EditText android:id="@+id/kioskName" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/kiosk_name_hint" android:inputType="textCapWords" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <Button android:id="@+id/connect" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/connect" />
+                <Button android:id="@+id/cancelPairing" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/cancel_pairing" android:visibility="gone" />
+            </LinearLayout>
+            <TextView android:id="@+id/pairingStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="8dp" android:textSize="18sp" />
+            <TextView android:id="@+id/pairingCode" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:letterSpacing="0.3" android:textColor="@color/brand" android:textSize="56sp" android:textStyle="bold" android:visibility="gone" />
+
+            <!-- By hand, only if pairing is not possible. -->
+            <Button android:id="@+id/showAdvanced" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/show_advanced" />
+            <LinearLayout android:id="@+id/advanced" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                <TextView style="@style/SetupLabel" android:text="@string/device_id" />
+                <EditText android:id="@+id/deviceId" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textNoSuggestions" />
+                <TextView style="@style/SetupLabel" android:text="@string/credential" />
+                <EditText android:id="@+id/credential" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textPassword" />
+                <TextView style="@style/SetupLabel" android:text="@string/server_pin" />
+                <EditText android:id="@+id/serverPin" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textNoSuggestions" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 2. What the kiosk is for -->
+        <LinearLayout style="@style/SetupCard">
+            <TextView style="@style/SetupHeading" android:text="@string/usage_title" />
+            <RadioGroup android:id="@+id/usage" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <RadioButton android:id="@+id/usageCash" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/usage_cash" />
+                <RadioButton android:id="@+id/usageCheck" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/usage_check" />
+            </RadioGroup>
+            <TextView style="@style/SetupLabel" android:text="@string/pay_elsewhere_label" />
+            <EditText android:id="@+id/payElsewhere" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/pay_elsewhere" android:inputType="textCapSentences" />
+            <TextView style="@style/SetupLabel" android:text="@string/welcome_label" />
+            <EditText android:id="@+id/welcomeText" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/scan_prompt" android:inputType="textCapSentences" />
+            <CheckBox android:id="@+id/allowPlate" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/allow_plate" />
+            <CheckBox android:id="@+id/showPhotos" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/show_photos" />
+        </LinearLayout>
+
+        <!-- 3. Note reader -->
+        <LinearLayout style="@style/SetupCard">
+            <TextView style="@style/SetupHeading" android:text="@string/reader_title" />
+            <Spinner android:id="@+id/validatorType" android:layout_width="match_parent" android:layout_height="wrap_content" android:entries="@array/validator_types" />
+            <LinearLayout android:id="@+id/esspFields" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                <TextView style="@style/SetupLabel" android:text="@string/validator_port" />
+                <EditText android:id="@+id/validatorPort" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textNoSuggestions" />
+                <TextView style="@style/SetupLabel" android:text="@string/channels" />
+                <EditText android:id="@+id/channels" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textNoSuggestions" />
+                <TextView style="@style/SetupLabel" android:text="@string/validator_key" />
+                <EditText android:id="@+id/validatorKey" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textNoSuggestions" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 4. Receipt printer -->
+        <LinearLayout style="@style/SetupCard">
+            <TextView style="@style/SetupHeading" android:text="@string/printer_title" />
+            <Spinner android:id="@+id/printerType" android:layout_width="match_parent" android:layout_height="wrap_content" android:entries="@array/printer_types" />
+            <LinearLayout android:id="@+id/printerFields" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                <TextView android:id="@+id/printerPortLabel" style="@style/SetupLabel" android:text="@string/printer_port" />
+                <EditText android:id="@+id/printerPort" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textNoSuggestions" />
+                <LinearLayout android:id="@+id/printerBaudRow" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                    <TextView style="@style/SetupLabel" android:text="@string/printer_baud" />
+                    <EditText android:id="@+id/printerBaud" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="number" />
+                </LinearLayout>
+                <TextView style="@style/SetupLabel" android:text="@string/paper_width" />
+                <Spinner android:id="@+id/paperWidth" android:layout_width="match_parent" android:layout_height="wrap_content" android:entries="@array/paper_widths" />
+                <TextView style="@style/SetupLabel" android:text="@string/printer_cut" />
+                <Spinner android:id="@+id/printerCut" android:layout_width="match_parent" android:layout_height="wrap_content" android:entries="@array/printer_cuts" />
+                <TextView style="@style/SetupLabel" android:text="@string/printer_feed" />
+                <EditText android:id="@+id/printerFeed" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="number" />
+                <TextView style="@style/SetupLabel" android:text="@string/receipt_header" />
+                <EditText android:id="@+id/receiptHeader" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textMultiLine|textCapSentences" android:minLines="2" />
+                <TextView style="@style/SetupLabel" android:text="@string/receipt_footer" />
+                <EditText android:id="@+id/receiptFooter" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textMultiLine|textCapSentences" android:minLines="2" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <Button android:id="@+id/testPrint" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/test_print" />
+                <Button android:id="@+id/listUsb" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/list_usb" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 5. Ticket scanner -->
+        <LinearLayout style="@style/SetupCard">
+            <TextView style="@style/SetupHeading" android:text="@string/scanner_title" />
+            <Spinner android:id="@+id/scannerType" android:layout_width="match_parent" android:layout_height="wrap_content" android:entries="@array/scanner_types" />
+            <LinearLayout android:id="@+id/scannerFields" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                <TextView style="@style/SetupLabel" android:text="@string/scanner_port" />
+                <EditText android:id="@+id/scannerPort" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textNoSuggestions" />
+                <TextView style="@style/SetupLabel" android:text="@string/scanner_baud" />
+                <EditText android:id="@+id/scannerBaud" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="number" />
+            </LinearLayout>
+            <TextView style="@style/SetupLabel" android:text="@string/camera_facing" />
+            <RadioGroup android:id="@+id/cameraFacing" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <RadioButton android:id="@+id/cameraFront" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/camera_front" />
+                <RadioButton android:id="@+id/cameraBack" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/camera_back" />
+            </RadioGroup>
+        </LinearLayout>
+
+        <!-- 6. Voice and sounds -->
+        <LinearLayout style="@style/SetupCard">
+            <TextView style="@style/SetupHeading" android:text="@string/voice_title" />
+            <CheckBox android:id="@+id/voiceEnabled" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/voice_enabled" />
+            <CheckBox android:id="@+id/soundsEnabled" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/sounds_enabled" />
+            <TextView android:id="@+id/volumeLabel" style="@style/SetupLabel" />
+            <SeekBar android:id="@+id/volume" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="100" />
+            <TextView android:id="@+id/speechRateLabel" style="@style/SetupLabel" />
+            <SeekBar android:id="@+id/speechRate" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="100" />
+            <TextView android:id="@+id/voiceStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="8dp" android:textColor="@color/muted" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <Button android:id="@+id/testVoice" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/test_voice" />
+                <Button android:id="@+id/voicePrompts" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/voice_prompts" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 7. Help button -->
+        <LinearLayout style="@style/SetupCard">
+            <TextView style="@style/SetupHeading" android:text="@string/help_setup_title" />
+            <CheckBox android:id="@+id/helpEnabled" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/help_enabled" />
+            <CheckBox android:id="@+id/helpPhoto" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/help_photo" />
+            <CheckBox android:id="@+id/helpVoice" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/help_voice" />
+            <TextView android:id="@+id/permissionStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="8dp" android:textColor="@color/muted" />
+            <Button android:id="@+id/allowPermissions" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/allow_permissions" />
+        </LinearLayout>
+
+        <!-- 8. Language and setup PIN -->
+        <LinearLayout style="@style/SetupCard">
+            <TextView style="@style/SetupHeading" android:text="@string/language_pin_title" />
+            <TextView style="@style/SetupLabel" android:text="@string/driver_language" />
+            <RadioGroup android:id="@+id/language" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <RadioButton android:id="@+id/languageSite" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/language_site" />
+                <RadioButton android:id="@+id/languageEn" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/language_en" />
+                <RadioButton android:id="@+id/languageSw" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/language_sw" />
+            </RadioGroup>
+            <TextView style="@style/SetupLabel" android:text="@string/new_pin" android:textStyle="bold" />
+            <EditText android:id="@+id/newPin" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="numberPassword" android:maxLength="12" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingTop="16dp">
+            <Button android:id="@+id/save" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:backgroundTint="@color/brand" android:text="@string/save" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" />
+            <Button android:id="@+id/test" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:text="@string/test_connection" />
+        </LinearLayout>
+
+        <TextView android:id="@+id/result" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:paddingTop="16dp" android:textIsSelectable="true" />
+
+        <Button android:id="@+id/exitKiosk" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="@string/exit_kiosk" />
+    </LinearLayout>
+</ScrollView>

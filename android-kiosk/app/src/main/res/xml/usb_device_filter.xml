@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- FTDI (vendor 0x0403): the USB interface the existing kiosk app uses for the ITL validator. -->
+    <usb-device vendor-id="1027" />
+    <!-- Any USB printer (class 7): plugging the receipt printer in opens the kiosk and remembers the permission. -->
+    <usb-device class="7" />
+</resources>

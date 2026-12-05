@@ -103,3 +103,5 @@ TestingData/
 
 # Third-party binaries for the Windows installer build (camera SDK, ffmpeg, nssm, wheels, models). Not redistributable via git.
 packaging/thirdparty/
+docs/reverse-engineering/
+PAAP.apk

@@ -125,11 +125,98 @@ class KioskDevicesBox(QGroupBox):
         self.add_btn=add; self.revoke_btn=revoke; self.refresh_btn=refresh
         row.addWidget(add); row.addWidget(revoke); row.addWidget(refresh); row.addStretch(); l.addLayout(row)
         self.rows=[]
+        # Pairing: a cash kiosk asks from its setup screen; it is approved here. No code to copy.
+        self.pair_hint=QLabel("To add a cash kiosk: on the kiosk, long-press the top bar, type this PC's address and "
+                              "a name, and press Connect. It then appears here to approve.")
+        self.pair_hint.setWordWrap(True); self.pair_hint.setObjectName("muted"); l.addWidget(self.pair_hint)
+        self.pair_title=QLabel("<b>Kiosks waiting for approval</b> — approve only when the number matches the kiosk screen.")
+        self.pair_title.setWordWrap(True); l.addWidget(self.pair_title)
+        self.pair_table=QTableWidget(0,5); self.pair_table.setHorizontalHeaderLabels(["Kiosk name","Number on screen","Kiosk address","Asked at","Status"])
+        configure_table(self.pair_table); self.pair_table.setMaximumHeight(150); l.addWidget(self.pair_table)
+        pair_row=QHBoxLayout()
+        self.approve_btn=QPushButton("Approve"); self.approve_btn.clicked.connect(self.approve_pairing)
+        self.reject_btn=QPushButton("Reject"); self.reject_btn.clicked.connect(self.reject_pairing)
+        pair_row.addWidget(self.approve_btn); pair_row.addWidget(self.reject_btn); pair_row.addStretch(); l.addLayout(pair_row)
+        self.pairing=[]; self._pair_busy=False
+        self._show_pairing({})
+        self.pair_timer=QTimer(self); self.pair_timer.setInterval(4000); self.pair_timer.timeout.connect(self.refresh_pairing)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.pair_timer.start()
+
+    def hideEvent(self, event):
+        self.pair_timer.stop()
+        super().hideEvent(event)
+
+    def refresh_pairing(self):
+        if self._pair_busy:
+            return
+        self._pair_busy=True
+        def done(data):
+            self._pair_busy=False
+            self._show_pairing(data)
+        def failed(_message, _exc):
+            self._pair_busy=False
+        run_task(self, lambda: api.get("/kiosk-cash/pairing"), done, on_error=failed)
+
+    def _show_pairing(self, data):
+        data=data if isinstance(data, dict) else {}
+        addresses=[a for a in (data.get("server_addresses") or []) if a]
+        if addresses:
+            self.pair_hint.setText("To add a cash kiosk: on the kiosk, long-press the top bar, type this PC's address "
+                                   f"({' or '.join(addresses)}) and a name, and press Connect. It then appears here to approve.")
+        before=len(self.pairing)
+        self.pairing=[r for r in (data.get("requests") or []) if isinstance(r, dict)]
+        self.pair_table.setRowCount(len(self.pairing))
+        for r,p in enumerate(self.pairing):
+            status="Waiting for you" if p.get("status")=="pending" else "Approved; the kiosk is collecting its key"
+            values=[p.get("name") or "—", p.get("code") or "—", p.get("address") or "—",
+                    (p.get("created_at") or "").replace("T"," ")[11:16], status]
+            for c,v in enumerate(values):
+                item=QTableWidgetItem(str(v))
+                if c==1:
+                    font=item.font(); font.setBold(True); font.setPointSize(font.pointSize()+4); item.setFont(font)
+                self.pair_table.setItem(r,c,item)
+        waiting=bool(self.pairing)
+        for w in (self.pair_title, self.pair_table, self.approve_btn, self.reject_btn):
+            w.setVisible(waiting)
+        if waiting and self.pair_table.currentRow()<0:
+            self.pair_table.setCurrentCell(0, 0)
+        if before and len(self.pairing)<before:
+            self.refresh()      # a kiosk just collected its key: show it in the device list
+
+    def _selected_pairing(self):
+        row=self.pair_table.currentRow()
+        if row<0 or row>=len(self.pairing):
+            QMessageBox.information(self, "Kiosk pairing", "Select a waiting kiosk first."); return None
+        return self.pairing[row]
+
+    def approve_pairing(self):
+        p=self._selected_pairing()
+        if not p: return
+        if p.get("status")!="pending":
+            QMessageBox.information(self, "Kiosk pairing", "This kiosk is already approved; it finishes by itself."); return
+        if QMessageBox.question(self, "Approve kiosk",
+                                f"Does the kiosk screen show the number {p.get('code')}?\n\n"
+                                f"Approve \"{p.get('name')}\" ({p.get('address') or 'unknown address'}) as a cash kiosk?") != QMessageBox.Yes:
+            return
+        rid=p['id']
+        run_task(self, lambda: api.post(f"/kiosk-cash/pairing/{rid}/approve", {}), lambda _r: (self.refresh(), self.refresh_pairing()),
+                 buttons=self.approve_btn, busy_text="Approving…", title="Approve kiosk")
+
+    def reject_pairing(self):
+        p=self._selected_pairing()
+        if not p: return
+        rid=p['id']
+        run_task(self, lambda: api.post(f"/kiosk-cash/pairing/{rid}/reject"), lambda _r: self.refresh_pairing(),
+                 buttons=self.reject_btn, busy_text="Rejecting…", title="Reject kiosk")
 
     def refresh(self):
         def failed(message, _exc):
             self.table.setRowCount(0); self.setTitle(f"Kiosk devices — {message}")
         run_task(self, lambda: api.get("/kiosk-devices"), self._fill, buttons=self.refresh_btn, busy_text="Refreshing…", on_error=failed)
+        self.refresh_pairing()
 
     def _fill(self, rows):
         rows=rows or []
@@ -167,8 +254,31 @@ class KioskDevicesBox(QGroupBox):
         info.setWordWrap(True); l.addWidget(info)
         text=QPlainTextEdit(f"Device id: {created.get('device_id')}\nCredential: {created.get('credential')}")
         text.setReadOnly(True); l.addWidget(text)
+        if created.get("kind")=="ANDROID_CASH":
+            self._android_enrolment(l, created, info)
         close=QPushButton("Done"); close.clicked.connect(d.accept); l.addWidget(close)
         d.exec()
+
+    def _android_enrolment(self, layout, created, info):
+        """By hand, when pairing is not possible: the values for the kiosk's Advanced setup fields."""
+        from urllib.parse import urlsplit
+        from app.services.kiosk_enrolment import kiosk_server_url, needs_lan_host
+        info.setText("Easier: pair from the kiosk instead (setup → Connect) and approve it in this list. "
+                     "By hand: on the kiosk open setup → Advanced, and enter the server address, device id and "
+                     "credential below. The credential is not shown again; revoke and enrol again if it is lost.")
+        tls=created.get("kiosk_tls")
+        host_row=QHBoxLayout(); host_row.addWidget(QLabel("Server address as the kiosk reaches it:"))
+        host=QLineEdit(urlsplit(api.base_url).hostname or ""); host_row.addWidget(host); layout.addLayout(host_row)
+        values=QPlainTextEdit(); values.setReadOnly(True); values.setMaximumHeight(110); layout.addWidget(values)
+        warn=QLabel(); warn.setWordWrap(True); warn.setObjectName("muted"); layout.addWidget(warn)
+        def render():
+            url=kiosk_server_url(api.base_url, host.text().strip() or None, tls)
+            lines=[f"Server: {url}", f"Device id: {created.get('device_id')}", f"Credential: {created.get('credential')}"]
+            if tls and tls.get("pin"): lines.append(f"Certificate pin: {tls['pin']}")
+            values.setPlainText("\n".join(lines))
+            warn.setText("Replace the server address with this PC's LAN address; the kiosk cannot reach localhost." if needs_lan_host(url) else "")
+        host.textChanged.connect(lambda _t: render())
+        render()
 
     def revoke_device(self):
         row=self.table.currentRow()

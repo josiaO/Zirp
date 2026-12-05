@@ -115,6 +115,9 @@ def main() -> int:
         logging.getLogger("smartpark").error("DATABASE STARTUP FAILED: %s", message, exc_info=True)
         print(f"Zirp Site Service database startup failed: {message}", file=sys.stderr, flush=True)
         return 3
+    # Rebuild the URL now the database answered: the host choice (loopback for
+    # this computer's own address) may differ from the one made before waiting.
+    apply_runtime_database_config(deployment.database)
     # Keep the offline detector/OCR cache with the Site Server data so a
     # scheduled task and the operator account use the same model files. This
     # does not warm FastALPR; the engine remains lazy and only loads when a
@@ -128,6 +131,8 @@ def main() -> int:
 
     bind_host = deployment.server_bind_host if deployment.runs_local_gate_runtime else settings.api_host
     bind_port = int(deployment.server_bind_port or settings.api_port) if deployment.runs_local_gate_runtime else settings.api_port
+    if int(settings.kiosk_tls_port or 0) > 0:
+        return _serve_with_kiosk_tls(uvicorn, app, bind_host, bind_port)
     uvicorn.run(
         app,
         host=bind_host,
@@ -139,6 +144,30 @@ def main() -> int:
         # Bound graceful shutdown so a Windows service stop cannot hang.
         timeout_graceful_shutdown=8,
     )
+    return 0
+
+
+def _serve_with_kiosk_tls(uvicorn, app, bind_host: str, bind_port: int, lifespan: str = "auto") -> int:
+    """The usual plain listener plus a TLS listener for Android kiosks, in one event loop."""
+    import asyncio
+
+    from app.config import settings
+    from app.services.kiosk_tls import certificate_pin, ensure_certificate, kiosk_routes_only
+
+    cert, key = ensure_certificate(settings.data_dir / "kiosk-tls", settings.kiosk_tls_cert, settings.kiosk_tls_key)
+    print(f"Kiosk TLS on {settings.kiosk_tls_host}:{settings.kiosk_tls_port} pin {certificate_pin(cert)}", flush=True)
+    common = dict(log_level="warning", access_log=False, reload=False, workers=1, timeout_graceful_shutdown=8)
+    plain = uvicorn.Server(uvicorn.Config(app, host=bind_host, port=bind_port, lifespan=lifespan, **common))
+    # The plain server owns the app lifespan (start-up, migrations); the TLS one only adds a socket.
+    secure = uvicorn.Server(uvicorn.Config(
+        kiosk_routes_only(app), host=settings.kiosk_tls_host, port=int(settings.kiosk_tls_port),
+        ssl_certfile=str(cert), ssl_keyfile=str(key), lifespan="off", **common,
+    ))
+
+    async def serve() -> None:
+        await asyncio.gather(plain.serve(), secure.serve())
+
+    asyncio.run(serve())
     return 0
 
 

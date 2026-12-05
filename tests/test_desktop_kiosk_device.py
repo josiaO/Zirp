@@ -135,3 +135,49 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
         box.revoke_device()
     assert ("POST", "/kiosk-devices") in calls and ("POST", "/kiosk-devices/1/revoke") in calls
     assert payloads == [{"name": "Exit B", "kind": "ANDROID_CASH"}]
+
+
+def test_admin_approves_a_waiting_kiosk_after_checking_its_number():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    import app.desktop.main as desktop
+    import app.desktop.common as desktop_common
+
+    global _APP
+    _APP = QApplication.instance() or QApplication([])
+    calls, asked = [], []
+    waiting = {"requests": [{"id": "r1", "name": "Exit kiosk", "code": "4821", "address": "192.0.2.50",
+                             "status": "pending", "created_at": "2026-12-04T10:15:00+00:00"}],
+               "server_addresses": ["192.0.2.10"]}
+
+    class FakeApi:
+        def get(self, path):
+            calls.append(("GET", path))
+            return waiting if path == "/kiosk-cash/pairing" else []
+
+        def post(self, path, payload=None):
+            calls.append(("POST", path))
+            return {}
+
+        def can(self, permission):
+            return True
+
+    def question(_parent, _title, text, *_a, **_k):
+        asked.append(text)
+        return QMessageBox.Yes
+
+    with patch.object(desktop, "api", FakeApi()), patch.object(desktop_common, "TASKS_INLINE", True), \
+         patch.object(desktop.QMessageBox, "question", new=question):
+        box = desktop.KioskDevicesBox()
+        box.refresh()
+        assert "192.0.2.10" in box.pair_hint.text()
+        assert box.pair_table.rowCount() == 1 and box.pair_table.item(0, 1).text() == "4821"
+        box.approve_pairing()
+        waiting["requests"] = []            # the kiosk collected its key
+        box.refresh_pairing()
+        assert box.pair_table.isHidden()
+    assert ("POST", "/kiosk-cash/pairing/r1/approve") in calls
+    assert asked and "4821" in asked[0]

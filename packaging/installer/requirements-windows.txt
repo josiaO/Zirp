@@ -8,6 +8,8 @@ pydantic
 pydantic-settings
 httpx
 argon2-cffi
+# Kiosk TLS: self-signed certificate and pin for Android kiosks (app/services/kiosk_tls.py).
+cryptography
 shiboken6
 PySide6_Essentials
 pillow

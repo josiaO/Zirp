@@ -11,13 +11,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import User
-from app.security import require
+from app.security import require, require_any
 from app.services.public_ingress import _RateLimiter
 
 from .module_routes import ModuleRoute
@@ -63,6 +63,34 @@ class ResolveException(BaseModel):
     visit_id: int | None = None
 
 
+class PairingRequest(BaseModel):
+    name: str = Field(default="", max_length=120)
+    secret: str = Field(min_length=32, max_length=200)
+    app_version: str = Field(default="", max_length=40)
+
+
+class HelpCall(BaseModel):
+    reason: str = Field(default="help", max_length=20)
+    message: str = Field(default="", max_length=300)
+    plate: str = Field(default="", max_length=20)
+    visit_id: int | None = None
+    operation_id: str = Field(default="", max_length=36)
+    screen: str = Field(default="", max_length=40)
+    language: str = Field(default="", max_length=5)
+    # Base64. The service checks the real sizes (photo 800 kB, voice 1.5 MB).
+    photo_jpeg: str | None = Field(default=None, max_length=1_100_000)
+    audio: str | None = Field(default=None, max_length=2_100_000)
+
+
+class HelpAnswer(BaseModel):
+    status: str = Field(pattern="^(coming|resolved)$")
+    reply: str = Field(default="", max_length=200)
+
+
+# Who at the desk hears kiosk help calls: operators, supervisors, admins.
+HELP_DESK = ("alerts.view", "exits.confirm", "payments.cash_exceptions")
+
+
 class CashBoxCount(BaseModel):
     kiosk_device_id: int
     counted_amount: int = Field(ge=0)
@@ -86,7 +114,7 @@ def register() -> APIRouter:
     @router.get("/kiosk/v1/device")
     def kiosk_device_info(db: Session = Depends(get_db), user: User = Depends(require("kiosk.lookup"))) -> dict[str, Any]:
         """Who this kiosk is and where its note counter stands (read it after every sign-in)."""
-        return svc.device_info(_device(db, user))
+        return svc.device_info(_device(db, user), db)
 
     @router.get("/kiosk/v1/visits/lookup")
     def kiosk_visit_lookup(q: str = Query(min_length=1, max_length=1024), db: Session = Depends(get_db),
@@ -97,6 +125,28 @@ def register() -> APIRouter:
             raise HTTPException(429, {"code": "rate_limited", "message": "Too many lookups; wait a minute."},
                                 headers={"Retry-After": str(int(window))})
         return svc.lookup_visit(db, device, q)
+
+    @router.get("/kiosk/v1/visits/{visit_id}/photo.jpg")
+    def kiosk_visit_photo(visit_id: int, db: Session = Depends(get_db),
+                          user: User = Depends(require("kiosk.lookup"))):
+        """The entry photo of a visit the kiosk is showing."""
+        from fastapi.responses import FileResponse
+
+        from app.services.public_ingress import privacy_headers
+
+        path = svc.visit_photo(db, _device(db, user), visit_id, "photo")
+        return FileResponse(path, media_type="image/jpeg", headers=privacy_headers())
+
+    @router.get("/kiosk/v1/visits/{visit_id}/plate.jpg")
+    def kiosk_visit_plate(visit_id: int, db: Session = Depends(get_db),
+                          user: User = Depends(require("kiosk.lookup"))):
+        """The number-plate crop of the same capture."""
+        from fastapi.responses import FileResponse
+
+        from app.services.public_ingress import privacy_headers
+
+        path = svc.visit_photo(db, _device(db, user), visit_id, "plate")
+        return FileResponse(path, media_type="image/jpeg", headers=privacy_headers())
 
     @router.post("/kiosk/v1/cash-operations")
     def kiosk_open_operation(payload: OpenOperation, db: Session = Depends(get_db),
@@ -140,6 +190,118 @@ def register() -> APIRouter:
     def kiosk_heartbeat(payload: dict = Body(default_factory=dict), db: Session = Depends(get_db),
                         user: User = Depends(require("kiosk.lookup"))) -> dict[str, Any]:
         return svc.heartbeat(db, _device(db, user), payload or {})
+
+    # -- help: a driver presses Help, the desk hears it ---------------------
+
+    @router.post("/kiosk/v1/help")
+    def kiosk_help_call(payload: HelpCall, db: Session = Depends(get_db),
+                        user: User = Depends(require("kiosk.lookup"))) -> dict[str, Any]:
+        from app.services import kiosk_help
+
+        device = _device(db, user)
+        if not _lookup_limiter().allow((device.device_id, "help"), limit=6, window_seconds=600):
+            raise HTTPException(429, {"code": "rate_limited", "message": "Help was asked several times; the desk has it."})
+        return kiosk_help.create(db, device, reason=payload.reason, message=payload.message, plate=payload.plate,
+                                 visit_id=payload.visit_id, operation_id=payload.operation_id, screen=payload.screen,
+                                 language=payload.language, photo_jpeg=payload.photo_jpeg, audio=payload.audio)
+
+    @router.get("/kiosk/v1/help/{call_id}")
+    def kiosk_help_status(call_id: str, db: Session = Depends(get_db),
+                          user: User = Depends(require("kiosk.lookup"))) -> dict[str, Any]:
+        from app.services import kiosk_help
+
+        return kiosk_help.for_device(db, _device(db, user), call_id)
+
+    @router.post("/kiosk/v1/help/{call_id}/cancel")
+    def kiosk_help_cancel(call_id: str, db: Session = Depends(get_db),
+                          user: User = Depends(require("kiosk.lookup"))) -> dict[str, Any]:
+        from app.services import kiosk_help
+
+        return kiosk_help.cancel(db, _device(db, user), call_id)
+
+    @router.get("/kiosk-cash/help")
+    def desk_help_calls(include_closed: bool = False, db: Session = Depends(get_db),
+                        _: User = Depends(require_any(*HELP_DESK))) -> list[dict[str, Any]]:
+        from app.services import kiosk_help
+
+        return kiosk_help.listing(db, include_closed=include_closed)
+
+    @router.post("/kiosk-cash/help/{call_id}/answer")
+    def desk_help_answer(call_id: str, payload: HelpAnswer, db: Session = Depends(get_db),
+                         user: User = Depends(require_any(*HELP_DESK))) -> dict[str, Any]:
+        from app.services import kiosk_help
+        from app.services.audit import write_audit
+
+        view = kiosk_help.answer(db, user, call_id, status=payload.status, reply=payload.reply)
+        write_audit(db, user, f"kiosk_help.{payload.status}", "kiosk_help", call_id, view.get("device_name", ""))
+        db.commit()
+        return view
+
+    @router.get("/kiosk-cash/help/{call_id}/photo.jpg")
+    def desk_help_photo(call_id: str, db: Session = Depends(get_db), _: User = Depends(require_any(*HELP_DESK))):
+        from fastapi.responses import FileResponse
+
+        from app.services import kiosk_help
+
+        return FileResponse(kiosk_help.media_path(db, call_id, "photo"), media_type="image/jpeg",
+                            headers={"Cache-Control": "no-store"})
+
+    @router.get("/kiosk-cash/help/{call_id}/voice")
+    def desk_help_voice(call_id: str, db: Session = Depends(get_db), _: User = Depends(require_any(*HELP_DESK))):
+        from fastapi.responses import FileResponse
+
+        from app.services import kiosk_help
+
+        path = kiosk_help.media_path(db, call_id, "voice")
+        return FileResponse(path, media_type=kiosk_help.MEDIA_TYPES.get(path.suffix, "application/octet-stream"),
+                            filename=f"kiosk-help-{call_id}{path.suffix}", headers={"Cache-Control": "no-store"})
+
+    # -- pairing: a new kiosk asks, someone approves it on the desktop -----
+
+    @router.post("/kiosk/v1/pairing")
+    def kiosk_pairing_request(request: Request, payload: PairingRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """No sign-in: a kiosk that is not enrolled yet asks to be. Nothing happens until it is approved."""
+        from app.services import kiosk_pairing
+
+        address = str(getattr(request.client, "host", "") or "")
+        if not _lookup_limiter().allow((address or "unknown", "pairing"), limit=10, window_seconds=600):
+            raise HTTPException(429, {"code": "rate_limited", "message": "Too many pairing requests; wait a few minutes."})
+        return kiosk_pairing.create_request(db, name=payload.name, secret=payload.secret, address=address,
+                                            app_version=payload.app_version)
+
+    @router.get("/kiosk/v1/pairing/{request_id}")
+    def kiosk_pairing_status(request_id: str, x_pairing_secret: str = Header(default=""),
+                             db: Session = Depends(get_db)) -> dict[str, Any]:
+        from app.services import kiosk_pairing
+
+        return kiosk_pairing.poll(db, request_id, x_pairing_secret)
+
+    @router.get("/kiosk-cash/pairing")
+    def kiosk_pairing_waiting(db: Session = Depends(get_db), _: User = Depends(require("users.manage"))) -> dict[str, Any]:
+        from app.config import settings
+        from app.services import kiosk_pairing
+
+        return {"requests": kiosk_pairing.waiting(db),
+                "server_addresses": kiosk_pairing.server_addresses(int(settings.api_port or 8760))}
+
+    @router.post("/kiosk-cash/pairing/{request_id}/approve")
+    def kiosk_pairing_approve(request_id: str, payload: dict = Body(default_factory=dict), db: Session = Depends(get_db),
+                              user: User = Depends(require("users.manage"))) -> dict[str, Any]:
+        from app.services import kiosk_pairing
+        from app.services.audit import write_audit
+
+        device = kiosk_pairing.approve(db, request_id, created_by=user.id, name=(payload or {}).get("name"))
+        write_audit(db, user, "kiosk_device.pair", "kiosk_device", str(device["id"]), device["name"])
+        db.commit()
+        return device
+
+    @router.post("/kiosk-cash/pairing/{request_id}/reject")
+    def kiosk_pairing_reject(request_id: str, db: Session = Depends(get_db),
+                             user: User = Depends(require("users.manage"))) -> dict[str, Any]:
+        from app.services import kiosk_pairing
+
+        kiosk_pairing.reject(db, request_id)
+        return {"ok": True}
 
     # -- supervisors -------------------------------------------------------
 

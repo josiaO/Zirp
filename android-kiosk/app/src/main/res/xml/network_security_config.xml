@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+      Two ways to reach the Site Service on the LAN:
+      - https with a pinned certificate (SMARTPARK_KIOSK_TLS_PORT on the server; the pin
+        comes from the enrolment QR). Trust is the pin only, enforced in PinnedTls.
+      - plain http, for sites that have not turned kiosk TLS on. Cleartext stays allowed
+        for that case; setup refuses a pin with an http URL.
+    -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

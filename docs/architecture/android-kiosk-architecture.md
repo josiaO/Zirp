@@ -44,7 +44,7 @@ the vendor will not provide a library).
 | API level | `minSdkVersion 25`, `targetSdkVersion` as high as still runs correctly on 25 |
 | Language / UI | Kotlin, native Android views. No WebView UI: the system WebView on 7.1 images is old and often not updatable without Play services |
 | HTTP | OkHttp 4.x (supports API 21+). TLS 1.2 is available on API 25 |
-| Certificate trust | `network_security_config` (API 24+) pins the Site Service certificate fingerprint delivered at enrollment |
+| Certificate trust | The app trusts exactly the Site Service public key whose SHA-256 pin came in the enrolment QR (`PinnedTls`, a custom trust manager: the certificate is self-signed, so system CAs play no part). Plain HTTP stays possible for sites that have not turned kiosk TLS on |
 | Credential storage | AES key in Android Keystore wrapping the device credential in app-private storage. Keystore on RK3288 is likely software-backed: acceptable because the credential is revocable and LAN-scoped |
 | Local journal | SQLite (Room) in WAL mode with `synchronous=FULL` |
 | Kiosk lock | device-owner provisioning (`dpm set-device-owner` over ADB once) + `startLockTask()`; boot to the app; disable status bar and settings |
@@ -103,6 +103,7 @@ diagnostic file (no money data is derived from logs).
 | Rule | a "PAID" receipt is printed only from a server response that says the session is settled. Credit slips and "balance due" slips are printed from the kiosk journal and say clearly they are not proof of payment |
 | Errors | paper out / fault → payment still stands; screen shows the code to read out; reprint later via `POST /kiosk/v1/cash-operations/{id}/receipt` |
 | Testing | `SimulatedPrinter` writes to a file |
+| Transports | chosen in setup per kiosk: none, file, serial (board port or USB-serial), USB printer class (bulk endpoints, `UsbPrinterTransport`), network (raw TCP 9100, `NetworkTransport`). `EscPosPrinter` renders for the paper width (32/42/48 columns), cut (full/partial/none), feed lines and the site's header/footer lines; non-ASCII is transliterated |
 
 ### QrScanner
 
@@ -111,6 +112,8 @@ Responsibility: deliver one decoded string per scan. Boundary:
 input with a terminator; a serial scanner through the HAL. The kiosk sends
 the raw string to the server, which already extracts receipt tokens
 (`app/services/kiosk_lookup.py`). Test with `SimulatedScanner`.
+Setup chooses keyboard mode, serial mode, the kiosk's own camera (CameraX
+preview + ZXing QR, 4 s debounce of the same code) or none (typed plate).
 
 ### RfidReader
 
@@ -128,6 +131,39 @@ gates, never barriers.
 
 Aggregates HAL states, app version, journal backlog, free storage and uptime
 into the heartbeat (`POST /kiosk/v1/heartbeat`, every 30 s).
+
+## Usage modes
+
+Each kiosk is configured in setup, not in the build:
+
+| Setting | Values |
+|---|---|
+| Usage | `CASH` (note reader takes payment) or `CHECK_ONLY` (shows the fee; "pay elsewhere" text) |
+| Note reader | none, simulated, ITL eSSP |
+| Printer | none, file, serial, USB, network |
+| Scanner | keyboard, serial, camera, none |
+| Driver screen | start text, plate entry on/off, entry photo on/off, default language |
+
+A check-only kiosk and a kiosk with no reader never open a cash operation.
+The heartbeat reports `usage`, `note_reader`, `printer_type` and `scanner`.
+
+## Voice, sounds and help
+
+- **Voice** (`audio/VoiceGuide.kt`): 18 prompts per language. A site
+  recording in `<external files>/voice/<lang>/<prompt>.<ext>` is played
+  first; otherwise Android text-to-speech says the sentence with its amounts.
+  The voice is picked from the installed voices of the language (offline
+  first); a voice that errors is skipped for the next one. Kiswahili is never
+  read with an English voice.
+- **Sounds** (`audio/Sounds.kt`): SoundPool clips in `res/raw` (tap, note,
+  success, error, attention, help), each replaceable by
+  `<external files>/sounds/<name>.<ext>`.
+- **Help** (`help/`, `KioskViewModel.HelpState`): the driver calls the
+  attendant, optionally with a camera photo (≤ 960 px JPEG) and a voice
+  message (AAC, ≤ 30 s). `POST /kiosk/v1/help`, then the kiosk polls its call
+  and reads the desk's reply aloud. Help never blocks or changes a payment
+  in progress. On a device-owner kiosk the app grants itself CAMERA and
+  RECORD_AUDIO; otherwise setup requests them, never the driver screen.
 
 ## Kiosk flow
 
@@ -260,10 +296,19 @@ be paid by mobile money, at the kiosk again, or at the desk.
 
 ## Authentication and device security
 
-- Enrollment reuses `KioskDevice` and `/kiosk/auth`. The admin enrolls the
-  device in the desktop; the desktop shows a **provisioning QR** containing the
-  Site Service base URL, device id, one-time credential and the server
-  certificate fingerprint. The kiosk scans it once.
+- Enrollment reuses `KioskDevice` and `/kiosk/auth`, by **pairing with
+  approval** (`app/services/kiosk_pairing.py`): the kiosk's setup takes the
+  Site Service address and a name and sends `POST /kiosk/v1/pairing` with a
+  random secret only it knows; the server answers a 4-digit check number. The
+  request appears in the desktop (Users → Kiosk devices); an administrator
+  approves it when the number matches the kiosk screen, which creates the
+  device. The kiosk, polling with its secret, then collects its device id and
+  a credential made at that moment, once. The credential is never typed,
+  shown or stored in clear on the server. With kiosk TLS on, the answer also
+  carries the TLS port and pin (trusted on first use over the LAN, backed by
+  the approval). *Enrol kiosk…* in the desktop still gives values to type by
+  hand. Setup itself is behind a setup PIN (PBKDF2 hash on the device; five
+  wrong tries lock it for five minutes).
 - The kiosk re-authenticates automatically when its token expires or a 401
   arrives, using the stored credential.
 - A new role `Kiosk Cash Device` with only `kiosk.cash` and `kiosk.lookup`

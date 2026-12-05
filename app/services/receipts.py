@@ -81,6 +81,7 @@ def _base_from_public_url(public_url: str) -> str:
 def build_document(row: ParkingSession, *, gate: Gate | None, public_url: str) -> ReceiptDocument:
     from sqlalchemy.orm import object_session
     from app.services.site_policy import as_site_local, site_policy
+    from app.services.ticket_settings import apply_to_document, ticket_settings
     db = object_session(row)
     when = as_site_local(row.entry_time or utcnow(), site_policy(db) if db is not None else None).strftime("%d %b %Y %H:%M %Z")
     lane = gate.name if gate else (row.lane_direction or "")
@@ -95,9 +96,9 @@ def build_document(row: ParkingSession, *, gate: Gate | None, public_url: str) -
         qr_payload=qr_payload,
         tariff_rules=row.tariff_rules if isinstance(row.tariff_rules, dict) else None,
         plate_status=row.plate_status,
-        language=settings.ticket_language,
+        language=ticket_settings(db)["language"],
     )
-    return ReceiptDocument(
+    return apply_to_document(ReceiptDocument(
         site_name=content.site_name,
         plate=content.plate,
         entry_time=content.entry_time,
@@ -111,7 +112,7 @@ def build_document(row: ParkingSession, *, gate: Gate | None, public_url: str) -
         lines=content.lines,
         rate=content.rate,
         language=content.language,
-    )
+    ), db)
 
 
 def receipt_dict(row: Receipt) -> dict:

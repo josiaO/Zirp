@@ -125,6 +125,17 @@ def authenticate_device(db: Session, device_id: str, credential: str) -> tuple[K
     return row, user, token
 
 
+def device_for_pairing(db: Session, device_pk: int) -> tuple[KioskDevice | None, str]:
+    """A fresh credential for a device approved by pairing (kiosk_pairing.py); none if it was revoked."""
+    row = db.get(KioskDevice, device_pk)
+    if row is None or row.status != "ACTIVE" or row.revoked_at is not None:
+        return None, ""
+    credential = secrets.token_urlsafe(32)
+    row.credential_hash = hash_password(credential)
+    db.flush()
+    return row, credential
+
+
 def revoke_device(db: Session, row: KioskDevice) -> KioskDevice:
     row.status = "REVOKED"
     row.revoked_at = row.revoked_at or datetime.now(timezone.utc)

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Filled button: the one thing the driver should press next. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false">
+        <shape><corners android:radius="14dp" /><solid android:color="#9AA8C4" /></shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape><corners android:radius="14dp" /><solid android:color="@color/brand_dark" /></shape>
+    </item>
+    <item android:state_focused="true">
+        <shape><corners android:radius="14dp" /><solid android:color="@color/brand" /><stroke android:width="4dp" android:color="@color/accent" /></shape>
+    </item>
+    <item>
+        <shape><corners android:radius="14dp" /><solid android:color="@color/brand" /></shape>
+    </item>
+</selector>

@@ -144,6 +144,8 @@ def _driver_portal_redirect(request: Request, db: Session, token: str):
 def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
     from app.services.public_pay import public_session_payload, session_by_public_token
     from app.services.public_ingress import privacy_headers
+    from app.services.public_pay_i18n import PAY_PAGE_STRINGS, pay_page_language
+    from app.services.site_policy import site_policy
 
     row = session_by_public_token(db, token)
     if not row:
@@ -154,11 +156,22 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
             redirect.headers[key] = value
         return redirect
     data = public_session_payload(db, row)
+    lang = pay_page_language(request.query_params.get("lang"), site_policy(db).get("language"))
+    T = PAY_PAGE_STRINGS[lang]
+
+    def t(key: str) -> str:
+        return escape(T[key])
+
+    def i18n(key: str, tag: str = "span", attrs: str = "") -> str:
+        """An element whose text the language switch can replace."""
+        return f'<{tag} data-i18n="{key}"{attrs}>{t(key)}</{tag}>'
+
     external_pay = str(data.get("pay_endpoint") or "").startswith("/api/public/")
+    online = bool(data.get("online_payment_available"))
     remaining = float(data["amount_remaining"])
     paid = float(data["amount_paid"])
     due = float(data["amount_due"])
-    currency = data["currency"]
+    currency = escape(str(data["currency"]))
     entry = "—"
     if row.entry_time:
         try:
@@ -167,103 +180,100 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
             entry = datetime.fromisoformat(str(data.get("entry_time"))).strftime("%d %b %Y %H:%M")
         except (TypeError, ValueError):
             entry = row.entry_time.strftime("%d %b %Y %H:%M")
-    status_label = "PAID" if data["paid"] else data["status"]
-    pay_disabled = "disabled" if not data.get("payable") or not data.get("online_payment_available") else ""
-    online_label = "Pay with mobile money" if external_pay else (
-        "Simulate mobile payment" if data.get("online_payment_available") else "Pay on phone (mobile unavailable)"
-    )
-    online_help = "" if data.get("online_payment_available") else (
-        "Demo payments are off. Restart the development server with SMARTPARK_ALLOW_PUBLIC_SIMULATED_PAYMENTS=true to enable them; kiosk payment remains available."
-    )
-    success_display = "" if data.get("payment_stage") == "PAID" else " style=\"display:none\""
-    stay = data.get("duration_label") or "—"
-    image_note = data.get("image_note") or ""
+    if data["paid"]:
+        chip_key, chip_class = "chip_paid", "paid"
+    elif remaining <= 0:
+        chip_key, chip_class = "chip_free", "paid"
+    else:
+        chip_key, chip_class = "chip_due", ""
+    success_display = "" if data.get("payment_stage") in ("PAID", "NO_PAYMENT_REQUIRED") else ' style="display:none"'
+    display_site = escape(str(settings.site_name or settings.app_name or "Zirp"))
+    display_plate = escape(str(row.plate or "—"))
+    display_gate = escape(str(data.get("entry_gate") or "—"))
+    display_token = escape(str(token))
     snapshot = data.get("snapshot_url") or ""
     crop = data.get("crop_url") or ""
-    display_site = escape(str(settings.site_name or settings.app_name or "SmartPark"))
-    display_plate = escape(str(row.plate or "—"))
-    display_entry = escape(str(entry))
-    display_gate = escape(str(data.get("entry_gate") or "—"))
-    display_status = escape(str(status_label))
-    display_currency = escape(str(currency))
-    display_token = escape(str(token))
-    logo_url = "/assets/zirp-logo.png"
-    photo_block = ""
     if snapshot:
-        photo_block = f'<img class="vehicle-photo" src="{escape(str(snapshot), quote=True)}" alt="Vehicle captured at entry">'
+        photo_block = f'<img class="vehicle-photo" src="{escape(str(snapshot), quote=True)}" alt="">'
     else:
-        photo_block = '<div class="vehicle-photo vehicle-photo-empty"><span>Entry photo unavailable</span><small>Use the plate and visit details below.</small></div>'
+        photo_block = (
+            f'<div class="vehicle-photo vehicle-photo-empty">{i18n("photo_missing")}'
+            f'{i18n("photo_missing_hint", "small")}</div>'
+        )
     crop_block = ""
     if crop:
-        crop_block = f'<div class="crop-panel"><span class="eyebrow">Plate crop</span><img class="plate-crop" src="{escape(str(crop), quote=True)}" alt="Plate crop from entry camera"></div>'
-    image_note_class = "evidence-note warning" if data.get("image_matches_plate") is False else "evidence-note"
-    display_stay = escape(str(stay))
-    display_image_note = escape(str(image_note))
-    inside_label = "Still inside" if data.get("still_inside") else "Visit complete"
-    display_inside_label = escape(inside_label)
-    phone_field = (
-        '<label class="field-label" for="phone">Mobile number</label>'
-        '<input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Mobile number e.g. 07XX XXX XXX" style="display:block">'
-        if external_pay else
-        '<input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Mobile number e.g. 07XX XXX XXX" style="display:none">'
-    )
+        crop_label = i18n("plate_crop", "span", ' class="eyebrow"')
+        crop_block = (
+            f'<div class="crop-panel">{crop_label}'
+            f'<img class="plate-crop" src="{escape(str(crop), quote=True)}" alt=""></div>'
+        )
+    # A badge only when the server actually compared the photo with the plate.
+    matches = data.get("image_matches_plate")
+    if matches is True:
+        plate_badge = i18n("read_by_camera", "span", ' class="verified"')
+    elif matches is False:
+        plate_badge = i18n("check_plate", "span", ' class="verified warning"')
+    else:
+        plate_badge = ""
+    image_note_class = "evidence-note warning" if matches is False else "evidence-note"
+    inside_key = "still_inside" if data.get("still_inside") else "visit_done"
+
     if external_pay:
         method_options = (
             '<label class="method"><input type="radio" name="payment-method" value="MOBILE_MONEY" checked>'
-            '<span class="method-icon">M</span><span><b>Mobile money</b><small>Pay with your mobile wallet</small></span></label>'
-        )
-    elif data.get("online_payment_available"):
-        method_options = (
-            '<label class="method"><input type="radio" name="payment-method" value="MOBILE_SIMULATED" checked>'
-            '<span class="method-icon">M</span><span><b>Mobile money</b><small>Demo payment simulation</small></span></label>'
-            '<label class="method"><input type="radio" name="payment-method" value="CARD_SIMULATED">'
-            '<span class="method-icon">▤</span><span><b>Bank card</b><small>Demo only · no card details collected</small></span></label>'
+            f'<span class="method-icon">M</span><span>{i18n("mobile", "b")}{i18n("mobile_hint", "small")}</span></label>'
         )
     else:
+        disabled = "" if online else " disabled"
+        cls = "method" if online else "method method-disabled"
+        hint_m = "demo_mobile_hint" if online else "off_hint"
+        hint_c = "demo_card_hint" if online else "off_hint"
         method_options = (
-            '<label class="method method-disabled"><input type="radio" name="payment-method" value="MOBILE_SIMULATED" checked disabled>'
-            '<span class="method-icon">M</span><span><b>Mobile money</b><small>Demo simulation · currently off</small></span></label>'
-            '<label class="method method-disabled"><input type="radio" name="payment-method" value="CARD_SIMULATED" disabled>'
-            '<span class="method-icon">▤</span><span><b>Bank card</b><small>Demo simulation · currently off</small></span></label>'
+            f'<label class="{cls}"><input type="radio" name="payment-method" value="MOBILE_SIMULATED" checked{disabled}>'
+            f'<span class="method-icon">M</span><span>{i18n("mobile", "b")}{i18n(hint_m, "small")}</span></label>'
+            f'<label class="{cls}"><input type="radio" name="payment-method" value="CARD_SIMULATED"{disabled}>'
+            f'<span class="method-icon">▤</span><span>{i18n("card", "b")}{i18n(hint_c, "small")}</span></label>'
         )
-    network_field = ""
-    if external_pay and str(data.get("mobile_provider") or "").lower() == "flutterwave":
-        network_field = (
-            '<label class="field-label" for="network">Mobile network</label>'
-            '<select id="network" style="width:100%;box-sizing:border-box;padding:12px;border:1px solid #dfe5ef;'
-            'border-radius:8px;margin-top:6px;font-size:16px">'
-            '<option value="">Select network</option>'
-            '<option value="airtel">Airtel</option>'
-            '<option value="tigo">Tigo</option>'
-            '<option value="halopesa">Halopesa</option>'
-            '<option value="vodacom">Vodacom</option>'
-            '</select>'
+    phone_field = ""
+    if external_pay:
+        phone_field = (
+            f'<label class="field-label" for="phone" data-i18n="phone">{t("phone")}</label>'
+            f'<input id="phone" type="tel" inputmode="tel" autocomplete="tel" data-i18n-placeholder="phone_placeholder" '
+            f'placeholder="{t("phone_placeholder")}" aria-describedby="phone-hint">'
+            f'<p class="field-hint" id="phone-hint" data-i18n="phone_hint">{t("phone_hint")}</p>'
         )
-    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pay — {display_plate}</title>
+    pay_disabled = "" if data.get("payable") and online else 'disabled style="display:none"'
+    page_strings = json.dumps(PAY_PAGE_STRINGS, ensure_ascii=False).replace("</", "<\\/")
+
+    html = f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8"><title>{display_plate} · {display_site}</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0d1b34">
     <style>
-      :root{{--navy:#0d1b34;--ink:#172033;--muted:#627189;--line:#dbe3ef;--bg:#f1f5fa;--blue:#1f5eff;--blue-dark:#1547c7;--green:#087a3e;--green-bg:#e9f8ef;--amber:#9a5b00;--amber-bg:#fff5df}}
+      :root{{--navy:#0d1b34;--ink:#172033;--muted:#5b6a82;--line:#dbe3ef;--bg:#f1f5fa;--blue:#1f5eff;--blue-dark:#1547c7;--green:#087a3e;--green-bg:#e9f8ef;--amber:#8a5100;--amber-bg:#fff5df;--red:#b3261e}}
       *{{box-sizing:border-box}}
-      body{{font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--ink);overflow-x:hidden}}
+      body{{font:16px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0;background:var(--bg);color:var(--ink);overflow-x:hidden}}
       .topbar{{background:var(--navy);color:#fff;border-bottom:4px solid #2f74ff}}
-      .topbar-inner{{max-width:1120px;margin:0 auto;padding:18px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px}}
+      .topbar-inner{{max-width:1120px;margin:0 auto;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px}}
       .brand{{display:flex;align-items:center;gap:10px;min-width:0;font-weight:750;letter-spacing:-.02em;font-size:18px}}
       .brand-logo{{width:38px;height:38px;flex:0 0 38px;border-radius:10px;background:#fff;display:grid;place-items:center;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.18)}}
       .brand-logo img{{width:100%;height:100%;object-fit:contain;transform:scale(2.2);display:block}}
       .brand-name{{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+      .top-actions{{display:flex;align-items:center;gap:12px;flex:0 0 auto}}
       .secure{{font-size:12px;color:#d7e5ff;display:flex;align-items:center;gap:6px;white-space:nowrap}}
       .secure::before{{content:"";width:8px;height:8px;border-radius:50%;background:#53d88e;box-shadow:0 0 0 4px rgba(83,216,142,.14)}}
-      main{{max-width:1120px;margin:0 auto;padding:36px 24px 56px}}
+      .lang{{font:inherit;font-size:14px;font-weight:700;color:#fff;background:transparent;border:2px solid rgba(255,255,255,.7);border-radius:99px;padding:7px 14px;min-height:40px;cursor:pointer}}
+      .lang:hover,.lang:focus-visible{{background:rgba(255,255,255,.14);outline:none;border-color:#fff}}
+      main{{max-width:1120px;margin:0 auto;padding:32px 24px 56px}}
       .eyebrow{{font-size:11px;letter-spacing:.12em;text-transform:uppercase;font-weight:750;color:var(--muted)}}
       .heading{{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:22px}}
       h1{{font-size:31px;line-height:1.1;letter-spacing:-.04em;margin:7px 0 0;color:var(--navy)}}
       .heading-copy{{max-width:650px}}
       .heading-copy p{{margin:10px 0 0;color:var(--muted)}}
-      .site-label{{text-align:right;color:var(--muted);font-size:13px;max-width:220px}}
+      .site-label{{text-align:right;color:var(--muted);font-size:13px;max-width:240px}}
       .summary{{background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px 18px;margin-bottom:20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}}
       .summary .plate{{font-size:22px;letter-spacing:.1em;font-weight:800;color:var(--navy)}}
       .summary-divider{{height:24px;width:1px;background:var(--line)}}
-      .status{{font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:800;border-radius:99px;padding:5px 10px;background:#edf2f8;color:var(--muted)}}
+      .status{{font-size:12px;text-transform:uppercase;letter-spacing:.08em;font-weight:800;border-radius:99px;padding:5px 10px;background:var(--amber-bg);color:var(--amber)}}
       .status.paid{{color:var(--green);background:var(--green-bg)}}
       .layout{{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(340px,.9fr);gap:20px;align-items:start}}
       .card{{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 4px 18px rgba(19,42,78,.04)}}
@@ -282,224 +292,269 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
       .verified{{font-size:12px;font-weight:700;color:var(--green);background:var(--green-bg);border-radius:99px;padding:6px 9px;white-space:nowrap}}
       .verified.warning{{color:var(--amber);background:var(--amber-bg)}}
       .evidence-note{{margin:12px 0 20px;color:var(--muted);font-size:13px}}
+      .evidence-note:empty{{display:none}}
       .evidence-note.warning{{color:var(--amber)}}
-      .details{{display:grid;grid-template-columns:1fr 1fr;gap:15px 20px;border-top:1px solid var(--line);padding-top:18px}}
+      .details{{display:grid;grid-template-columns:1fr 1fr;gap:15px 20px;border-top:1px solid var(--line);padding-top:18px;margin-top:16px}}
       .detail-label{{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:3px}}
       .detail-value{{font-weight:650;color:var(--ink)}}
       .amount-box{{margin-top:20px;border-radius:11px;background:#f5f8fd;padding:16px;display:flex;align-items:end;justify-content:space-between;gap:12px}}
       .amount-box .due{{font-size:30px;line-height:1.1;font-weight:850;letter-spacing:-.04em;color:var(--navy)}}
-      .amount-box .paid{{font-size:12px;color:var(--muted);text-align:right}}
-      .notice{{border:1px solid #cfe0ff;background:#f1f6ff;color:#35527e;border-radius:10px;padding:12px 13px;font-size:13px;margin-bottom:18px}}
+      .amount-box .paid{{font-size:13px;color:var(--muted);text-align:right}}
+      .notice{{border:1px solid #cfe0ff;background:#f1f6ff;color:#35527e;border-radius:10px;padding:12px 13px;font-size:14px;margin-bottom:18px}}
       .notice b{{color:var(--navy)}}
-            .methods{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}}
-            .method{{min-width:0;display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:10px;padding:11px;background:#fff;cursor:pointer}}
-            .method:has(input:checked){{border-color:#86a9ff;background:#f5f8ff;box-shadow:0 0 0 2px rgba(31,94,255,.09)}}
-            .method-disabled{{opacity:.62;cursor:not-allowed}}
-            .method input{{width:16px;flex:0 0 16px;accent-color:var(--blue)}}
-            .method-icon{{width:30px;height:30px;flex:0 0 30px;border-radius:8px;background:#edf2fa;display:grid;place-items:center;font-weight:850;color:var(--navy)}}
-            .method b,.method small{{display:block}}
-            .method b{{font-size:13px;color:var(--navy)}}
-            .method small{{font-size:11px;line-height:1.35;color:var(--muted);margin-top:2px}}
-      label.field-label{{display:block;font-size:12px;font-weight:700;color:var(--ink);margin:14px 0 6px}}
-      input,select{{font:inherit;width:100%;padding:12px 13px;border:1px solid #cfd9e7;border-radius:9px;background:#fff;color:var(--ink)}}
-      input:focus,select:focus{{outline:3px solid rgba(31,94,255,.16);border-color:var(--blue)}}
-    .btn{{display:block;width:100%;min-height:48px;text-align:center;background:var(--blue);color:#fff;border:0;border-radius:9px;padding:13px 15px;margin-top:14px;font-weight:750;font-size:15px;cursor:pointer;transition:background .15s ease}}
+      .methods{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}}
+      .methods:has(.method:only-child){{grid-template-columns:1fr}}
+      .method{{min-width:0;display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:10px;padding:12px;background:#fff;cursor:pointer;min-height:56px}}
+      .method:has(input:checked){{border-color:#86a9ff;background:#f5f8ff;box-shadow:0 0 0 2px rgba(31,94,255,.09)}}
+      .method:has(input:focus-visible){{outline:3px solid rgba(31,94,255,.35);outline-offset:2px}}
+      .method-disabled{{opacity:.62;cursor:not-allowed}}
+      .method input{{width:18px;height:18px;flex:0 0 18px;accent-color:var(--blue)}}
+      .method-icon{{width:30px;height:30px;flex:0 0 30px;border-radius:8px;background:#edf2fa;display:grid;place-items:center;font-weight:850;color:var(--navy)}}
+      .method b,.method small{{display:block}}
+      .method b{{font-size:14px;color:var(--navy)}}
+      .method small{{font-size:12px;line-height:1.35;color:var(--muted);margin-top:2px}}
+      label.field-label{{display:block;font-size:13px;font-weight:700;color:var(--ink);margin:14px 0 6px}}
+      .field-hint{{font-size:12px;color:var(--muted);margin:6px 0 0}}
+      input{{font:inherit;font-size:18px;width:100%;padding:12px 13px;border:1px solid #b9c6d8;border-radius:9px;background:#fff;color:var(--ink);letter-spacing:.04em}}
+      input:focus{{outline:3px solid rgba(31,94,255,.2);border-color:var(--blue)}}
+      input[aria-invalid="true"]{{border-color:var(--red)}}
+      .btn{{display:block;width:100%;min-height:52px;text-align:center;background:var(--blue);color:#fff;border:0;border-radius:10px;padding:14px 15px;margin-top:14px;font:inherit;font-weight:750;font-size:16px;cursor:pointer;transition:background .15s ease}}
       .btn:hover{{background:var(--blue-dark)}}
+      .btn:focus-visible{{outline:3px solid #ffbf47;outline-offset:2px}}
       .btn:disabled{{opacity:.5;cursor:not-allowed}}
       .btn.secondary{{background:#eef2f8;color:var(--ink);text-decoration:none}}
       .btn.secondary:hover{{background:#e2e9f3}}
-      #online-help,#msg{{min-height:1.4em;margin:10px 0 0;font-size:13px}}
+      #msg{{min-height:1.5em;margin:12px 0 0;font-size:14px}}
+      #msg.error{{color:var(--red);font-weight:600}}
       .muted{{color:var(--muted)}}
       .ok{{color:var(--green);font-weight:700}}
-      .success{{background:var(--green-bg);border:1px solid #9bd8b5;border-radius:14px;padding:21px;text-align:center;margin-top:20px}}
-      .success h2{{color:var(--green);margin:5px 0 7px;font-size:21px}}
-      .success .check{{width:45px;height:45px;margin:auto;border-radius:50%;display:grid;place-items:center;background:#c9f0d8;color:var(--green);font-size:27px;font-weight:800}}
+      .success{{background:var(--green-bg);border:1px solid #9bd8b5;border-radius:14px;padding:21px;text-align:center;margin-bottom:20px}}
+      .success h2{{color:var(--green);margin:5px 0 7px;font-size:22px}}
+      .success .check{{width:48px;height:48px;margin:auto;border-radius:50%;display:grid;place-items:center;background:#c9f0d8;color:var(--green);font-size:28px;font-weight:800}}
       .success p{{margin:5px 0}}
       .kiosk-card{{margin-top:20px}}
       .kiosk-content{{display:flex;align-items:center;gap:18px}}
       img.qr{{width:142px;height:142px;flex:0 0 142px;background:#fff;padding:8px;border:1px solid var(--line);border-radius:9px}}
-      .kiosk-content p{{margin:0 0 9px;color:var(--muted);font-size:13px}}
-      code{{background:#eef2f8;padding:2px 6px;border-radius:4px;font-size:12px}}
-      .footer-note{{text-align:center;color:var(--muted);font-size:12px;margin:25px auto 0;max-width:620px}}
-            @media (max-width:1120px){{
-                main{{padding-left:20px;padding-right:20px}}
-                .heading{{align-items:flex-start}}
-                .layout{{grid-template-columns:minmax(0,1fr)}}
-                #pay-mobile{{position:fixed;z-index:20;left:20px;bottom:max(12px,env(safe-area-inset-bottom));width:calc(100% - 40px);margin:0;box-shadow:0 7px 24px rgba(13,27,52,.24)}}
-            }}
+      .kiosk-content p{{margin:0 0 9px;color:var(--muted);font-size:14px}}
+      code{{background:#eef2f8;padding:2px 6px;border-radius:4px;font-size:14px;color:var(--navy);font-weight:700;word-break:break-all}}
+      .footer-note{{text-align:center;color:var(--muted);font-size:13px;margin:25px auto 0;max-width:620px}}
+      @media (max-width:1120px){{
+        main{{padding-left:20px;padding-right:20px}}
+        .heading{{align-items:flex-start}}
+        .layout{{grid-template-columns:minmax(0,1fr)}}
+        #pay-mobile{{position:fixed;z-index:20;left:20px;bottom:max(12px,env(safe-area-inset-bottom));width:calc(100% - 40px);margin:0;box-shadow:0 7px 24px rgba(13,27,52,.24)}}
+      }}
       @media (max-width:760px){{
         .topbar-inner,main{{padding-left:16px;padding-right:16px}}
-        .topbar-inner{{padding-top:13px;padding-bottom:13px}}
-        main{{padding-top:18px;padding-bottom:94px}}
+        .topbar-inner{{padding-top:12px;padding-bottom:12px}}
+        main{{padding-top:18px;padding-bottom:96px}}
         .heading{{display:block}}
         .site-label{{text-align:left;margin-top:12px}}
         h1{{font-size:27px}}
-        .layout{{grid-template-columns:1fr}}
         .vehicle-media{{grid-template-columns:1fr}}
         .vehicle-photo{{height:clamp(150px,42vw,220px)}}
         .crop-panel{{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px}}
         .plate-crop{{height:64px}}
       }}
       @media (max-width:430px){{
-        .secure{{font-size:0;gap:0}}
-        .secure::before{{width:9px;height:9px}}
+        .secure{{display:none}}
         .card-head{{padding:16px}}
         .card-body{{padding:16px}}
         .summary{{padding:13px 15px;gap:7px 10px}}
         .summary-divider{{display:none}}
         .summary .plate{{font-size:20px;flex:1 0 100%}}
-            .details{{gap:10px 12px}}
-            .amount-box{{margin-top:14px;padding:13px}}
+        .details{{gap:10px 12px}}
+        .amount-box{{margin-top:14px;padding:13px}}
         .amount-box .paid{{text-align:left}}
         .kiosk-content{{align-items:stretch;flex-direction:column}}
         img.qr{{width:min(180px,100%);height:auto;align-self:center}}
       }}
+      @media (prefers-reduced-motion:reduce){{*{{transition:none!important}}}}
     </style></head>
     <body><header class="topbar"><div class="topbar-inner">
-      <div class="brand"><span class="brand-logo"><img src="{logo_url}" alt=""></span><span class="brand-name">{display_site}</span></div>
-      <span class="secure">Secure payment page</span>
+      <div class="brand"><span class="brand-logo"><img src="/assets/zirp-logo.png" alt=""></span><span class="brand-name">{display_site}</span></div>
+      <div class="top-actions">{i18n("secure", "span", ' class="secure"')}<button class="lang" id="lang" type="button" lang="{'en' if lang == 'sw' else 'sw'}">{t("lang_switch")}</button></div>
     </div></header>
     <main>
-      <div class="heading"><div class="heading-copy"><div class="eyebrow">Parking payment</div><h1>Review your visit</h1><p>Confirm the vehicle and entry details before you complete payment.</p></div><div class="site-label">Receipt link for this visit<br><span class="muted">Keep this page for exit</span></div></div>
-      <div class="summary"><span class="plate">{display_plate}</span><span class="summary-divider"></span><span class="muted">Entry gate: {display_gate}</span><span class="status {'paid' if data.get('paid') else ''}" id="status">{display_status}</span></div>
+      <div class="heading"><div class="heading-copy">{i18n("eyebrow", "div", ' class="eyebrow"')}{i18n("title", "h1")}{i18n("subtitle", "p")}</div><div class="site-label">{i18n("receipt_link")}<br>{i18n("keep_page", "span", ' class="muted"')}</div></div>
+      <div class="summary"><span class="plate">{display_plate}</span><span class="summary-divider"></span><span class="muted">{i18n("entry_gate")}: {display_gate}</span><span class="status {chip_class}" id="status" role="status" data-i18n="{chip_key}">{t(chip_key)}</span></div>
+      <div class="success" id="success" role="status" aria-live="polite"{success_display}><div class="check" aria-hidden="true">✓</div><h2 id="success-title"></h2><p id="success-detail"></p><p class="ok" id="success-next"></p></div>
       <div class="layout">
-        <section class="card" id="receipt-details"><div class="card-head"><div><h2>Vehicle &amp; visit</h2><p>Entry camera evidence and parking details</p></div><span class="eyebrow">Receipt</span></div>
+        <section class="card" id="receipt-details"><div class="card-head"><div>{i18n("vehicle_visit", "h2")}{i18n("evidence", "p")}</div>{i18n("receipt", "span", ' class="eyebrow"')}</div>
           <div class="card-body">
             <div class="vehicle-media">{photo_block}{crop_block}</div>
-            <div class="platebox"><span class="plate">{display_plate}</span><span class="{'verified warning' if data.get('image_matches_plate') is False else 'verified'}">{'Review plate' if data.get('image_matches_plate') is False else 'Camera verified'}</span></div>
-            <p class="{image_note_class}">{display_image_note}</p>
+            <div class="platebox"><span class="plate">{display_plate}</span>{plate_badge}</div>
+            <p class="{image_note_class}">{escape(str(data.get("image_note") or ""))}</p>
             <div class="details">
-              <div><span class="detail-label">Entry time</span><span class="detail-value">{display_entry}</span></div>
-              <div><span class="detail-label">Gate</span><span class="detail-value">{display_gate}</span></div>
-              <div><span class="detail-label">Time inside</span><span class="detail-value" id="stay">{display_stay}</span></div>
-              <div><span class="detail-label">Visit state</span><span class="detail-value" id="inside-state">{display_inside_label}</span></div>
+              <div>{i18n("entry_time", "span", ' class="detail-label"')}<span class="detail-value">{escape(entry)}</span></div>
+              <div>{i18n("gate", "span", ' class="detail-label"')}<span class="detail-value">{display_gate}</span></div>
+              <div>{i18n("time_inside", "span", ' class="detail-label"')}<span class="detail-value" id="stay">{escape(str(data.get("duration_label") or "—"))}</span></div>
+              <div>{i18n("visit_state", "span", ' class="detail-label"')}<span class="detail-value" id="inside-state" data-i18n="{inside_key}">{t(inside_key)}</span></div>
             </div>
-            <div class="amount-box"><div><span class="detail-label">Amount due</span><div class="due" id="due">{display_currency} {remaining:,.0f}</div></div><div class="paid">Paid {display_currency} {paid:,.0f}<br>of {display_currency} {due:,.0f}</div></div>
+            <div class="amount-box"><div>{i18n("amount_due", "span", ' class="detail-label"')}<div class="due" id="due">{currency} {remaining:,.0f}</div></div><div class="paid" id="paid-of"></div></div>
           </div>
         </section>
-        <section class="card"><div class="card-head"><div><h2>Complete payment</h2><p>Choose how you want to settle this visit</p></div></div>
+        <section class="card" id="pay-card"><div class="card-head"><div>{i18n("pay_title", "h2")}{i18n("pay_sub", "p")}</div></div>
           <div class="card-body">
-            <div class="notice"><b>Check the details above first.</b><br>If the photo and plate do not match, ask the parking team to review the visit before paying.</div>
-            <div class="methods" role="radiogroup" aria-label="Choose a payment method">{method_options}</div>
+            <div class="notice">{i18n("check_first", "b")} {i18n("check_first_body")}</div>
+            <div class="methods" role="radiogroup">{method_options}</div>
             {phone_field}
-            {network_field}
-            <button class="btn" id="pay-mobile" type="button" {pay_disabled}>{online_label if data.get('online_payment_available') else 'Demo payment is off'} · {display_currency} {remaining:,.0f}</button>
-            <p id="online-help" class="muted">{online_help}</p><p id="msg" class="muted"></p>
-            <p class="muted" style="font-size:12px;margin:12px 0 0">Prefer cash? An attendant can take payment at the kiosk using this receipt.</p>
+            <button class="btn" id="pay-mobile" type="button" {pay_disabled}></button>
+            <p id="msg" class="muted" role="status" aria-live="polite"></p>
+            {i18n("cash_hint", "p", ' class="muted" style="font-size:13px;margin:12px 0 0"')}
           </div>
         </section>
       </div>
-      <div class="success" id="success"{success_display}><div class="check">✓</div><h2 id="success-title">Payment successful</h2><p id="success-detail">{display_currency} {paid:,.0f} paid.</p><p class="ok" id="success-next">You may now proceed to the exit gate.</p><a class="btn secondary" href="#receipt-details">View receipt details</a></div>
-      <section class="card kiosk-card" id="kiosk"><div class="card-head"><div><h2>Need help or cash payment?</h2><p>The same receipt works at the site kiosk</p></div><span class="eyebrow">Fallback</span></div><div class="card-body kiosk-content"><img class="qr" src="/p/{display_token}/qr.png" alt="Payment QR"><div><p>Scan this QR or type code <code>{display_token}</code> at the kiosk. An operator can confirm cash and update the visit immediately.</p><a class="btn secondary" href="#receipt-details">Back to payment</a></div></div></section>
-      <p class="footer-note">Lost paper is OK — your vehicle plate and this secure receipt link identify the visit.</p>
+      <section class="card kiosk-card" id="kiosk"><div class="card-head"><div>{i18n("kiosk_title", "h2")}{i18n("kiosk_sub", "p")}</div>{i18n("other_ways", "span", ' class="eyebrow"')}</div><div class="card-body kiosk-content"><img class="qr" src="/p/{display_token}/qr.png" alt=""><div><p>{i18n("kiosk_body_1")} <code>{display_token}</code></p>{i18n("kiosk_body_2", "p")}<a class="btn secondary" href="#pay-card" data-i18n="back_to_pay">{t("back_to_pay")}</a></div></div></section>
+      {i18n("footer", "p", ' class="footer-note"')}
     <script>
+      const STRINGS = {page_strings};
+      let lang = {json.dumps(lang)};
       const token = {json.dumps(str(token))};
       const externalPay = {'true' if external_pay else 'false'};
-      const payBtn = document.getElementById("pay-mobile");
-      const phoneInput = document.getElementById("phone");
-      const networkInput = document.getElementById("network");
-      const msg = document.getElementById("msg");
-      const success = document.getElementById("success");
-      const successTitle = document.getElementById("success-title");
-      const successDetail = document.getElementById("success-detail");
-      const successNext = document.getElementById("success-next");
-      const onlineHelp = document.getElementById("online-help");
-        const methodInputs = document.querySelectorAll('input[name="payment-method"]');
-      let pendingSince = 0;
-        function selectedMethod() {{ return document.querySelector('input[name="payment-method"]:checked')?.value || "MOBILE_SIMULATED"; }}
-            function updatePayLabel(currency, amount, available = true) {{
-          if (externalPay) payBtn.textContent = "Send mobile-money prompt · " + currency + " " + Math.round(amount).toLocaleString();
-                else if (!available) payBtn.textContent = "Demo payment is off · " + currency + " " + Math.round(amount).toLocaleString();
-          else payBtn.textContent = (selectedMethod() === "CARD_SIMULATED" ? "Simulate card payment · " : "Simulate mobile payment · ") + currency + " " + Math.round(amount).toLocaleString();
-        }}
-        methodInputs.forEach(input => input.addEventListener("change", () => updatePayLabel(document.getElementById("due").textContent.split(" ")[0], Number(document.getElementById("due").textContent.replace(/[^0-9.]/g, "")) || 0)));
-      const statusUrl = externalPay
-        ? "/api/public/payment-status/" + encodeURIComponent(token)
-        : "/p/" + encodeURIComponent(token) + "/status";
-      async function refresh() {{
-        const res = await fetch(statusUrl);
-        if (!res.ok) return;
-        const data = await res.json();
-        const statusEl = document.getElementById("status");
-        statusEl.textContent = data.paid ? "PAID" : data.status;
-        statusEl.className = "status" + (data.paid ? " paid" : "");
-        document.getElementById("due").textContent = data.currency + " " + Math.round(data.amount_remaining).toLocaleString();
-        updatePayLabel(data.currency, data.amount_remaining, data.online_payment_available);
-        if (data.duration_label) document.getElementById("stay").textContent = data.duration_label;
-        if (data.still_inside !== undefined) document.getElementById("inside-state").textContent = data.still_inside ? "Still inside" : "Visit complete";
-        const intent = data.intent || null;
-        const waiting = externalPay && intent && intent.status === "PENDING" && !data.paid;
-        payBtn.disabled = !data.payable || !data.online_payment_available || waiting;
-        payBtn.style.display = data.payable ? "block" : "none";
-        onlineHelp.textContent = data.online_payment_available
-          ? ""
-                    : "Demo payments are off. Restart the development server with SMARTPARK_ALLOW_PUBLIC_SIMULATED_PAYMENTS=true to enable them; kiosk payment remains available.";
-        if (data.payment_stage === "PAID") {{
+      let last = {json.dumps({k: data.get(k) for k in ("currency", "amount_remaining", "amount_paid", "amount_due", "paid", "payable", "online_payment_available", "payment_stage", "can_exit", "still_inside")}, default=str)};
+      let msgState = null;   // [key, className] so the message follows a language switch
+      const $ = id => document.getElementById(id);
+      const payBtn = $("pay-mobile"), phoneInput = $("phone"), msg = $("msg");
+      const t = (key, vars) => String((STRINGS[lang] || STRINGS.en)[key] || STRINGS.en[key] || key)
+        .replace(/\\{{(\\w+)\\}}/g, (_, k) => (vars && vars[k] != null) ? vars[k] : "");
+      const money = (cur, n) => cur + " " + Math.round(Number(n) || 0).toLocaleString("en-US");
+      function selectedMethod() {{ return document.querySelector('input[name="payment-method"]:checked')?.value || "MOBILE_SIMULATED"; }}
+      function say(key, cls) {{ msgState = key ? [key, cls || "muted"] : null; msg.textContent = key ? t(key) : ""; msg.className = key ? (cls || "muted") : "muted"; }}
+      function sayText(text, cls) {{ msgState = null; msg.textContent = text; msg.className = cls || "error"; }}
+      function apiError(data, fallbackKey) {{
+        const d = data && (data.detail ?? data.error);
+        if (d && typeof d === "object") return d.message || d.code || t(fallbackKey);
+        return d ? String(d) : t(fallbackKey);
+      }}
+      /** Tanzanian mobile number as 2557XXXXXXXX, or null. Same rule as the portal. */
+      function tzPhone(raw) {{
+        let n = String(raw || "").replace(/[^\\d+]/g, "").replace(/^\\+/, "");
+        if (n.startsWith("255")) n = n.slice(3);
+        if (n.startsWith("0")) n = n.slice(1);
+        return /^[67]\\d{{8}}$/.test(n) ? "255" + n : null;
+      }}
+      function render() {{
+        const d = last, cur = d.currency || "TZS";
+        $("due").textContent = money(cur, d.amount_remaining);
+        $("paid-of").textContent = t("paid_of", {{paid: money(cur, d.amount_paid), due: money(cur, d.amount_due)}});
+        const amount = money(cur, d.amount_remaining);
+        payBtn.textContent = !d.online_payment_available ? t("btn_off")
+          : externalPay ? t("btn_send", {{amount}})
+          : t(selectedMethod() === "CARD_SIMULATED" ? "btn_sim_card" : "btn_sim_mobile", {{amount}});
+        // Nothing to press when mobile money is off: the message says so, and on phones the
+        // button floats over the page.
+        payBtn.style.display = d.payable && d.online_payment_available ? "block" : "none";
+        const status = $("status");
+        const chip = d.paid ? "chip_paid" : (Number(d.amount_remaining) <= 0 ? "chip_free" : "chip_due");
+        status.dataset.i18n = chip; status.textContent = t(chip);
+        status.className = "status" + (chip === "chip_due" ? "" : " paid");
+        const inside = $("inside-state");
+        if (d.still_inside != null) {{ inside.dataset.i18n = d.still_inside ? "still_inside" : "visit_done"; inside.textContent = t(inside.dataset.i18n); }}
+        const success = $("success");
+        if (d.payment_stage === "PAID") {{
           success.style.display = "block";
-          successTitle.textContent = "Payment successful";
-          successDetail.textContent = data.currency + " " + Math.round(data.amount_paid).toLocaleString() + " paid.";
-          successNext.textContent = data.can_exit ? "You may now proceed to the exit gate." : "Payment recorded. Follow the exit-lane instructions.";
-        }} else if (data.payment_stage === "NO_PAYMENT_REQUIRED") {{
+          $("success-title").textContent = t("success_title");
+          $("success-detail").textContent = t("paid_amount", {{amount: money(cur, d.amount_paid)}});
+          $("success-next").textContent = d.can_exit ? t("go_exit") : t("follow_exit");
+        }} else if (d.payment_stage === "NO_PAYMENT_REQUIRED") {{
           success.style.display = "block";
-          successTitle.textContent = "No payment required";
-          successDetail.textContent = "This visit is within the free period.";
-          successNext.textContent = data.can_exit ? "You may now proceed to the exit gate." : "Keep this receipt for exit.";
+          $("success-title").textContent = t("no_fee_title");
+          $("success-detail").textContent = t("no_fee_body");
+          $("success-next").textContent = d.can_exit ? t("go_exit") : t("keep_receipt");
         }} else {{
           success.style.display = "none";
         }}
+        if (msgState) msg.textContent = t(msgState[0]);
+      }}
+      function applyLanguage(next) {{
+        lang = STRINGS[next] ? next : "en";
+        document.documentElement.lang = lang;
+        document.querySelectorAll("[data-i18n]").forEach(el => {{ el.textContent = t(el.dataset.i18n); }});
+        document.querySelectorAll("[data-i18n-placeholder]").forEach(el => {{ el.placeholder = t(el.dataset.i18nPlaceholder); }});
+        const btn = $("lang");
+        btn.textContent = t("lang_switch");
+        btn.lang = lang === "sw" ? "en" : "sw";
+        render();
+      }}
+      $("lang").addEventListener("click", () => {{
+        const next = lang === "sw" ? "en" : "sw";
+        try {{ localStorage.setItem("zirp.lang", next); }} catch (_) {{}}
+        applyLanguage(next);
+      }});
+      document.querySelectorAll('input[name="payment-method"]').forEach(input => input.addEventListener("change", render));
+      const statusUrl = externalPay
+        ? "/api/public/payment-status/" + encodeURIComponent(token)
+        : "/p/" + encodeURIComponent(token) + "/status";
+      let pendingSince = 0, offline = false;
+      async function refresh() {{
+        let data;
+        try {{
+          const res = await fetch(statusUrl, {{cache: "no-store"}});
+          if (!res.ok) return;
+          data = await res.json();
+        }} catch (_) {{
+          if (!offline) {{ offline = true; say("offline", "error"); }}
+          return;
+        }}
+        if (offline) {{ offline = false; say(null); }}
+        last = data;
+        render();
+        const intent = data.intent || null;
+        const waiting = externalPay && intent && intent.status === "PENDING" && !data.paid;
+        payBtn.disabled = !data.payable || !data.online_payment_available || waiting;
         if (!data.payable) {{
-          msg.textContent = data.pay_blocked_reason || (data.paid ? "Paid. You can leave when the exit camera reads your plate." : "Nothing to pay.");
-          msg.className = data.paid ? "ok" : "muted";
+          if (data.pay_blocked_reason) sayText(data.pay_blocked_reason, "muted");
+          else say(data.paid ? "paid_exit" : "nothing", data.paid ? "ok" : "muted");
+        }} else if (!data.online_payment_available) {{
+          say("unavailable", "muted");
         }} else if (waiting) {{
-          msg.textContent = "Approve the payment prompt on your phone. This page updates when the provider confirms.";
-          msg.className = "muted";
+          say("approve", "muted");
         }} else if (externalPay && intent && ["FAILED", "EXPIRED", "BLOCKED", "MISMATCH"].includes(intent.status) && pendingSince) {{
-          msg.textContent = intent.status === "MISMATCH"
-            ? "Payment needs staff review at the kiosk."
-            : ("Payment was not completed" + (intent.message ? " (" + intent.message + ")" : "") + ". Try again or pay at the kiosk.");
-          msg.className = "muted";
+          say(intent.status === "MISMATCH" ? "mismatch" : "failed", "error");
           pendingSince = 0;
         }}
       }}
       payBtn.addEventListener("click", async () => {{
+        let phone = null;
+        if (externalPay) {{
+          phone = tzPhone(phoneInput && phoneInput.value);
+          phoneInput.setAttribute("aria-invalid", phone ? "false" : "true");
+          if (!phone) {{ say(phoneInput.value.trim() ? "phone_invalid" : "enter_phone", "error"); phoneInput.focus(); return; }}
+        }}
         payBtn.disabled = true;
-        msg.className = "muted";
         try {{
           let res, data;
-          const method = selectedMethod();
           if (externalPay) {{
-            const phone = (phoneInput && phoneInput.value || "").trim();
-            if (!phone) throw new Error("Enter the mobile number that will pay.");
-            msg.textContent = "Sending payment prompt to your phone…";
-            const network = (networkInput && networkInput.value || "").trim();
+            say("sending");
             res = await fetch("/api/public/payment-intents", {{
-              method: "POST",
-              headers: {{"Content-Type": "application/json"}},
-              body: JSON.stringify({{token: token, phone: phone, ...(network ? {{network: network}} : {{}})}}),
+              method: "POST", headers: {{"Content-Type": "application/json"}},
+              body: JSON.stringify({{token: token, phone: phone}}),
             }});
-            data = await res.json();
-            if (!res.ok) throw new Error(data.detail || data.error || "Payment could not be started");
-            if (data.already_paid) {{ msg.textContent = "Already paid."; msg.className = "ok"; }}
-            else {{ pendingSince = Date.now(); msg.textContent = "Approve the prompt on your phone. Waiting for confirmation…"; }}
+            data = await res.json().catch(() => ({{}}));
+            if (!res.ok) {{ sayText(apiError(data, "start_failed")); payBtn.disabled = false; return; }}
+            if (data.already_paid) say("already_paid", "ok");
+            else {{ pendingSince = Date.now(); say("approve"); }}
           }} else {{
-            msg.textContent = "Confirming payment…";
+            say("confirming");
             res = await fetch("/p/" + encodeURIComponent(token) + "/pay", {{
-              method: "POST",
-              headers: {{"Content-Type": "application/json"}},
-              body: JSON.stringify({{method: method}}),
+              method: "POST", headers: {{"Content-Type": "application/json"}},
+              body: JSON.stringify({{method: selectedMethod()}}),
             }});
-            data = await res.json();
-            if (!res.ok) throw new Error(data.detail || "Payment failed");
-            msg.textContent = data.already_paid ? "Already paid." : "Payment recorded.";
-            msg.className = "ok";
+            data = await res.json().catch(() => ({{}}));
+            if (!res.ok) {{ sayText(apiError(data, "start_failed")); payBtn.disabled = false; return; }}
+            say(data.already_paid ? "already_paid" : "recorded", "ok");
           }}
           await refresh();
-        }} catch (err) {{
-          msg.textContent = err.message || String(err);
-          msg.className = "muted";
+        }} catch (_) {{
+          say("offline", "error");
           payBtn.disabled = false;
         }}
       }});
+      let saved = null;
+      try {{ saved = localStorage.getItem("zirp.lang"); }} catch (_) {{}}
+      if (saved && saved !== lang && !new URLSearchParams(location.search).has("lang")) applyLanguage(saved); else render();
+      refresh();
       setInterval(refresh, externalPay ? 3000 : 5000);
     </script>
     </main></body></html>"""

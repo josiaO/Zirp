@@ -52,6 +52,7 @@ class MainWindow(DesktopShell):
         self._install_shortcuts()
         self._install_link_banner()
         self._install_manual_open_banner()
+        self._install_kiosk_help_banner()
         # Do not setGeometry() to the full screen rect. On Windows the frame is
         # taller than the client area, Qt retries, and the window grows forever.
     def _install_link_banner(self):
@@ -161,7 +162,95 @@ class MainWindow(DesktopShell):
             self._poll_manual_opens()
         run_task(self, lambda: api.post(f"/manual-opens/{event_id}/acknowledge", {"note": note}, timeout=10), done,
                  title="Acknowledge manual open")
+    def _install_kiosk_help_banner(self):
+        """Amber banner and a ring when a driver presses Help on an Android kiosk."""
+        self.kiosk_help_bar=None
+        self._kiosk_help_rows=[]
+        self._kiosk_help_rang={}
+        self._kiosk_help_worker=None
+        self._kiosk_help_timer=None
+        self._kiosk_help_dialog=None
+        if not any(api.can(p) for p in ("alerts.view", "exits.confirm", "payments.cash_exceptions")):
+            return
+        bar=QWidget()
+        bar.setObjectName("kioskHelpBanner")
+        row=QHBoxLayout(bar)
+        row.setContentsMargins(14,6,8,6)
+        self.kiosk_help_label=QLabel("")
+        self.kiosk_help_label.setWordWrap(True)
+        self.kiosk_help_label.setAccessibleName("Kiosk help calls")
+        row.addWidget(self.kiosk_help_label, 1)
+        self.kiosk_help_open=QPushButton("Answer")
+        self.kiosk_help_open.setToolTip("See the kiosk photo, play the voice message and answer the driver")
+        self.kiosk_help_open.clicked.connect(self._open_kiosk_help)
+        row.addWidget(self.kiosk_help_open)
+        bar.setStyleSheet("#kioskHelpBanner{background:#B54708;} #kioskHelpBanner QLabel{color:white;font-weight:700;}")
+        bar.setVisible(False)
+        self.workspace_root.layout().insertWidget(2, bar)
+        self.kiosk_help_bar=bar
+        self._kiosk_help_timer=QTimer(self)
+        self._kiosk_help_timer.setInterval(4000)
+        self._kiosk_help_timer.timeout.connect(self._poll_kiosk_help)
+        self._kiosk_help_timer.start()
+        QTimer.singleShot(0, self._poll_kiosk_help)
+    def _poll_kiosk_help(self):
+        if self.kiosk_help_bar is None or not hasattr(api, "base_url"):
+            return
+        running=getattr(self._kiosk_help_worker, "isRunning", None)
+        if callable(running) and running():
+            return
+        worker=Worker(lambda: api.get("/kiosk-cash/help", timeout=5))
+        worker.done.connect(self._show_kiosk_help)
+        worker.failed.connect(lambda _message, w=worker: self._kiosk_help_failed(w))
+        worker.finished.connect(lambda: setattr(self, "_kiosk_help_worker", None))
+        self._kiosk_help_worker=worker
+        worker.start()
+    def _kiosk_help_failed(self, worker):
+        # Kiosk payments are off on this site (404), or this account may not answer (403): stop asking.
+        # Outages are the link banner's to report.
+        if getattr(getattr(worker, "error", None), "status_code", 0) in (403, 404):
+            self._kiosk_help_timer.stop()
+    def _show_kiosk_help(self, rows):
+        import time as _time
+        from app.desktop.kiosk_help import kiosk_help_banner, ring
+        rows=rows if isinstance(rows, list) else []
+        self._kiosk_help_rows=rows
+        text=kiosk_help_banner(rows)
+        self.kiosk_help_bar.setVisible(bool(text))
+        self.kiosk_help_label.setText(text)
+        # Ring for a new call or a new press, then every 20 s while nobody has answered.
+        now=_time.monotonic()
+        due=False
+        for call in rows:
+            if call.get("status") != "open":
+                continue
+            key=call.get("id")
+            mark=(call.get("rings"), call.get("rang_at"))
+            last=self._kiosk_help_rang.get(key)
+            if last is None or last[0] != mark or now - last[1] >= 20:
+                self._kiosk_help_rang[key]=(mark, now)
+                due=True
+        if due:
+            ring()
+            self.statusBar().showMessage(text)
+            QApplication.alert(self, 0)
+    def _open_kiosk_help(self):
+        from app.desktop.kiosk_help import make_dialog
+        if not self._kiosk_help_rows:
+            return
+        waiting=[c for c in self._kiosk_help_rows if c.get("status") == "open"]
+        call=(waiting or self._kiosk_help_rows)[0]
+        if self._kiosk_help_dialog is not None:
+            self._kiosk_help_dialog.close()
+        self._kiosk_help_dialog=make_dialog(self, api, call, self._poll_kiosk_help)
+        self._kiosk_help_dialog.show()
     def closeEvent(self, event):
+        help_timer=getattr(self, "_kiosk_help_timer", None)
+        if help_timer is not None:
+            help_timer.stop()
+        help_wait=getattr(getattr(self, "_kiosk_help_worker", None), "wait", None)
+        if callable(help_wait):
+            help_wait(4000)
         timer=getattr(self, "_link_timer", None)
         if timer is not None:
             timer.stop()

@@ -105,6 +105,48 @@ cd "C:\Program Files\Zirp\current"
 Most day-to-day settings (tariffs, parking rules, calibration, mobile money,
 alerts) are in the desktop app under **Settings**, not in the file.
 
+## Entry tickets
+
+Settings → **Tickets** in the desktop app (needs *settings.manage*) decides
+how the printed entry ticket looks. Changes apply to the next ticket; no
+restart.
+
+| Setting | What it does |
+| --- | --- |
+| Language | English, Kiswahili, or both (labels side by side, each instruction in both) |
+| Paper | 80 mm roll (48 characters a line) or 58 mm roll (32). Pick the roll in the printer, or lines break badly |
+| Lines under the name | Up to 3: address, phone, TIN… The name itself is the site name from the **Site** tab |
+| Lines at the bottom | Up to 3: "Thank you · Asante", opening hours, the lost-ticket charge… |
+| Help phone | Printed as "Help: …" / "Msaada: …" |
+| Show rate, gate, reference, exit note | Hide what your site doesn't need. Keep the reference if drivers type tickets at the kiosk |
+
+**Preview** renders a sample ticket (plate `T123ABC`, not a real visit) with
+the changes you haven't saved yet and opens it in the browser, laid out line
+for line like the thermal print. Parking rules → **Print test ticket** prints
+one on the real printer at the chosen paper width.
+
+The same settings are on the API: `GET`/`PATCH /settings/ticket`, and
+`GET /settings/ticket/preview` (saved) or `POST` with a draft.
+
+## Cash kiosk: when a driver calls the attendant
+
+The kiosk speaks English or Kiswahili (the driver switches at the top right;
+each new driver starts in the site's language, Settings → Site). It sends a
+driver to the attendant in these cases:
+
+| The kiosk says | What happened | What you do |
+| --- | --- | --- |
+| **Change: TZS …** | The last note was more than was owed | Give that change from the float. The receipt prints "Change given" |
+| **Keep this slip** (credit slip) | The Site Server stopped answering with cash already in the box | Keep the driver's slip. The kiosk retries on its own; when the server is back, check the visit in Sessions. The slip is not a paid receipt |
+| **Please call the attendant** + Reference | The note reader faulted, or a note needs checking | Look up the reference under Payments; nothing uncertain is credited automatically |
+| **Cannot take cash** | Nothing is owed, or another kiosk is already taking payment for this visit | Check the visit in Sessions |
+| **Receipt was not printed** | Printer out of paper or jammed | Fix the printer and press **Reprint receipt** on the kiosk |
+
+A driver who walks away mid-payment is timed out after 2 minutes; whatever was
+inserted is already credited. The screen returns to the start after a short
+countdown (any touch gives more time), and the next driver never sees the
+previous car's photo.
+
 ## What happens when things fail
 
 | What fails | What Zirp does | What you do |

@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+captures/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.jks
+*.keystore
+keystore.properties
+/app/release/
+!gradle/wrapper/gradle-wrapper.jar

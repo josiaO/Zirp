@@ -141,6 +141,35 @@ class KioskCashTests(KioskCashBase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["last_note_seq"], 0)
         self.assertTrue(r.json()["attended"])
+        self.assertIn(r.json()["language"], ("en", "sw"))
+        self.assertIn("site_name", r.json())
+
+    def test_entry_time_is_site_local_and_the_same_instant(self):
+        """Drivers read their own clock time (Africa/Dar_es_Salaam by default), never UTC."""
+        from app.services.site_policy import site_policy, site_zoneinfo
+
+        visit = self.lookup()
+        shown = datetime.fromisoformat(visit["entry_time"])
+        with self.Session() as db:
+            row = db.get(ParkingSession, self.visit_id)
+            entry = row.entry_time if row.entry_time.tzinfo else row.entry_time.replace(tzinfo=timezone.utc)
+            zone = site_zoneinfo(site_policy(db))
+        self.assertEqual(shown, entry)
+        self.assertEqual(shown.utcoffset(), entry.astimezone(zone).utcoffset())
+
+    def test_receipt_shows_site_local_times(self):
+        op, _ = self.open_op()
+        seq = 0
+        while True:
+            seq += 1
+            if self.note(op, seq, 10000)["remaining"] == 0:
+                break
+        done = self.client.post(f"/kiosk/v1/cash-operations/{op}/complete", json={"reason": "settled"},
+                                headers=self.headers).json()
+        lines = done["receipt"]["lines"]
+        self.assertFalse(any("UTC" in line for line in lines), lines)
+        self.assertTrue(any(line.startswith("Entry: ") for line in lines), lines)
+        self.assertTrue(any(line.startswith("Paid:  ") for line in lines), lines)
 
     def test_full_payment_with_change(self):
         due = self.lookup()["remaining"]
@@ -182,7 +211,7 @@ class KioskCashTests(KioskCashBase):
 
     def test_operation_stays_open_across_notes(self):
         op, _ = self.open_op()
-        self.note(op, 1, 500)
+        self.note(op, 1, 1000)
         with self.Session() as db:
             intent = db.scalar(select(PaymentIntent).where(PaymentIntent.provider_id == "kiosk_cash"))
             self.assertEqual(intent.status, "PENDING")
@@ -219,12 +248,12 @@ class KioskCashTests(KioskCashBase):
     def test_partial_payment_then_walk_away(self):
         due = self.lookup()["remaining"]
         op, _ = self.open_op()
-        self.note(op, 1, 500)
+        self.note(op, 1, 1000)
         done = self.client.post(f"/kiosk/v1/cash-operations/{op}/complete", json={"reason": "timeout"},
                                 headers=self.headers).json()
         self.assertEqual(done["receipt"]["kind"], "BALANCE_DUE")
-        self.assertEqual(done["remaining"], due - 500)
-        self.assertEqual(self.lookup()["amount_paid"], 500)
+        self.assertEqual(done["remaining"], due - 1000)
+        self.assertEqual(self.lookup()["amount_paid"], 1000)
 
     def test_complete_without_notes_expires(self):
         op, _ = self.open_op()
@@ -247,8 +276,8 @@ class KioskCashTests(KioskCashBase):
 
     def test_seq_gap_is_reported_to_supervisors(self):
         op, _ = self.open_op()
-        self.note(op, 1, 500)
-        self.note(op, 4, 500)
+        self.note(op, 1, 1000)
+        self.note(op, 4, 1000)
         exc = self.client.get("/kiosk-cash/exceptions", headers=self.sup_headers).json()
         gaps = [e for e in exc if e["kind"] == "seq_gap"]
         self.assertEqual(len(gaps), 1)
@@ -284,13 +313,13 @@ class KioskCashTests(KioskCashBase):
     def test_cash_box_count_compares_with_ledger(self):
         op, _ = self.open_op()
         self.note(op, 1, 10000)
-        self.note(op, 2, 500)
+        self.note(op, 2, 1000)
         r = self.client.post("/kiosk-cash/collections", headers=self.sup_headers,
                              json={"kiosk_device_id": self.device.id, "counted_amount": 10000})
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
-        self.assertEqual(body["ledger_amount"], 10500)
-        self.assertEqual(body["difference"], -500)
+        self.assertEqual(body["ledger_amount"], 11000)
+        self.assertEqual(body["difference"], -1000)
         self.assertEqual(body["notes_count"], 2)
         # The next count starts after this one.
         r2 = self.client.post("/kiosk-cash/collections", headers=self.sup_headers,
@@ -363,13 +392,70 @@ class KioskCashTests(KioskCashBase):
 
         op, _ = self.open_op()
         self.assertFalse(exit_allowed())
-        self.note(op, 1, 500)
+        self.note(op, 1, 1000)
         self.assertFalse(exit_allowed())        # partial
         seq = 1
         while self.lookup()["remaining"] > 0:
             seq += 1
             self.note(op, seq, 10000)
         self.assertTrue(exit_allowed())
+
+
+class KioskVisitPhotoTests(KioskCashBase):
+    """The kiosk shows the entry photo and plate crop through its own routes (also on the TLS listener)."""
+
+    def setUp(self):
+        super().setUp()
+        import tempfile
+
+        from app.config import settings
+
+        self._media = tempfile.TemporaryDirectory()
+        self._old_media = settings.shared_media_dir
+        settings.shared_media_dir = Path(self._media.name)
+        for folder in ("snapshots", "crops"):
+            (Path(self._media.name) / folder).mkdir()
+
+    def tearDown(self):
+        from app.config import settings
+
+        settings.shared_media_dir = self._old_media
+        super().tearDown()
+        self._media.cleanup()
+
+    def _capture(self, snapshot=b"\xff\xd8car\xff\xd9", crop=b"\xff\xd8plate\xff\xd9"):
+        from app.models import VehicleCapture
+
+        (Path(self._media.name) / "snapshots" / "t1.jpg").write_bytes(snapshot)
+        (Path(self._media.name) / "crops" / "t1.jpg").write_bytes(crop)
+        with self.Session() as db:
+            db.add(VehicleCapture(plate="T000TEST", snapshot_path="snapshots/t1.jpg", crop_path="crops/t1.jpg"))
+            db.commit()
+
+    def test_lookup_links_photo_and_plate_and_kiosk_can_fetch_them(self):
+        self._capture()
+        visit = self.lookup()
+        self.assertEqual(visit["image_url"], f"/kiosk/v1/visits/{self.visit_id}/photo.jpg")
+        self.assertEqual(visit["plate_image_url"], f"/kiosk/v1/visits/{self.visit_id}/plate.jpg")
+        photo = self.client.get(visit["image_url"], headers=self.headers)
+        self.assertEqual(photo.status_code, 200, photo.text)
+        self.assertEqual(photo.headers["content-type"], "image/jpeg")
+        self.assertEqual(photo.content, b"\xff\xd8car\xff\xd9")
+        plate = self.client.get(visit["plate_image_url"], headers=self.headers)
+        self.assertEqual(plate.content, b"\xff\xd8plate\xff\xd9")
+
+    def test_photo_needs_a_signed_in_kiosk(self):
+        self._capture()
+        r = self.client.get(f"/kiosk/v1/visits/{self.visit_id}/photo.jpg")
+        self.assertIn(r.status_code, (401, 403))
+
+    def test_no_capture_means_no_url_and_404(self):
+        visit = self.lookup()
+        self.assertIsNone(visit["image_url"])
+        self.assertIsNone(visit["plate_image_url"])
+        r = self.client.get(f"/kiosk/v1/visits/{self.visit_id}/photo.jpg", headers=self.headers)
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.json()["detail"]["code"], "no_photo")
 
 
 class KioskSimulatorRecoveryTests(KioskCashBase):

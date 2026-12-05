@@ -375,6 +375,10 @@ class ApiClient:
     def post(self, path, payload=None, timeout=15):
         return self._send("post", path, json=payload or {}, timeout=timeout).json()
 
+    def post_text(self, path, payload=None, timeout=15):
+        """POST JSON, return the body as text (an HTML preview, for instance)."""
+        return self._send("post", path, json=payload or {}, timeout=timeout).text
+
     def put(self, path, payload=None, timeout=15):
         return self._send("put", path, json=payload or {}, timeout=timeout).json()
 

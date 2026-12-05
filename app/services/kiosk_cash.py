@@ -55,8 +55,9 @@ from app.services.kiosk_devices import KIND_ANDROID_CASH
 PROVIDER_ID = "kiosk_cash"
 METHOD = "KIOSK_CASH"
 RECOVERY_REQUIRED = "RECOVERY_REQUIRED"
-# Tanzanian banknotes a validator may report. 500 is kept for older notes.
-TZS_DENOMINATIONS = (500, 1000, 2000, 5000, 10000)
+# Tanzanian banknotes in circulation. 500 is a coin, not a note, so a banknote
+# validator never stacks it; change below 1000 is handled by the attendant.
+TZS_DENOMINATIONS = (1000, 2000, 5000, 10000)
 OPERATION_TTL = timedelta(minutes=15)
 CLOSE_REASONS = ("settled", "driver_cancelled", "timeout", "supervisor")
 _OPERATION_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -71,6 +72,14 @@ def _aware(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _site_local(db: Session, value: datetime | None) -> datetime | None:
+    """*value* in the site's timezone (Settings → Site), so drivers read their own clock time."""
+    from app.services.site_policy import as_site_local, site_policy
+
+    value = _aware(value)
+    return as_site_local(value, site_policy(db)) if value is not None else None
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -104,9 +113,18 @@ def device_for_user(db: Session, user: User) -> KioskDevice:
     return row
 
 
-def device_info(device: KioskDevice) -> dict[str, Any]:
-    """What the kiosk needs after sign-in, above all where its note counter is."""
+def device_info(device: KioskDevice, db: Session | None = None) -> dict[str, Any]:
+    """What the kiosk needs after sign-in, above all where its note counter is.
+
+    ``site_name`` and ``language`` (the site's default driver language, "en"
+    or "sw") let the kiosk greet drivers the way the rest of the site does.
+    """
+    from app.services.site_policy import site_policy
+
+    policy = site_policy(db)
     return {
+        "site_name": str(policy.get("name") or ""),
+        "language": str(policy.get("language") or "en"),
         "device_id": device.device_id,
         "name": device.name,
         "kind": device.kind,
@@ -169,14 +187,20 @@ def visit_view(db: Session, row: ParkingSession, device: KioskDevice) -> dict[st
     paid = _money(paid_total(db, row.id))
     remaining = max(0, due - paid)
     entry = _aware(row.entry_time)
+    entry_local = _site_local(db, entry)
     open_op = _open_operation(db, row)
     subscriber = (getattr(row, "parker_kind", None) or "CASUAL").upper() not in {"", "CASUAL"}
     closed = (row.status or "").upper() == "CLOSED" or row.exit_time is not None
+    photos = _photo_paths(db, row)
     return {
         "visit_id": row.id,
         "plate": row.plate,
-        "image_url": f"/p/{row.public_token}/snapshot.jpg" if row.public_token else None,
-        "entry_time": entry.isoformat() if entry else None,
+        # Kiosk routes, so the photo also works on the kiosk-only TLS listener.
+        # Offered only while the file exists (media is pruned after retention).
+        "image_url": f"/kiosk/v1/visits/{row.id}/photo.jpg" if photos.get("photo") else None,
+        "plate_image_url": f"/kiosk/v1/visits/{row.id}/plate.jpg" if photos.get("plate") else None,
+        # Site-local with its offset (e.g. +03:00): the same instant, shown as the driver's clock time.
+        "entry_time": entry_local.isoformat() if entry_local else None,
         "duration_seconds": int((_now() - entry).total_seconds()) if entry else None,
         "amount_due": due,
         "amount_paid": paid,
@@ -186,6 +210,42 @@ def visit_view(db: Session, row: ParkingSession, device: KioskDevice) -> dict[st
         "cash_allowed": bool(remaining > 0 and not subscriber and not closed and device.status == "ACTIVE"),
         "open_operation_id": (open_op.extra or {}).get("operation_id") if open_op else None,
     }
+
+
+def _photo_paths(db: Session, row: ParkingSession) -> dict[str, Any]:
+    """Files of the entry capture used for this visit: {"photo": Path, "plate": Path}, only those that exist."""
+    from app.services.kiosk_lookup import capture_for_session
+    from app.services.preview import media_path
+
+    capture = capture_for_session(db, row)
+    found: dict[str, Any] = {}
+    if capture is None:
+        return found
+    for kind, stored in (("photo", capture.snapshot_path), ("plate", capture.crop_path)):
+        text = str(stored or "").replace("\\", "/")
+        if "/" not in text:
+            continue
+        folder, name = text.split("/", 1)
+        path = media_path(folder, name)
+        if path is not None:
+            found[kind] = path
+    return found
+
+
+def visit_photo(db: Session, device: KioskDevice, visit_id: int, kind: str):
+    """The entry photo ("photo") or plate crop ("plate") of a visit, for the kiosk screen.
+
+    Kiosk devices may see the unblurred photo (as signed-in kiosk users always
+    could through the receipt route): the driver at the kiosk compares it with
+    their car before paying. The public receipt page keeps its own privacy mode.
+    """
+    row = db.get(ParkingSession, visit_id)
+    if row is None:
+        raise _error(404, "visit_not_found", "No such visit.")
+    path = _photo_paths(db, row).get(kind)
+    if path is None:
+        raise _error(404, "no_photo", "No photo is stored for this visit.")
+    return path
 
 
 def lookup_visit(db: Session, device: KioskDevice, query: str) -> dict[str, Any]:
@@ -459,10 +519,16 @@ def receipt_for(db: Session, intent: PaymentIntent) -> dict[str, Any]:
     if row is not None and remaining == 0 and credited == 0:
         kind = "NO_CHARGE"
     currency = (intent.currency or "TZS").upper()
-    lines = ["PARKING PAYMENT", f"Vehicle: {row.plate if row else '-'}"]
-    entry = _aware(row.entry_time) if row else None
+    from app.services.site_policy import site_policy
+
+    site = str(site_policy(db).get("name") or "").strip()
+    lines = ([site.upper()[:32]] if site else []) + ["PARKING PAYMENT", f"Vehicle: {row.plate if row else '-'}"]
+    entry = _site_local(db, row.entry_time) if row else None
     if entry:
-        lines.append(f"Entry: {entry.strftime('%Y-%m-%d %H:%M')} UTC")
+        lines.append(f"Entry: {entry.strftime('%d %b %Y %H:%M')}")
+    paid_at = _site_local(db, max((_aware(n.created_at) for n in notes if n.created_at), default=None))
+    if paid_at:
+        lines.append(f"Paid:  {paid_at.strftime('%d %b %Y %H:%M')}")
     lines += [
         f"Cash inserted: {currency} {inserted:,}",
         f"Paid for parking: {currency} {credited:,}",

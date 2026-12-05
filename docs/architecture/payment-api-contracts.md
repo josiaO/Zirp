@@ -45,16 +45,39 @@ A `Kiosk Cash Device` account cannot use `/p/{token}/kiosk-pay`,
 | `POST /p/{token}/kiosk-pay` | staffed desk | now accepts `request_id` (8–40 chars, `[A-Za-z0-9_-]`): a retry with the same id is one payment. An `amount` above the balance is credited at the balance and the rest returned as `change_due` (also kept on the ledger row as `tendered` / `change_due`) |
 | `GET /p/{token}/snapshot.jpg` | kiosks, staff | now also allowed for `kiosk.lookup` |
 
+## Pairing (no sign-in)
+
+A kiosk that is not enrolled asks to be; nothing happens until an
+administrator approves it in the desktop app.
+
+`POST /kiosk/v1/pairing` `{"name": "Exit kiosk", "secret": "<43+ random chars>", "app_version": "0.1.0"}`
+→ `{"request_id": "...", "code": "4821", "expires_in": 900}`. At most five
+requests wait at once (429 `too_many_requests`); ten per address per ten minutes.
+
+`GET /kiosk/v1/pairing/{request_id}` with header `X-Pairing-Secret: <secret>`
+→ `{"status": "pending", "code": "4821"}`, then once
+`{"status": "approved", "device_id": "kiosk-…", "credential": "…", "name": "Exit kiosk", "tls": {"port": 8761, "pin": "sha256/…"}}`
+(`tls` only with kiosk TLS on), and afterwards `{"status": "collected"}`.
+Also `rejected` or `expired` (15 minutes). A wrong secret is 404.
+
+Desktop (`users.manage`): `GET /kiosk-cash/pairing` →
+`{"requests": [...], "server_addresses": ["192.0.2.10"]}`;
+`POST /kiosk-cash/pairing/{request_id}/approve` (creates the device);
+`POST /kiosk-cash/pairing/{request_id}/reject`.
+
 ## Kiosk routes (`kiosk.lookup` / `kiosk.cash`)
 
 ### `GET /kiosk/v1/device`
 
 Read after every sign-in. `last_note_seq` is where the device's note counter
-stands on the server; a reinstalled kiosk continues from it.
+stands on the server; a reinstalled kiosk continues from it. `site_name` and
+`language` (`en` or `sw`, from Settings → Site) are the kiosk header and the
+language each new driver starts in, unless the kiosk's own setup overrides it.
 
 ```json
 { "device_id": "kiosk-0123456789ab", "name": "Cash kiosk", "kind": "ANDROID_CASH", "attended": true,
-  "last_note_seq": 412, "denominations": [500, 1000, 2000, 5000, 10000], "currency": "TZS" }
+  "last_note_seq": 412, "denominations": [1000, 2000, 5000, 10000], "currency": "TZS",
+  "site_name": "Harbour Park", "language": "sw" }
 ```
 
 ### `GET /kiosk/v1/visits/lookup?q=<raw scan or plate>`
@@ -62,13 +85,17 @@ stands on the server; a reinstalled kiosk continues from it.
 Rate limited to 30 per device per minute (429 with `Retry-After`). Returns one
 visit or `404 visit_not_found`; never a list. Uses the existing
 `kiosk_lookup.find_session`, `reopen_after_grace` and `quote_session`.
+`entry_time` is in the site's timezone (Settings → Site) with its offset, so
+the kiosk shows the driver's own clock time without trusting the board's
+timezone setting.
 
 ```json
 {
   "visit_id": 18342,
   "plate": "T000TEST",
-  "image_url": "/p/tok-abc/snapshot.jpg",
-  "entry_time": "2026-12-01T07:12:40+00:00",
+  "image_url": "/kiosk/v1/visits/18342/photo.jpg",
+  "plate_image_url": "/kiosk/v1/visits/18342/plate.jpg",
+  "entry_time": "2026-12-01T10:12:40+03:00",
   "duration_seconds": 9100,
   "amount_due": 8000,
   "amount_paid": 0,
@@ -82,6 +109,16 @@ visit or `404 visit_not_found`; never a list. Uses the existing
 
 `cash_allowed` is false when nothing is due, the visit is closed or a
 subscriber's, or the device is disabled.
+
+`image_url` and `plate_image_url` are the entry photo and plate crop of the
+capture used for this visit, or `null` when none is stored (media is pruned
+after retention). Fetch them with the kiosk token:
+
+### `GET /kiosk/v1/visits/{visit_id}/photo.jpg`, `GET /kiosk/v1/visits/{visit_id}/plate.jpg`
+
+`image/jpeg`, unblurred: the driver compares the photo with their car before
+paying. The public receipt page keeps its own photo privacy setting. `404
+no_photo` when the file is gone.
 
 ### `POST /kiosk/v1/cash-operations`
 
@@ -106,7 +143,7 @@ locks the visit, re-quotes, and creates a `PaymentIntent`
   "remaining": 8000,
   "currency": "TZS",
   "attended": true,
-  "allowed_denominations": [500, 1000, 2000, 5000, 10000],
+  "allowed_denominations": [1000, 2000, 5000, 10000],
   "expires_at": "2026-12-01T09:47:00+00:00",
   "notes": 0, "total_inserted": 0, "credited": 0, "change_due": 0,
   "visit_status": "ACTIVE"
@@ -152,8 +189,8 @@ In one transaction the server:
 
 A repeat returns the original row with `"duplicate": true`. The same seq with
 a different note or operation returns `409 seq_conflict` and records an
-exception. `400 bad_denomination` for anything other than 500, 1,000, 2,000,
-5,000 or 10,000.
+exception. `400 bad_denomination` for anything other than 1,000, 2,000,
+5,000 or 10,000 (500 is a coin, not a note the validator stacks).
 
 ### `POST /kiosk/v1/cash-operations/{operation_id}/complete`
 
@@ -200,13 +237,51 @@ Stored as a `PaymentIntent` with `status="RECOVERY_REQUIRED"`. Returns
 ### `POST /kiosk/v1/heartbeat`
 
 ```json
-{ "app_version": "1.0.3 (17)", "validator": "READY", "printer": "PAPER_LOW", "journal_backlog": 0 }
+{ "app_version": "1.0.3 (17)", "validator": "READY", "printer": "PAPER_LOW", "journal_backlog": 0, "usage": "CASH", "note_reader": "ESSP", "printer_type": "USB", "scanner": "CAMERA" }
 ```
 
 Updates `last_seen_at`, `last_heartbeat_at`, `app_version` and `health`
 (flat values only, 30 keys). Returns
 `{"ok": true, "disabled": false, "server_time": "...", "attended": true, "update": null}`.
 `update` is **planned** (APK distribution).
+
+### `POST /kiosk/v1/help`
+
+A driver pressed **Help**. Rate limited to 6 calls per device per 10 minutes;
+at most 3 open calls per device (pressing again re-rings the newest one).
+
+```json
+{ "reason": "help", "message": "", "plate": "T000TEST", "visit_id": 18342, "operation_id": "", "screen": "paying", "language": "sw", "photo_jpeg": "<base64 JPEG>", "audio": "<base64 m4a/ogg/wav>" }
+```
+
+`reason` is one of `help`, `payment`, `ticket`, `note_stuck`, `receipt`,
+`other`. `photo_jpeg` (≤ 800 kB, must be JPEG) and `audio` (≤ 1.5 MB; AAC/MP4,
+Ogg, WAV, MP3 or AMR, checked by content) are optional. Returns the kiosk's
+view of its call:
+
+```json
+{ "id": "db01aa5227ac7120", "status": "open", "reply": "", "answered_by": "", "answered_at": null }
+```
+
+### `GET /kiosk/v1/help/{id}`, `POST /kiosk/v1/help/{id}/cancel`
+
+The kiosk polls its own call (every 3 s while the help sheet is up) and reads
+the desk's `reply` aloud; `status` is `open`, `coming`, `resolved` or
+`cancelled`. Cancel is the driver's *My problem is solved*. A kiosk sees only
+its own calls. Calls are kept 24 hours (50 at most) in the site setting
+`kiosk_help`; their photo and voice files in `<data dir>/kiosk-help`.
+
+## Desk help routes (`alerts.view`, `exits.confirm` or `payments.cash_exceptions`)
+
+| Route | Purpose |
+|---|---|
+| `GET /kiosk-cash/help?include_closed=false` | Calls, newest first, with `device_name`, `reason`, `plate`, `screen`, `rings`, `photo_url`, `audio_url` |
+| `POST /kiosk-cash/help/{id}/answer` | `{"status": "coming" \| "resolved", "reply": "On my way"}`; audited as `kiosk_help.coming` / `kiosk_help.resolved` |
+| `GET /kiosk-cash/help/{id}/photo.jpg` | The kiosk camera photo |
+| `GET /kiosk-cash/help/{id}/voice` | The driver's voice message |
+
+The desktop app polls the list every 4 s, shows an amber bar and rings while
+a call is open.
 
 ## Supervisor routes (`payments.cash_exceptions`)
 

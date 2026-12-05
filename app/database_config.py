@@ -103,6 +103,56 @@ def _postgres_password(config: DatabaseConfig, password: str | None = None) -> s
     return os.environ.get("SMARTPARK_DATABASE_PASSWORD", "")
 
 
+def is_this_computer(host: str) -> bool:
+    """True when ``host`` names this computer: loopback, its host name, or one of its own IP addresses.
+
+    Own addresses are recognised by binding a socket to them, which works only
+    for an address currently assigned here. Other names are not resolved:
+    DNS can be slow or absent on a site LAN.
+    """
+    import ipaddress
+
+    name = str(host or "").strip().strip("[]").lower()
+    if name in {"", "localhost", "127.0.0.1", "::1"}:
+        return True
+    try:
+        if name in {socket.gethostname().lower(), socket.getfqdn().lower()}:
+            return True
+    except OSError:
+        pass
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    if address.is_loopback:
+        return True
+    family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            probe.bind((name, 0))
+        return True
+    except OSError:
+        return False
+
+
+def connect_host(config: DatabaseConfig) -> str:
+    """The host to actually connect to.
+
+    When PostgreSQL runs on this computer, use loopback even if the deployment
+    names the LAN address. PostgreSQL binds a LAN address only if it is up when
+    the server starts; at boot a static address can appear seconds after
+    PostgreSQL, which then listens on loopback alone and never retries. The
+    Site Service then timed out forever (2026-12-04). Loopback is always bound.
+    ``SMARTPARK_DATABASE_KEEP_HOST=1`` turns this off.
+    """
+    host = config.postgres_host
+    if os.environ.get("SMARTPARK_DATABASE_KEEP_HOST") == "1":
+        return host
+    if is_this_computer(host):
+        return "::1" if ":" in str(host).strip("[]") else "127.0.0.1"
+    return host
+
+
 def database_url(config: DatabaseConfig, *, password: str | None = None) -> str:
     if config.is_sqlite:
         path = config.sqlite_file()
@@ -113,7 +163,7 @@ def database_url(config: DatabaseConfig, *, password: str | None = None) -> str:
         "postgresql+psycopg",
         username=config.postgres_username,
         password=secret,
-        host=config.postgres_host,
+        host=connect_host(config),
         port=int(config.postgres_port),
         database=config.postgres_database,
     ).render_as_string(hide_password=False)
@@ -122,7 +172,7 @@ def database_url(config: DatabaseConfig, *, password: str | None = None) -> str:
 def _tcp_preflight(config: DatabaseConfig) -> dict[str, Any]:
     started = time.perf_counter()
     try:
-        with socket.create_connection((config.postgres_host, int(config.postgres_port)), timeout=3):
+        with socket.create_connection((connect_host(config), int(config.postgres_port)), timeout=3):
             return {"ok": True, "latency_ms": round((time.perf_counter() - started) * 1000, 1)}
     except OSError as exc:
         return {"ok": False, "error": "PostgreSQL could not be reached on this computer.", "technical": str(exc)[:240]}

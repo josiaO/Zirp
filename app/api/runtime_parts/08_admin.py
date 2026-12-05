@@ -245,6 +245,16 @@ async def printer_test(
         qr_png=_qr_png(public_url),
         lines=["Zirp test receipt"],
     )
+    from app.services.ticket_settings import ticket_settings
+
+    def _paper():
+        cfg = ticket_settings(db)
+        release_connection(db)
+        return cfg
+
+    paper = await run_db(_paper)
+    # Same roll width as real tickets, so a test print shows whether lines fit.
+    document.paper_width_mm = paper["paper_width_mm"]
     adapter = printer_adapter(cfg.get("printer_adapter"), printer_name=cfg.get("printer_name") or "")
     printed = await adapter.print_receipt(document)
 

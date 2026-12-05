@@ -106,7 +106,7 @@ class OperatorDeskTests(unittest.TestCase):
         self.assertTrue(paid.json()["paid"])
         self.assertFalse(paid.json()["payable"])
         page = self.client.get("/p/tok-T200DEF")
-        self.assertIn("Time inside", page.text)
+        self.assertIn("Parking duration", page.text)
         self.assertIn("disabled", page.text)
 
     def test_server_pay_page_sends_drivers_to_the_one_public_portal(self):

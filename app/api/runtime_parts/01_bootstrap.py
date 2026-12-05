@@ -1012,7 +1012,17 @@ def create_kiosk_device(payload: dict = Body(default_factory=dict), db: Session 
     )
     write_audit(db, actor, "kiosk_device.create", "kiosk_device", str(row.id), row.name)
     db.commit()
-    return {**device_dict(row), "credential": credential}
+    created = {**device_dict(row), "credential": credential}
+    if row.kind == "ANDROID_CASH":
+        # For the enrolment QR: the TLS port and certificate pin, when kiosk TLS is on.
+        try:
+            from app.services.kiosk_tls import kiosk_tls_info
+
+            created["kiosk_tls"] = kiosk_tls_info()
+        except Exception as exc:  # enrolment must not fail because TLS is misconfigured
+            logging.getLogger("smartpark").warning("kiosk TLS info unavailable: %s", exc)
+            created["kiosk_tls"] = None
+    return created
 
 
 @app.post("/kiosk-devices/{device_pk}/revoke")

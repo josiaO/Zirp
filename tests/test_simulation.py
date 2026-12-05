@@ -266,7 +266,7 @@ class SimulationTests(unittest.TestCase):
         page = self.client.get(f"/p/{token}")
         self.assertEqual(page.status_code, 200)
         self.assertIn("T123ABC", page.text)
-        self.assertIn("Demo payment is off", page.text)
+        self.assertIn("Not available right now", page.text)   # demo payments off
         self.assertIn("Mobile money", page.text)
         self.assertIn("Bank card", page.text)
         self.assertIn("@media (max-width:1120px)", page.text)
