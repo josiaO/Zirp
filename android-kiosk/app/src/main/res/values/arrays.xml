@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Order matters: SetupActivity maps positions to the enums. -->
+    <string-array name="validator_types" translatable="false">
+        <item>No note reader</item>
+        <item>Simulated (note buttons on screen, for testing)</item>
+        <item>ITL eSSP (NV9, NV10, NV11, NV200, BV…)</item>
+    </string-array>
+    <string-array name="printer_types" translatable="false">
+        <item>No printer</item>
+        <item>To a file on the kiosk (testing)</item>
+        <item>ESC/POS on a serial port (board port or USB-serial cable)</item>
+        <item>ESC/POS USB printer</item>
+        <item>ESC/POS network printer (Ethernet or Wi-Fi)</item>
+    </string-array>
+    <string-array name="paper_widths" translatable="false">
+        <item>58 mm paper (32 characters)</item>
+        <item>80 mm paper (42 characters)</item>
+        <item>80 mm paper (48 characters)</item>
+    </string-array>
+    <string-array name="printer_cuts" translatable="false">
+        <item>Full cut</item>
+        <item>Partial cut</item>
+        <item>No cutter (tear off)</item>
+    </string-array>
+    <string-array name="scanner_types" translatable="false">
+        <item>USB or built-in scanner that types (keyboard mode)</item>
+        <item>Scanner in serial mode</item>
+        <item>The kiosk\'s own camera</item>
+        <item>No scanner (drivers type the plate)</item>
+    </string-array>
+</resources>

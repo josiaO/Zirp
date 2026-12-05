@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime
-from sqlalchemy import Boolean, ForeignKey, String, Text
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, true as sql_true
+from sqlalchemy.types import JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db import Base
 
@@ -65,3 +66,13 @@ class KioskDevice(Base):
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
     last_seen_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
+    # DESKTOP: the operator desktop in kiosk mode (person confirms cash).
+    # ANDROID_CASH: a kiosk with a banknote validator (device reports notes).
+    kind: Mapped[str] = mapped_column(String(20), default="DESKTOP", server_default="DESKTOP")
+    # An attendant stands at the kiosk and gives change. Off = unattended mode.
+    attended: Mapped[bool] = mapped_column(Boolean, default=True, server_default=sql_true())
+    # Highest note sequence number the device has reported; a jump is a gap.
+    last_note_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    app_version: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
+    health: Mapped[dict] = mapped_column(JSON, default=dict)

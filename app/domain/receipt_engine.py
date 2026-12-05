@@ -152,6 +152,7 @@ TICKET_TEXT = {
     "valid": ("Valid at any exit. If the camera cannot read your plate, scan the QR at the exit.",
               "Inatumika geti lolote la kutoka. Kamera isiposoma namba ya gari, changanua QR getini."),
     "plate_pending": ("Plate pending", "Namba haijasomwa"),
+    "help": ("Help", "Msaada"),
 }
 
 

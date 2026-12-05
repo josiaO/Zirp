@@ -134,3 +134,36 @@ def test_only_misses_trigger_the_fallback():
         missed.assert_called_once_with(1, "calibration_refused")
         api._note_event_result(1, {}, b"", {"ok": True, "best": None, "calibration_refused": True}, False)
         assert missed.call_count == 1                     # not Zirp's snapshot: no fallback
+
+
+def test_the_fallback_frame_is_read_as_an_event_still():
+    """Live site, one hour: 51 of 59 fallbacks after a failed snapshot read never
+    ran, because the 2 s cooldown between live-video reads started with that
+    snapshot read. The fallback is the car's in-zone evidence: it is read as
+    an event still (no cooldown, its own picture, not a newer live frame)."""
+    from types import SimpleNamespace
+
+    from app import api_main as api
+
+    fallback = SimpleNamespace(jpeg=b"\xff\xd8in-zone", boxes=[{"x1": 1, "y1": 1, "x2": 9, "y2": 4}])
+    camera = SimpleNamespace(id=9913)
+
+    class _Db:
+        def get(self, model, key):
+            return camera
+
+    class _Session:
+        def __enter__(self):
+            return _Db()
+
+        def __exit__(self, *exc):
+            return False
+
+    with patch.object(api, "short_session", new=lambda: _Session()), \
+            patch.object(api, "release_connection", new=lambda db: None), \
+            patch.object(api, "_run_local_alpr", new=AsyncMock(return_value=None)) as read, \
+            patch.object(api, "_note_arrival_result", new=lambda *a: None):
+        asyncio.run(api._read_fallback_frame(9913, fallback))
+    read.assert_awaited_once()
+    assert read.await_args.args[2] == fallback.jpeg
+    assert read.await_args.kwargs.get("event_still") is True

@@ -4,6 +4,7 @@
 
 alembic==1.20.0
 argon2-cffi==25.1.0
+cryptography==51.0.1
 fast-alpr==0.4.0
 fast-plate-ocr==1.1.0
 fastapi==0.141.1

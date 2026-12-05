@@ -234,7 +234,7 @@ DEFAULT_ROLES = {
         "dashboard.view", "cameras.view", "cameras.connect", "gates.view",
         "gates.open", "gates.open_simulated", "fees.view",
         "subscribers.view", "subscribers.manage", "sessions.view", "sessions.create", "sessions.close",
-        "payments.view", "payments.create", "settings.view", "alerts.view",
+        "payments.view", "payments.create", "payments.cash_exceptions", "settings.view", "alerts.view",
         "exits.confirm", "exits.reconcile", "visitors.manage",
     ]),
     "Developer": ",".join([
@@ -251,6 +251,12 @@ DEFAULT_ROLES = {
     # "payment history lookup according to permissions").
     "Kiosk Operator": ",".join([
         "kiosk.use", "payments.create",
+    ]),
+    # An Android kiosk with a banknote validator. It finds one visit and
+    # reports the notes it has stacked; it cannot post a free cash amount
+    # (no payments.create), list visits, or see payment history.
+    "Kiosk Cash Device": ",".join([
+        "kiosk.lookup", "kiosk.cash",
     ]),
     # Use this role for the local node login. The installation-level guard in
     # app.security remains authoritative even if somebody accidentally uses a
@@ -999,10 +1005,24 @@ def create_kiosk_device(payload: dict = Body(default_factory=dict), db: Session 
     name = str((payload or {}).get("name") or "").strip()
     if not name:
         raise HTTPException(400, "Give the kiosk a name (for example 'Exit B kiosk').")
-    row, credential = create_device(db, name=name, created_by=actor.id)
+    row, credential = create_device(
+        db, name=name, created_by=actor.id,
+        kind=str((payload or {}).get("kind") or "DESKTOP"),
+        attended=bool((payload or {}).get("attended", True)),
+    )
     write_audit(db, actor, "kiosk_device.create", "kiosk_device", str(row.id), row.name)
     db.commit()
-    return {**device_dict(row), "credential": credential}
+    created = {**device_dict(row), "credential": credential}
+    if row.kind == "ANDROID_CASH":
+        # For the enrolment QR: the TLS port and certificate pin, when kiosk TLS is on.
+        try:
+            from app.services.kiosk_tls import kiosk_tls_info
+
+            created["kiosk_tls"] = kiosk_tls_info()
+        except Exception as exc:  # enrolment must not fail because TLS is misconfigured
+            logging.getLogger("smartpark").warning("kiosk TLS info unavailable: %s", exc)
+            created["kiosk_tls"] = None
+    return created
 
 
 @app.post("/kiosk-devices/{device_pk}/revoke")

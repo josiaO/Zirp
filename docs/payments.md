@@ -28,7 +28,14 @@ the money right:
   ClickPesa for the payment status itself. Amount, currency and reference must
   all match what we requested.
 - **Cash is confirmed by a person.** Only a signed-in operator can record cash.
-  A double click on "paid" is recognised and recorded once.
+  A double click on "paid" is recognised and recorded once. If the operator
+  types more than is owed, the visit is credited what it owes and the rest is
+  shown (and recorded) as change.
+- **A cash kiosk with a banknote validator reports every note.** Each note
+  that reaches the cash box is recorded once, however often the kiosk retries,
+  and anything above what's owed is recorded as change for the attendant to
+  hand back. Notes the kiosk isn't sure about go to a supervisor, never
+  straight to the visit. See `docs/architecture/payment-api-contracts.md`.
 
 ## Exit grace
 

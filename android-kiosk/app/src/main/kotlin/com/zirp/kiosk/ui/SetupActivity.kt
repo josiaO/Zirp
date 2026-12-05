@@ -1,0 +1,510 @@
+package com.zirp.kiosk.ui
+
+import android.Manifest
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.text.InputType
+import android.view.View
+import android.widget.AdapterView
+import android.widget.EditText
+import android.widget.SeekBar
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.zirp.kiosk.Hardware
+import com.zirp.kiosk.R
+import com.zirp.kiosk.api.ApiException
+import com.zirp.kiosk.api.HttpKioskApi
+import com.zirp.kiosk.api.KioskPairing
+import com.zirp.kiosk.api.PairingStatus
+import com.zirp.kiosk.api.PinnedTls
+import com.zirp.kiosk.api.ServerAddress
+import com.zirp.kiosk.audio.Prompt
+import com.zirp.kiosk.audio.Sound
+import com.zirp.kiosk.config.ConfigStore
+import com.zirp.kiosk.config.KioskConfig
+import com.zirp.kiosk.config.PrinterType
+import com.zirp.kiosk.config.ScannerType
+import com.zirp.kiosk.config.SetupPin
+import com.zirp.kiosk.config.UsageMode
+import com.zirp.kiosk.config.ValidatorType
+import com.zirp.kiosk.container
+import com.zirp.kiosk.databinding.ActivitySetupBinding
+import com.zirp.kiosk.hal.PrintResult
+import com.zirp.kiosk.hal.ReceiptDoc
+import com.zirp.kiosk.hal.ReceiptKind
+import com.zirp.kiosk.hal.vendor.essp.EsspCashValidator
+import com.zirp.kiosk.hal.vendor.essp.EsspCrypto
+import com.zirp.kiosk.hal.vendor.serial.UsbPrinterTransport
+import com.zirp.kiosk.hal.vendor.serial.UsbSerialTransport
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Attendant setup, behind a setup PIN (chosen on first setup; five wrong PINs
+ * lock it for five minutes). Everything a site may want differently is here:
+ * which note reader, printer and scanner the kiosk has, what the kiosk is for,
+ * its voice, sounds and Help button, and the receipt's own text.
+ *
+ * Connecting is pairing by approval: type the PC's address and a name, press
+ * Connect, and approve the kiosk in the desktop app when the number on both
+ * screens matches. The device id and credential arrive by themselves.
+ */
+class SetupActivity : AppCompatActivity() {
+    private lateinit var binding: ActivitySetupBinding
+    private val store by lazy { container.configStore }
+    private var pairingJob: Job? = null
+
+    // Spinner positions, in the order of the string arrays.
+    private val validators = listOf(ValidatorType.NONE, ValidatorType.SIMULATED, ValidatorType.ESSP)
+    private val printers = listOf(PrinterType.NONE, PrinterType.FILE, PrinterType.SERIAL, PrinterType.USB, PrinterType.NETWORK)
+    private val widths = listOf(32, 42, 48)
+    private val cuts = listOf("FULL", "PARTIAL", "NONE")
+    private val scanners = listOf(ScannerType.KEYBOARD, ScannerType.SERIAL, ScannerType.CAMERA, ScannerType.NONE)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivitySetupBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        binding.version.text = "Zirp Kiosk ${appVersion()}"
+        fill(store.load())
+        if (store.hasSetupPin()) askPin() else binding.result.text = "First setup: connect, choose the hardware, choose a setup PIN, then Save."
+
+        binding.connect.setOnClickListener { connect() }
+        binding.cancelPairing.setOnClickListener { stopPairing(getString(R.string.pairing_stopped)) }
+        binding.showAdvanced.setOnClickListener {
+            binding.advanced.visibility = if (binding.advanced.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        binding.save.setOnClickListener { save() }
+        binding.test.setOnClickListener { testConnection() }
+        binding.testPrint.setOnClickListener { testPrint() }
+        binding.listUsb.setOnClickListener { listUsb() }
+        binding.testVoice.setOnClickListener { testVoice() }
+        binding.voicePrompts.setOnClickListener { startActivity(Intent(this, VoiceActivity::class.java)) }
+        binding.allowPermissions.setOnClickListener {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO), PERMISSIONS)
+        }
+        binding.exitKiosk.setOnClickListener {
+            container.lockTaskSuspended = true
+            runCatching { stopLockTask() }
+            Toast.makeText(this, "Lock task off until the app restarts.", Toast.LENGTH_LONG).show()
+        }
+        onSelect(binding.validatorType) { showFields() }
+        onSelect(binding.printerType) { showFields() }
+        onSelect(binding.scannerType) { showFields() }
+        binding.usage.setOnCheckedChangeListener { _, _ -> showFields() }
+        binding.volume.setOnSeekBarChangeListener(seekLabel { binding.volumeLabel.text = getString(R.string.volume_label, it) })
+        binding.speechRate.setOnSeekBarChangeListener(seekLabel { binding.speechRateLabel.text = getString(R.string.speech_rate_label, it + 50) })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showStatus()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // After Save: leave setup once the attendant has answered.
+        if (requestCode == PERMISSIONS_THEN_FINISH) finish() else showStatus()
+    }
+
+    /** Hides the form until the right PIN is entered; Cancel leaves setup. */
+    private fun askPin() {
+        binding.root.visibility = View.INVISIBLE
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = getString(R.string.enter_pin)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.enter_pin)
+            .setView(input)
+            .setCancelable(false)
+            .setPositiveButton("OK") { _, _ ->
+                when (val r = store.checkSetupPin(input.text.toString())) {
+                    ConfigStore.PinCheck.Ok -> binding.root.visibility = View.VISIBLE
+                    is ConfigStore.PinCheck.Wrong -> {
+                        Toast.makeText(this, "Wrong PIN. ${r.attemptsLeft} tries left.", Toast.LENGTH_LONG).show()
+                        askPin()
+                    }
+                    is ConfigStore.PinCheck.LockedOut -> {
+                        Toast.makeText(this, "Setup locked for ${r.seconds} s.", Toast.LENGTH_LONG).show()
+                        finish()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ -> finish() }
+            .show()
+    }
+
+    // --- form -------------------------------------------------------------------
+
+    private fun fill(c: KioskConfig) {
+        binding.serverUrl.setText(c.serverUrl)
+        binding.kioskName.setText(c.kioskName)
+        binding.pairingStatus.text = if (c.isComplete && store.hasCredential()) "Connected as ${c.deviceId}. Connect again only to replace this kiosk's key." else ""
+        binding.deviceId.setText(c.deviceId)
+        binding.credential.setText("")
+        binding.credential.hint = if (store.hasCredential()) "saved" else "not set"
+        binding.serverPin.setText(c.serverPin)
+
+        binding.usage.check(if (c.usage == UsageMode.CHECK_ONLY) binding.usageCheck.id else binding.usageCash.id)
+        binding.payElsewhere.setText(c.payElsewhereText)
+        binding.welcomeText.setText(c.welcomeText)
+        binding.allowPlate.isChecked = c.allowPlateEntry
+        binding.showPhotos.isChecked = c.showPhotos
+
+        binding.validatorType.setSelection(validators.indexOf(c.validator).coerceAtLeast(0))
+        binding.validatorPort.setText(c.validatorPort)
+        binding.channels.setText(c.channels)
+        binding.validatorKey.setText(c.validatorKey)
+
+        binding.printerType.setSelection(printers.indexOf(c.printer).coerceAtLeast(0))
+        binding.printerPort.setText(c.printerPort)
+        binding.printerBaud.setText(c.printerBaud.toString())
+        binding.paperWidth.setSelection(widths.indexOf(c.paperWidth).coerceAtLeast(0))
+        binding.printerCut.setSelection(cuts.indexOf(c.printerCut).coerceAtLeast(0))
+        binding.printerFeed.setText(c.printerFeed.toString())
+        binding.receiptHeader.setText(c.receiptHeader)
+        binding.receiptFooter.setText(c.receiptFooter)
+
+        binding.scannerType.setSelection(scanners.indexOf(c.scanner).coerceAtLeast(0))
+        binding.scannerPort.setText(c.scannerPort)
+        binding.scannerBaud.setText(c.scannerBaud.toString())
+        binding.cameraFacing.check(if (c.cameraFacing == "back") binding.cameraBack.id else binding.cameraFront.id)
+
+        binding.voiceEnabled.isChecked = c.voiceEnabled
+        binding.soundsEnabled.isChecked = c.soundsEnabled
+        binding.volume.progress = c.volume.coerceIn(0, 100)
+        binding.volumeLabel.text = getString(R.string.volume_label, binding.volume.progress)
+        binding.speechRate.progress = (c.speechRate - 50).coerceIn(0, 100)
+        binding.speechRateLabel.text = getString(R.string.speech_rate_label, binding.speechRate.progress + 50)
+
+        binding.helpEnabled.isChecked = c.helpEnabled
+        binding.helpPhoto.isChecked = c.helpPhoto
+        binding.helpVoice.isChecked = c.helpVoice
+
+        binding.language.check(when (c.language) {
+            "en" -> binding.languageEn.id
+            "sw" -> binding.languageSw.id
+            else -> binding.languageSite.id
+        })
+        binding.newPin.setText("")
+        showFields()
+    }
+
+    private fun read(): KioskConfig = KioskConfig(
+        serverUrl = binding.serverUrl.text.toString().trim().let { typed -> runCatching { ServerAddress.normalize(typed) }.getOrDefault(typed) },
+        kioskName = binding.kioskName.text.toString().trim(),
+        deviceId = binding.deviceId.text.toString().trim(),
+        serverPin = binding.serverPin.text.toString().trim(),
+        usage = if (binding.usage.checkedRadioButtonId == binding.usageCheck.id) UsageMode.CHECK_ONLY else UsageMode.CASH,
+        payElsewhereText = binding.payElsewhere.text.toString().trim(),
+        welcomeText = binding.welcomeText.text.toString().trim(),
+        allowPlateEntry = binding.allowPlate.isChecked,
+        showPhotos = binding.showPhotos.isChecked,
+        validator = validators[binding.validatorType.selectedItemPosition.coerceIn(0, validators.lastIndex)],
+        validatorPort = binding.validatorPort.text.toString().trim().ifEmpty { "usb" },
+        channels = binding.channels.text.toString().trim(),
+        validatorKey = binding.validatorKey.text.toString().trim(),
+        printer = printers[binding.printerType.selectedItemPosition.coerceIn(0, printers.lastIndex)],
+        printerPort = binding.printerPort.text.toString().trim(),
+        printerBaud = binding.printerBaud.text.toString().toIntOrNull() ?: 9600,
+        paperWidth = widths[binding.paperWidth.selectedItemPosition.coerceIn(0, widths.lastIndex)],
+        printerCut = cuts[binding.printerCut.selectedItemPosition.coerceIn(0, cuts.lastIndex)],
+        printerFeed = (binding.printerFeed.text.toString().toIntOrNull() ?: 4).coerceIn(0, 12),
+        receiptHeader = binding.receiptHeader.text.toString().trim(),
+        receiptFooter = binding.receiptFooter.text.toString().trim(),
+        scanner = scanners[binding.scannerType.selectedItemPosition.coerceIn(0, scanners.lastIndex)],
+        scannerPort = binding.scannerPort.text.toString().trim(),
+        scannerBaud = binding.scannerBaud.text.toString().toIntOrNull() ?: 9600,
+        cameraFacing = if (binding.cameraFacing.checkedRadioButtonId == binding.cameraBack.id) "back" else "front",
+        voiceEnabled = binding.voiceEnabled.isChecked,
+        soundsEnabled = binding.soundsEnabled.isChecked,
+        volume = binding.volume.progress,
+        speechRate = binding.speechRate.progress + 50,
+        helpEnabled = binding.helpEnabled.isChecked,
+        helpPhoto = binding.helpPhoto.isChecked,
+        helpVoice = binding.helpVoice.isChecked,
+        language = when (binding.language.checkedRadioButtonId) {
+            binding.languageEn.id -> "en"
+            binding.languageSw.id -> "sw"
+            else -> ""
+        },
+    )
+
+    /** Shows only the fields the chosen hardware needs. */
+    private fun showFields() {
+        val c = read()
+        val cash = c.usage == UsageMode.CASH
+        binding.validatorType.isEnabled = cash
+        binding.esspFields.visibility = if (cash && c.validator == ValidatorType.ESSP) View.VISIBLE else View.GONE
+        binding.printerFields.visibility = if (c.printer == PrinterType.NONE || c.printer == PrinterType.FILE) View.GONE else View.VISIBLE
+        binding.printerBaudRow.visibility = if (c.printer == PrinterType.SERIAL) View.VISIBLE else View.GONE
+        binding.printerPortLabel.setText(when (c.printer) {
+            PrinterType.USB -> R.string.printer_port_usb
+            PrinterType.NETWORK -> R.string.printer_port_network
+            else -> R.string.printer_port_serial
+        })
+        binding.scannerFields.visibility = if (c.scanner == ScannerType.SERIAL) View.VISIBLE else View.GONE
+    }
+
+    private fun showStatus() {
+        val voice = container.audio.voice
+        binding.voiceStatus.text = voice.describe("en") + "\n" + voice.describe("sw")
+        // The voice engine starts in the background: read it again until it has.
+        if (binding.voiceStatus.text.contains("starting")) {
+            binding.voiceStatus.postDelayed({ if (!isFinishing) showStatus() }, 1000)
+        }
+        val camera = granted(Manifest.permission.CAMERA)
+        val mic = granted(Manifest.permission.RECORD_AUDIO)
+        val hasCamera = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        binding.permissionStatus.text = listOf(
+            if (!hasCamera) "This device has no camera." else "Camera: " + if (camera) "allowed" else "not allowed yet",
+            "Microphone: " + if (mic) "allowed" else "not allowed yet",
+        ).joinToString(" · ")
+        binding.allowPermissions.visibility = if ((camera || !hasCamera) && mic) View.GONE else View.VISIBLE
+    }
+
+    private fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    // --- pairing ------------------------------------------------------------------
+
+    /** Asks the Zirp PC to enrol this kiosk and waits for someone to approve it there. */
+    private fun connect() {
+        val typed = binding.serverUrl.text.toString()
+        val pairing = runCatching { KioskPairing(typed) }.getOrElse {
+            binding.pairingStatus.text = it.message ?: "Type the Zirp PC's address, for example 192.168.1.10"
+            return
+        }
+        binding.serverUrl.setText(pairing.baseUrl)
+        val name = binding.kioskName.text.toString().trim().ifEmpty { "Cash kiosk" }
+        pairingJob?.cancel()
+        setPairing(waiting = true)
+        binding.pairingStatus.text = "Contacting ${pairing.baseUrl}…"
+        pairingJob = lifecycleScope.launch {
+            try {
+                val start = pairing.start(name, appVersion())
+                binding.pairingCode.text = start.code
+                binding.pairingCode.visibility = View.VISIBLE
+                binding.pairingStatus.text = "Reached the Zirp PC. Now, on that PC: Users → Kiosk devices → select \"$name\" → Approve. " +
+                    "Approve only if it shows this number:"
+                val deadline = System.currentTimeMillis() + start.expiresIn * 1000L
+                while (System.currentTimeMillis() < deadline) {
+                    delay(2000)
+                    val status = try {
+                        pairing.poll(start.requestId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null     // a dropped poll on Wi-Fi: keep waiting
+                    }
+                    when (status?.status) {
+                        null, "pending" -> continue
+                        "approved" -> return@launch paired(pairing, status, name)
+                        "rejected" -> return@launch stopPairing("Rejected on the Zirp PC. Press Connect to ask again.")
+                        else -> return@launch stopPairing("The request ended (${status.status}). Press Connect to ask again.")
+                    }
+                }
+                stopPairing("Nobody approved it within ${start.expiresIn / 60} minutes. Press Connect to ask again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                stopPairing(
+                    if (e.status == 404) "The Zirp PC answered, but its Zirp version cannot pair kiosks yet. " +
+                        "Update Zirp on that PC (1.0.0-rc18 or later), or use Advanced below."
+                    else "The Zirp PC refused: ${e.message}",
+                )
+            } catch (e: Exception) {
+                stopPairing(unreachable(pairing.baseUrl, e))
+            }
+        }
+    }
+
+    /** Approved: keep the identity at once (the credential is given only once), then the attendant finishes setup. */
+    private fun paired(pairing: KioskPairing, status: PairingStatus, name: String) {
+        val url = pairing.serverUrlFor(status)
+        binding.serverUrl.setText(url)
+        binding.deviceId.setText(status.deviceId)
+        binding.serverPin.setText(status.tls?.pin ?: "")
+        binding.kioskName.setText(status.name.ifBlank { name })
+        store.save(read(), status.credential)
+        binding.credential.setText("")
+        binding.credential.hint = "saved"
+        setPairing(waiting = false)
+        binding.pairingCode.visibility = View.GONE
+        container.audio.sounds.play(Sound.SUCCESS, force = true)
+        binding.pairingStatus.text = "Connected as \"${status.name.ifBlank { name }}\" (${status.deviceId}).\n" +
+            (if (store.hasSetupPin()) "" else "Choose a setup PIN below, ") + "check the hardware, then press Save."
+    }
+
+    private fun stopPairing(message: String) {
+        pairingJob?.cancel()
+        pairingJob = null
+        setPairing(waiting = false)
+        binding.pairingCode.visibility = View.GONE
+        binding.pairingStatus.text = message
+    }
+
+    private fun setPairing(waiting: Boolean) {
+        binding.connect.isEnabled = !waiting
+        binding.cancelPairing.visibility = if (waiting) View.VISIBLE else View.GONE
+    }
+
+    private fun appVersion(): String = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
+
+    private fun unreachable(url: String, e: Exception): String =
+        "Cannot reach the Zirp PC at $url (${e.message ?: e.javaClass.simpleName}).\n" +
+            "Check: this kiosk and the PC are on the same network; the address is the PC's (see Users → Kiosk devices on the PC); " +
+            "the Zirp Site Service is running; the PC's firewall allows port ${ServerAddress.DEFAULT_PORT} from this kiosk."
+
+    // --- checks and save ------------------------------------------------------------
+
+    private fun validate(c: KioskConfig, forSave: Boolean = true): String? = when {
+        !c.serverUrl.startsWith("http://") && !c.serverUrl.startsWith("https://") -> "Type the Zirp PC's address, for example 192.168.1.10"
+        c.deviceId.isEmpty() -> "Not connected yet: press Connect and approve this kiosk on the Zirp PC"
+        binding.credential.text.isNullOrBlank() && !store.hasCredential() -> "Not connected yet: press Connect and approve this kiosk on the Zirp PC"
+        c.usage == UsageMode.CASH && c.validator == ValidatorType.ESSP && EsspCashValidator.parseChannels(c.channels).isEmpty() -> "Channels must look like 1=1000,2=2000"
+        c.usage == UsageMode.CASH && c.validator == ValidatorType.ESSP && runCatching { EsspCrypto.parseFixedKey(c.validatorKey) }.isFailure -> "The eSSP key must be 16 hex digits, or blank"
+        c.printer == PrinterType.SERIAL && c.printerPort.isBlank() -> "Type the printer port (a /dev/tty… path or usb:VVVV:PPPP)"
+        c.printer == PrinterType.NETWORK && c.printerPort.isBlank() -> "Type the printer's network address, for example 192.168.1.50"
+        c.scanner == ScannerType.SERIAL && c.scannerPort.isBlank() -> "Type the scanner port (usb, or a /dev/tty… path)"
+        c.serverPin.isNotEmpty() && runCatching { PinnedTls.normalize(c.serverPin) }.isFailure -> "Certificate pin must look like sha256/<44 base64 characters>"
+        c.serverPin.isNotEmpty() && !c.serverUrl.startsWith("https://") -> "A certificate pin needs an https:// server URL"
+        forSave && binding.newPin.text.isNotEmpty() && !SetupPin.isAcceptable(binding.newPin.text.toString()) -> "Setup PIN must be 6 to 12 digits"
+        forSave && binding.newPin.text.isEmpty() && !store.hasSetupPin() -> "Choose a setup PIN (6 to 12 digits)"
+        else -> null
+    }
+
+    private fun save() {
+        val c = read()
+        validate(c)?.let { problem(it); return }
+        store.save(c, binding.credential.text.toString())
+        if (binding.newPin.text.isNotEmpty()) store.setSetupPin(binding.newPin.text.toString())
+        container.audio.apply(c)
+        container.audio.sounds.reload()
+        container.reload()
+        val needs = mutableListOf<String>()
+        if ((c.scanner == ScannerType.CAMERA || c.helpPhoto) && !granted(Manifest.permission.CAMERA)) needs += Manifest.permission.CAMERA
+        if (c.helpVoice && !granted(Manifest.permission.RECORD_AUDIO)) needs += Manifest.permission.RECORD_AUDIO
+        Toast.makeText(this, "Saved. The kiosk restarts.", Toast.LENGTH_SHORT).show()
+        if (needs.isNotEmpty() && (c.helpEnabled || c.scanner == ScannerType.CAMERA)) {
+            // Ask once here, with the attendant present, never in front of a driver.
+            requestPermissions(needs.toTypedArray(), PERMISSIONS_THEN_FINISH)
+        } else {
+            finish()
+        }
+    }
+
+    private fun problem(text: String) {
+        binding.result.text = text
+        binding.scroll.post { binding.scroll.smoothScrollTo(0, binding.result.top) }
+    }
+
+    /** Signs in with what is on screen (or the saved credential) and reads the device record. */
+    private fun testConnection() {
+        val c = read()
+        validate(c, forSave = false)?.let { problem(it); return }
+        val typed = binding.credential.text.toString().trim()
+        val credential = typed.ifEmpty { store.credential() }
+        problem("Connecting to ${c.serverUrl}…")
+        lifecycleScope.launch {
+            binding.result.text = try {
+                val info = HttpKioskApi(c.serverUrl, c.deviceId, { credential }, HttpKioskApi.clientFor(c.serverUrl, c.serverPin)).device()
+                "OK: ${info.deviceId} \"${info.name}\" (${info.kind}, attended=${info.attended})\n" +
+                    "last note seq ${info.lastNoteSeq}, notes ${info.denominations.joinToString(",")} ${info.currency}"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                "Refused (${e.status} ${e.code}): ${e.message}"
+            } catch (e: Exception) {
+                unreachable(c.serverUrl, e)
+            }
+        }
+    }
+
+    /** Prints a sample receipt with the printer settings on screen (not yet saved). */
+    private fun testPrint() {
+        val c = read()
+        if (c.printer == PrinterType.NONE) return problem("Choose a printer first.")
+        problem("Printing a test receipt…")
+        lifecycleScope.launch {
+            val message = try {
+                withContext(Dispatchers.IO) {
+                    // The running kiosk may hold the port: let go of it (the kiosk screen starts again afterwards).
+                    container.reload()
+                    val printer = Hardware.openPrinter(this@SetupActivity, c)
+                    try {
+                        val when_ = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
+                        val lines = listOf(
+                            "TEST RECEIPT", "", "Kiosk: ${c.kioskName.ifBlank { c.deviceId.ifBlank { "not connected" } }}",
+                            "Printed: $when_", "Paper: ${c.paperWidth} characters per line",
+                            "1234567890".repeat(7).take(c.paperWidth), "", "Not a payment receipt.",
+                        )
+                        when (val r = printer.print(ReceiptDoc(ReceiptKind.OTHER, lines))) {
+                            PrintResult.Printed -> "Sent to the printer. Status: ${runCatching { printer.status().name.lowercase() }.getOrDefault("unknown")}.\n" +
+                                "The row of digits should fill one line exactly; if it wraps or is short, change Paper."
+                            is PrintResult.Failed -> "Printing failed: ${r.reason}"
+                        }
+                    } finally {
+                        printer.close()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Printer not opened: ${e.message ?: e.javaClass.simpleName}"
+            }
+            problem(message)
+        }
+    }
+
+    private fun listUsb() {
+        val serial = runCatching { UsbSerialTransport.list(this) }.getOrElse { listOf("error: ${it.message}") }
+        val printersFound = runCatching { UsbPrinterTransport.list(this) }.getOrElse { listOf("error: ${it.message}") }
+        problem(buildString {
+            append("USB serial devices (note reader, serial printer or scanner):\n")
+            append(if (serial.isEmpty()) "  none\n" else serial.joinToString("\n", postfix = "\n") { "  $it" })
+            append("USB printers:\n")
+            append(if (printersFound.isEmpty()) "  none" else printersFound.joinToString("\n") { "  $it" })
+        })
+    }
+
+    private fun testVoice() {
+        val c = read()
+        val audio = container.audio
+        audio.setDeviceVolume(c.volume)
+        audio.voice.rate = (c.speechRate.coerceIn(50, 200)) / 100f
+        audio.sounds.play(Sound.SUCCESS, force = true)
+        val language = c.language.ifBlank { "en" }
+        binding.root.postDelayed({ audio.voice.say(Prompt.WELCOME, language, force = true) }, 900)
+        showStatus()
+    }
+
+    private fun onSelect(spinner: android.widget.Spinner, block: () -> Unit) {
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = block()
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+    }
+
+    private fun seekLabel(show: (Int) -> Unit) = object : SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = show(progress)
+        override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+        override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+    }
+
+    private companion object {
+        const val PERMISSIONS = 7
+        const val PERMISSIONS_THEN_FINISH = 8
+    }
+}

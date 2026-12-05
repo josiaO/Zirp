@@ -119,7 +119,12 @@ async def _read_fallback_frame(camera_id: int, fallback) -> None:
                 return
             release_connection(db)
             capture_calibration.gate_for(camera_id).prepared = (hash(fallback.jpeg), list(fallback.boxes), 1.0)
-            alpr = await _run_local_alpr(db, camera, fallback.jpeg, presence=True)
+            # event_still: this frame is the car's evidence, read as it is.
+            # It comes straight after the failed snapshot read, so the live
+            # video cooldown between reads would otherwise drop it (it did so
+            # for 51 of 59 fallbacks in one hour on a live site), and a newer
+            # mailbox frame may no longer show the plate inside the zone.
+            alpr = await _run_local_alpr(db, camera, fallback.jpeg, presence=True, event_still=True)
             _note_arrival_result(camera_id, alpr)
     except asyncio.CancelledError:
         raise

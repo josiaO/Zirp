@@ -30,6 +30,20 @@ class ReceiptDocument:
     lines: list[str] = field(default_factory=list)
     rate: str = ""                     # short tariff, e.g. "45m free · TZS 1,000/hr"
     language: str = "en"               # "en", "sw" or "both"
+    # Settings → Tickets (app/services/ticket_settings.py). Defaults print the classic 80 mm ticket.
+    paper_width_mm: int = 80
+    header_lines: list[str] = field(default_factory=list)
+    footer_lines: list[str] = field(default_factory=list)
+    help_phone: str = ""
+    show_rate: bool = True
+    show_gate: bool = True
+    show_reference: bool = True
+    show_exit_note: bool = True
+
+    @property
+    def columns(self) -> int:
+        """Characters per line in font A: 32 on a 58 mm roll, 48 on 80 mm."""
+        return 32 if int(self.paper_width_mm or 80) == 58 else 48
 
 
 @dataclass
@@ -68,34 +82,59 @@ def _qr_data_uri(png: bytes) -> str:
 
 
 def receipt_html(document: ReceiptDocument) -> str:
-    """Printer-ready HTML slip with an embedded, scannable QR image."""
-    token = _token_from_document(document)
+    """The ticket as a web page, laid out line for line like the thermal print.
+
+    Used for the stored slip (``/media/receipts/<token>.html``) and the
+    Settings → Tickets preview, so what an operator sees is what prints.
+    """
+    import html as _html
+
     png = document.qr_png if document.qr_png.startswith(b"\x89PNG") else qr_png_bytes(
         document.qr_payload or document.public_url or ""
     )
     uri = _qr_data_uri(png)
-    if uri:
-        qr_img = f'<p class="qr-wrap"><img class="qr" src="{uri}" alt="QR"></p>'
-    elif token:
-        qr_img = f'<p class="qr-wrap"><img class="qr" src="/p/{token}/qr.png" alt="QR"></p>'
-    else:
-        qr_img = ""
-    safe_body = (
-        (document.body_text or "")
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
+    if not uri:
+        token = _token_from_document(document)
+        uri = f"/p/{token}/qr.png" if token else ""
+    rows = []
+    for line in ticket_layout(document):
+        if line.kind == "rule":
+            rows.append('<div class="rule"></div>')
+        elif line.kind == "dashes":
+            rows.append('<div class="dashes"></div>')
+        elif line.kind == "feed":
+            rows.append('<div class="feed"></div>')
+        elif line.kind == "qr":
+            rows.append(f'<div class="qr"><img src="{_html.escape(uri, quote=True)}" alt="QR"></div>' if uri else "")
+        elif line.kind == "row":
+            rows.append(f'<div class="row"><span>{_html.escape(line.text.upper())}</span>'
+                        f'<span>{_html.escape(line.value)}</span></div>')
+        else:
+            classes = " ".join(c for c in (line.align, line.size, "bold" if line.bold else "") if c)
+            rows.append(f'<div class="{classes}">{_html.escape(line.text) or "&nbsp;"}</div>')
+    cols = document.columns
     return (
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Parking receipt</title>"
-        "<style>body{font:14px/1.45 ui-monospace,monospace;padding:16px;max-width:420px}"
-        "pre{white-space:pre-wrap;word-break:break-word}"
-        "p.qr-wrap{text-align:center;margin:16px 0}"
-        "img.qr{width:200px;height:200px;margin:0;border:1px solid #ccc;padding:8px;background:#fff}"
-        ".tip{text-align:center;color:#545E6C;font-size:12px}"
+        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+        f"<title>{_html.escape(document.plate or 'Ticket')} - {_html.escape(document.site_name or '')}</title>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        "<style>"
+        "body{margin:0;padding:24px 12px;background:#e9edf2;font:15px/1.35 ui-monospace,Consolas,'DejaVu Sans Mono',monospace;color:#111}"
+        f".paper{{width:{cols}ch;max-width:100%;margin:0 auto;background:#fff;padding:18px 14px 26px;"
+        "box-shadow:0 2px 10px rgba(0,0,0,.15);border-radius:2px;"
+        "-webkit-mask:linear-gradient(#000 0 0) top/100% calc(100% - 8px) no-repeat,"
+        "conic-gradient(from 135deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/12px 8px repeat-x}"
+        ".paper div{white-space:pre-wrap;word-break:break-word;min-height:1.35em}"
+        ".center{text-align:center}.bold{font-weight:700}"
+        ".wide{font-size:1.5em;letter-spacing:.06em}"
+        ".big{font-size:2.1em;letter-spacing:.08em;line-height:1.2}"
+        ".rule{border-top:2px solid #111;margin:6px 0;min-height:0!important}"
+        ".dashes{border-top:2px dashed #888;margin:8px 0;min-height:0!important}"
+        ".feed{min-height:.6em!important}"
+        ".row{display:flex;justify-content:space-between;gap:1ch}.row span:last-child{text-align:right}"
+        ".qr{text-align:center;margin:10px 0}.qr img{width:min(190px,70%);image-rendering:pixelated}"
+        "@media print{body{background:#fff;padding:0}.paper{box-shadow:none;-webkit-mask:none}}"
         "</style></head><body>"
-        f"<pre>{safe_body}</pre>{qr_img}"
-        "<p class='tip'>Scan the QR with your phone to pay, or at the exit if the camera cannot read the plate.</p>"
+        f"<div class='paper' aria-label='Parking ticket'>{''.join(rows)}</div>"
         "</body></html>"
     )
 
@@ -230,7 +269,7 @@ def escpos_qr_column(png_bytes: bytes, *, max_width: int | None = None) -> bytes
     return b"".join(parts)
 
 
-def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR") -> bytes:
+def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR", max_width: int | None = None) -> bytes:
     """Printable QR block for thermal ESC/POS printers."""
     payload = (document.qr_payload or document.public_url or "").strip()
     png = _document_qr_png(document)
@@ -241,20 +280,20 @@ def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR") -
     if mode == "native":
         block = escpos_qr_native(payload) if payload else b""
     elif mode == "raster":
-        block = escpos_qr_raster(png) if png else b""
+        block = escpos_qr_raster(png, max_width=max_width) if png else b""
     elif mode == "column":
-        block = escpos_qr_column(png) if png else b""
+        block = escpos_qr_column(png, max_width=max_width) if png else b""
     elif mode == "both":
         parts = []
         if payload:
             parts.append(escpos_qr_native(payload))
         if png:
-            parts.append(escpos_qr_column(png) or escpos_qr_raster(png))
+            parts.append(escpos_qr_column(png, max_width=max_width) or escpos_qr_raster(png, max_width=max_width))
         block = b"".join(parts)
     else:
         # auto: column raster first (widest printer support), then GS v 0, then native QR
         if png:
-            block = escpos_qr_column(png) or escpos_qr_raster(png)
+            block = escpos_qr_column(png, max_width=max_width) or escpos_qr_raster(png, max_width=max_width)
         elif payload:
             block = escpos_qr_native(payload)
     if not block:
@@ -263,7 +302,7 @@ def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR") -
     return b"\x1ba\x01" + head + block + b"\n\n\x1ba\x00"
 
 
-TICKET_COLUMNS = 48                    # 80 mm paper, font A
+TICKET_COLUMNS = 48                    # 80 mm paper, font A (32 on 58 mm)
 
 
 def _row(label: str, value: str, width: int = TICKET_COLUMNS) -> bytes:
@@ -274,9 +313,22 @@ def _row(label: str, value: str, width: int = TICKET_COLUMNS) -> bytes:
     return text.encode("utf-8", "replace") + b"\n"
 
 
-def escpos_bytes(document: ReceiptDocument) -> bytes:
-    """80 mm entry ticket: big plate, entry facts, pay QR and the reference.
+@dataclass
+class TicketLine:
+    """One printed line. ``kind``: text, row (label + value), rule, dashes, qr, feed."""
+    kind: str = "text"
+    text: str = ""
+    value: str = ""
+    align: str = "left"          # left | center
+    size: str = ""               # "" | wide (double width) | big (double width and height)
+    bold: bool = False
 
+
+def ticket_layout(document: ReceiptDocument) -> list[TicketLine]:
+    """The entry ticket, line by line: what ESC/POS prints and the preview shows.
+
+    Big plate, entry facts, the pay QR and the reference; the site's own
+    header and footer lines and help phone from Settings → Tickets.
     ``document.language``: "en", "sw" or "both" (labels side by side, each
     instruction in English then Swahili).
     """
@@ -285,43 +337,96 @@ def escpos_bytes(document: ReceiptDocument) -> bytes:
     from app.domain.receipt_engine import ticket_label, ticket_phrases
 
     lang = document.language or "en"
-    init = b"\x1b@"
-    center, left = b"\x1ba\x01", b"\x1ba\x00"
-    bold_on, bold_off = b"\x1bE\x01", b"\x1bE\x00"
-    big, wide, normal = b"\x1d!\x11", b"\x1d!\x10", b"\x1d!\x00"
-    rule, dashes = b"=" * TICKET_COLUMNS + b"\n", b"- " * (TICKET_COLUMNS // 2) + b"\n"
-    cut = b"\x1dV\x00"
-    # Thermal code pages have no "·" or "—": print plain ASCII separators.
-    enc = lambda text: str(text or "").replace("·", "-").replace("—", "-").encode("utf-8", "replace")  # noqa: E731
+    cols = document.columns
+    half = cols // 2               # characters per line at double width
 
-    def para(key: str) -> bytes:
-        return b"".join(enc(line) + b"\n" for phrase in ticket_phrases(key, lang)
-                        for line in textwrap.wrap(phrase, TICKET_COLUMNS))
+    def text(value: str, **style) -> list[TicketLine]:
+        width = half if style.get("size") in ("wide", "big") else cols
+        return [TicketLine(text=part, **style) for part in (textwrap.wrap(value, width) or [""])]
+
+    def para(key: str, **style) -> list[TicketLine]:
+        return [line for phrase in ticket_phrases(key, lang) for line in text(phrase, **style)]
 
     plate = " ".join(document.plate.split()) if document.plate else "-"
-    parts = [
-        init, center, bold_on, wide, enc(document.site_name or "Parking"), b"\n", normal,
-        b"".join(enc(t) + b"\n" for t in ticket_phrases("title", lang)), bold_off,
-        enc(" / ".join(ticket_phrases("keep", lang))) + b"\n",
-        left, rule, center, bold_on, big, enc(_spaced_plate(plate)), b"\n", normal, bold_off, left, rule,
-        _row(ticket_label("entry", lang), document.entry_time),
-        _row(ticket_label("gate", lang), document.entry_gate),
-    ]
-    if document.rate:
-        parts.append(_row(ticket_label("rate", lang), document.rate))
-    parts.append(dashes)
-    qr = escpos_qr_block(document, caption=b"")
-    parts += [center, bold_on, enc(ticket_label("how", lang).upper()) + b"\n", bold_off, para("pay")]
-    if qr:
-        parts.append(qr)
-    elif document.public_url:
-        parts.append(b"URL: " + enc(document.public_url) + b"\n\n")
-    if document.public_reference:
-        parts += [center, bold_on, wide,
-                  enc(ticket_label("ref", lang).upper()) + b" " + enc(document.public_reference) + b"\n",
-                  normal, bold_off]
-    parts += [left, dashes, center, para("valid"), b"\n\n", left, cut]
+    out: list[TicketLine] = []
+    out += text(document.site_name or "Parking", align="center", size="wide", bold=True)
+    for extra in document.header_lines:
+        out += text(extra, align="center")
+    for title in ticket_phrases("title", lang):
+        out += text(title, align="center", bold=True)
+    out += text(" / ".join(ticket_phrases("keep", lang)), align="center")
+    out += [TicketLine("rule")]
+    out += text(_spaced_plate(plate), align="center", size="big", bold=True)
+    out += [TicketLine("rule")]
+    out.append(TicketLine("row", ticket_label("entry", lang), document.entry_time))
+    if document.show_gate:
+        out.append(TicketLine("row", ticket_label("gate", lang), document.entry_gate))
+    if document.rate and document.show_rate:
+        out.append(TicketLine("row", ticket_label("rate", lang), document.rate))
+    out.append(TicketLine("dashes"))
+    out += text(ticket_label("how", lang).upper(), align="center", bold=True)
+    out += para("pay", align="center")
+    if document.qr_payload or document.public_url or document.qr_png:
+        out.append(TicketLine("qr"))
+    if document.public_reference and document.show_reference:
+        ref = ticket_label("ref", lang).upper() + " " + document.public_reference
+        # Double width only when it fits on one line (a 58 mm roll fits 16 characters).
+        out += text(ref, align="center", size="wide" if len(ref) <= half else "", bold=True)
+    out.append(TicketLine("dashes"))
+    if document.show_exit_note:
+        out += para("valid", align="center")
+    if document.help_phone:
+        out += text(f"{ticket_label('help', lang)}: {document.help_phone}", align="center", bold=True)
+    for extra in document.footer_lines:
+        out += text(extra, align="center")
+    return out
+
+
+def escpos_bytes(document: ReceiptDocument) -> bytes:
+    """ESC/POS for a 58 or 80 mm thermal printer, from :func:`ticket_layout`."""
+    cols = document.columns
+    sizes = {"": b"\x1d!\x00", "wide": b"\x1d!\x10", "big": b"\x1d!\x11"}
+    # Thermal code pages have no "·" or "—": print plain ASCII separators.
+    enc = lambda value: str(value or "").replace("·", "-").replace("—", "-").encode("utf-8", "replace")  # noqa: E731
+    parts = [b"\x1b@"]
+    bold = False
+    for line in ticket_layout(document):
+        # Bold before alignment; a double-size line sets its size after alignment and
+        # resets it after its newline, so every line starts right after "ESC a n".
+        if line.bold != bold:
+            bold = line.bold
+            parts.append(b"\x1bE\x01" if bold else b"\x1bE\x00")
+        if line.kind == "qr":
+            qr = escpos_qr_block(document, caption=b"", max_width=_qr_width(document))
+            if qr:
+                parts.append(qr)
+            elif document.public_url:
+                parts += [b"\x1ba\x00", b"URL: " + enc(document.public_url) + b"\n\n"]
+            continue
+        parts.append(b"\x1ba\x01" if line.align == "center" else b"\x1ba\x00")
+        if line.kind == "rule":
+            parts.append(b"=" * cols + b"\n")
+        elif line.kind == "dashes":
+            parts.append(b"- " * (cols // 2) + b"\n")
+        elif line.kind == "feed":
+            parts.append(b"\n")
+        elif line.kind == "row":
+            parts.append(_row(line.text, line.value, cols))
+        elif line.size in ("wide", "big"):
+            parts += [sizes[line.size], enc(line.text) + b"\n", sizes[""]]
+        else:
+            parts.append(enc(line.text) + b"\n")
+    if bold:
+        parts.append(b"\x1bE\x00")
+    parts += [b"\n\n", b"\x1ba\x00", b"\x1dV\x00"]
     return b"".join(parts)
+
+
+def _qr_width(document: ReceiptDocument) -> int | None:
+    """A 58 mm head is 384 dots wide; on 80 mm keep the configured width."""
+    if document.columns == 32:
+        return min(384, int(settings.printer_width_dots or 384))
+    return None
 
 
 def _spaced_plate(plate: str) -> str:

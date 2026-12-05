@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Help button in the header: amber, always there. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape><corners android:radius="24dp" /><solid android:color="@color/accent_dark" /></shape>
+    </item>
+    <item>
+        <shape><corners android:radius="24dp" /><solid android:color="@color/accent" /></shape>
+    </item>
+</selector>

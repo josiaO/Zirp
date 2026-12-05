@@ -393,3 +393,81 @@ def test_zone_switches_default_on_and_are_saved():
     assert cc.DEFAULT_ENFORCE["zone_before"] and cc.DEFAULT_ENFORCE["zone_after"]
     saved = cc.validate({"enabled": True, "zone": ZONE, "enforce": {"zone_before": False}})
     assert saved["enforce"]["zone_before"] is False and saved["enforce"]["zone_after"] is True
+
+
+# ------------------------------------------------------ per-read trace records
+
+
+def _emitted(monkeypatch):
+    from app.core import latency_trace
+
+    rows = []
+    monkeypatch.setattr(latency_trace, "emit", lambda stage, **fields: rows.append((stage, fields)))
+    return rows
+
+
+def test_a_refused_picture_leaves_a_read_record_with_the_reasons(monkeypatch):
+    from app import api_main as api
+    from app.models import Camera
+
+    rows = _emitted(monkeypatch)
+    camera = Camera(id=906, name="Entry", ip_address="10.0.0.9", stream_profiles={})
+    _read(api, camera, [_box(0.03, 0.80, 0.99)], lambda *a, **k: None)
+    read = [f for s, f in rows if s == "recognition.read"]
+    assert len(read) == 1
+    assert read[0]["outcome"] == "calibration_refused"
+    assert read[0]["refused_reasons"] == ["outside capture zone"]
+    assert read[0]["refused_place"]["cx"] == pytest.approx(0.03, abs=0.01)
+    assert read[0]["rules"]["zone_before"] is True
+
+
+def test_a_read_record_carries_timings_confidence_and_place(monkeypatch):
+    from app import api_main as api
+    from app.models import Camera
+
+    rows = _emitted(monkeypatch)
+    camera = Camera(id=907, name="Entry", ip_address="10.0.0.9", stream_profiles={})
+    arriving = _box(0.5, 0.55, 0.70)
+    best = {"plate": "T123ABC", "confidence": 0.97, "detector_confidence": 0.88,
+            "bbox": {**arriving}, "timings": {"crop_ms": 2.0, "ocr_ms": 31.0}}
+    _read(api, camera, [arriving], lambda *a, **k: {"ok": True, "best": best, "plates": [best], "detector_ms": 80.0})
+    read = [f for s, f in rows if s == "recognition.read"][0]
+    assert read["kept"] == 1 and read["confidence"] == 0.97 and read["ocr_ms"] == 31.0
+    assert read["read_place"]["cx"] == pytest.approx(0.5, abs=0.01)
+
+
+def test_the_final_check_records_where_a_stored_plate_was(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services import captures
+
+    rows = _emitted(monkeypatch)
+    monkeypatch.setattr(cc, "for_camera", lambda camera_id, camera=None: _config())
+    verdict = cc.evaluate_frame(b"", [_box(0.5, 0.55)], _config())[0]
+    captures._trace_calibration_check(SimpleNamespace(id=3), {"source": "fastalpr", "snap_type": 2}, verdict)
+    stage, fields = rows[-1]
+    assert stage == "capture.calibration_check" and fields["verdict"] == "stored"
+    assert fields["in_zone"] is True and fields["place"]["cy"] == pytest.approx(0.55, abs=0.01)
+
+
+def test_the_report_flags_a_read_stored_outside_the_zone(tmp_path):
+    import json
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import recognition_report
+
+    rows = [
+        {"ts": 1000.0, "stage": "recognition.read", "camera": 3, "outcome": "stored", "confidence": 0.95,
+         "detector_ms": 80, "crop_ms": 2, "ocr_ms": 30, "total_ms": 400},
+        {"ts": 1001.0, "stage": "recognition.read", "camera": 3, "outcome": "calibration_refused",
+         "refused_reasons": ["before the capture zone"]},
+        {"ts": 1002.0, "stage": "capture.calibration_check", "camera": 3, "verdict": "stored", "in_zone": False,
+         "place": {"cx": 0.4, "cy": 0.5}, "calibration_version": 16},
+    ]
+    (tmp_path / "latency-trace-site-service.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    text = recognition_report.report(str(tmp_path), 900.0, 1100.0)
+    assert "Camera 3: 2 pictures read" in text
+    assert "before the capture zone 1" in text
+    assert "STORED OUTSIDE THE ZONE" in text

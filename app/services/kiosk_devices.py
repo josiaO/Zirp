@@ -26,7 +26,11 @@ from app.models import AuthSession, KioskDevice, Role, User, UserRole, UserStatu
 from app.security import create_session, hash_password, verify_password
 
 KIOSK_ROLE = "Kiosk Operator"
+CASH_DEVICE_ROLE = "Kiosk Cash Device"
 KIOSK_USERNAME_PREFIX = "kiosk-device:"
+KIND_DESKTOP = "DESKTOP"
+KIND_ANDROID_CASH = "ANDROID_CASH"
+DEVICE_KINDS = {KIND_DESKTOP: KIOSK_ROLE, KIND_ANDROID_CASH: CASH_DEVICE_ROLE}
 # Longer than a shift; the desktop also re-authenticates silently on expiry.
 KIOSK_SESSION_HOURS = 24
 
@@ -45,13 +49,31 @@ def device_dict(row: KioskDevice) -> dict:
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
         "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
+        "kind": row.kind or KIND_DESKTOP,
+        "attended": bool(row.attended if row.attended is not None else True),
+        "last_note_seq": int(row.last_note_seq or 0),
+        "app_version": row.app_version or "",
+        "last_heartbeat_at": row.last_heartbeat_at.isoformat() if row.last_heartbeat_at else None,
+        "health": dict(row.health or {}),
     }
 
 
-def create_device(db: Session, *, name: str, created_by: int | None, site_id: int = DEFAULT_SITE_ID) -> tuple[KioskDevice, str]:
-    role = db.scalar(select(Role).where(Role.name == KIOSK_ROLE))
+def create_device(
+    db: Session,
+    *,
+    name: str,
+    created_by: int | None,
+    site_id: int = DEFAULT_SITE_ID,
+    kind: str = KIND_DESKTOP,
+    attended: bool = True,
+) -> tuple[KioskDevice, str]:
+    kind = str(kind or KIND_DESKTOP).strip().upper()
+    if kind not in DEVICE_KINDS:
+        raise HTTPException(400, f"Unknown kiosk kind '{kind}'. Use {' or '.join(sorted(DEVICE_KINDS))}.")
+    role_name = DEVICE_KINDS[kind]
+    role = db.scalar(select(Role).where(Role.name == role_name))
     if role is None:
-        raise HTTPException(503, "Kiosk Operator role is not initialized")
+        raise HTTPException(503, f"{role_name} role is not initialized")
     device_id = f"kiosk-{secrets.token_hex(6)}"
     credential = secrets.token_urlsafe(32)
     account = User(
@@ -72,6 +94,11 @@ def create_device(db: Session, *, name: str, created_by: int | None, site_id: in
         credential_hash=hash_password(credential),
         user_id=account.id,
         created_by=created_by,
+        kind=kind,
+        attended=bool(attended),
+        last_note_seq=0,
+        app_version="",
+        health={},
     )
     db.add(row)
     db.commit()
@@ -96,6 +123,17 @@ def authenticate_device(db: Session, device_id: str, credential: str) -> tuple[K
     db.commit()
     token = create_session(db, user, hours=KIOSK_SESSION_HOURS)
     return row, user, token
+
+
+def device_for_pairing(db: Session, device_pk: int) -> tuple[KioskDevice | None, str]:
+    """A fresh credential for a device approved by pairing (kiosk_pairing.py); none if it was revoked."""
+    row = db.get(KioskDevice, device_pk)
+    if row is None or row.status != "ACTIVE" or row.revoked_at is not None:
+        return None, ""
+    credential = secrets.token_urlsafe(32)
+    row.credential_hash = hash_password(credential)
+    db.flush()
+    return row, credential
 
 
 def revoke_device(db: Session, row: KioskDevice) -> KioskDevice:

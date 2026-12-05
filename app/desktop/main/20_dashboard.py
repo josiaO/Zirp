@@ -6,6 +6,8 @@ LANE_STATE_WORDS = {
     "online": "Online", "offline": "Offline", "ready": "Ready", "degraded": "Degraded",
     "unknown": "Not set", "unassigned": "Not assigned", "other_gate": "Other gate",
 }
+DASHBOARD_REFRESH_MS = 15000
+BACKUP_RECHECK_SECONDS = 300
 LANE_STATE_COLOURS = {"online": "#1a7f37", "ready": "#1a7f37", "degraded": "#b54708", "offline": "#b42318"}
 
 
@@ -32,7 +34,19 @@ class Dashboard(QWidget):
         self.layout.addLayout(backup_row)
         self._cards=[]
         self._workers=[]
+        self._loading=False
+        # The page loaded once and then froze: an operator who opened it at
+        # night still saw that night's last plate and counts the next day.
+        self._auto=QTimer(self); self._auto.setInterval(DASHBOARD_REFRESH_MS)
+        self._auto.timeout.connect(self._auto_refresh)
+        self._auto.start()
         QTimer.singleShot(0, self.refresh)
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh()
+    def _auto_refresh(self):
+        if self.isVisible():
+            self.refresh()
     def _keep(self, worker):
         self._workers.append(worker)
         worker.finished.connect(lambda w=worker: self._workers.remove(w) if w in self._workers else None)
@@ -45,9 +59,13 @@ class Dashboard(QWidget):
         prepare_page(frame, label)
         return frame, val
     def refresh(self):
+        if self._loading:
+            return  # the previous load is still out; never stack requests
+        self._loading=True
         w=Worker(lambda: api.get("/dashboard"))
         w.done.connect(self._apply)
         w.failed.connect(lambda e: self.alert.setText(f"Unable to load dashboard: {e}"))
+        w.finished.connect(lambda: setattr(self, "_loading", False))
         self._keep(w); w.start()
     def _apply(self, data):
         data=data or {}
@@ -78,7 +96,11 @@ class Dashboard(QWidget):
         self.lanes.setVisible(bool(lanes))
         alerts=data.get("alerts") or []
         self.alert.setText("  ·  ".join(alerts) if alerts else "No hardware alerts.")
-        self._load_backup()
+        # Backup status changes daily at most; the figures refresh every 15 s.
+        now=time.monotonic()
+        if now - getattr(self, "_backup_checked_at", -BACKUP_RECHECK_SECONDS) >= BACKUP_RECHECK_SECONDS:
+            self._backup_checked_at=now
+            self._load_backup()
     def _dashboard_stats(self, data):
         kind=deployment_kind()
         online=data.get("sdk_connected", 0)

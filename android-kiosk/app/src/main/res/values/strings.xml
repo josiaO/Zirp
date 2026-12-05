@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Driver screens: English here, Kiswahili in values-sw/strings.xml. Keep both in step. -->
+    <string translatable="false" name="app_name">Zirp Kiosk</string>
+    <string name="header">Parking payment</string>
+    <!-- The button that switches to the other language, written in that language. -->
+    <string name="other_language">Kiswahili</string>
+    <string name="other_language_description">Badilisha lugha kuwa Kiswahili</string>
+    <string name="scan_prompt">Scan the QR code on your ticket</string>
+    <string name="scan_hint">Hold the ticket under the scanner</string>
+    <string name="or_type_plate">or type your number plate</string>
+    <string name="plate_hint">e.g. T123ABC</string>
+    <string name="find">Find</string>
+    <string name="pay_cash">Pay with cash</string>
+    <string name="cancel">Cancel</string>
+    <string name="done">Done</string>
+    <string name="reprint">Reprint receipt</string>
+    <string translatable="false" name="simulated_notes">Simulated notes</string>
+    <string name="insert_notes">Insert your notes</string>
+    <string name="looking_up">Looking up your ticket…</string>
+    <string name="starting">Starting…</string>
+    <string name="starting_attempt">Starting… (attempt %1$d)</string>
+    <string name="cannot_start">Cannot start: %1$s\nRetrying in 5 seconds.</string>
+    <string name="your_ticket">Your ticket</string>
+    <string name="car_photo">Photo of the car at entry</string>
+    <string name="plate_photo">Number plate at entry</string>
+    <string name="check_your_car">Is this your car? If not, press Cancel and ask the attendant.</string>
+    <string name="label_entered">Entered</string>
+    <string name="label_parked">Parked</string>
+    <string name="label_charge">Charge</string>
+    <string name="label_paid">Paid</string>
+    <string name="label_inserted">Inserted</string>
+    <string name="label_accepted_notes">Notes accepted</string>
+    <string name="stay_minutes">%1$d min</string>
+    <string name="stay_hours">%1$d h %2$02d min</string>
+    <string name="stay_days">%1$d d %2$d h</string>
+    <string name="to_pay">%1$s to pay</string>
+    <string name="nothing_to_pay">Nothing to pay</string>
+    <string name="cash_not_available">Cash is not available for this ticket. Please see the attendant.</string>
+    <string name="not_found_title">Ticket not found</string>
+    <string name="not_found_body">Check the ticket code or the number plate and try again.</string>
+    <string name="lookup_failed_title">Cannot find this ticket</string>
+    <string name="server_down_title">The parking system is not answering</string>
+    <string name="server_down_body">Please try again, or call the attendant.</string>
+    <string name="getting_ready">Getting ready…</string>
+    <string name="please_wait">Please wait.</string>
+    <string name="left_to_pay">%1$s left</string>
+    <string name="change_due_attendant">Change due: %1$s (the attendant gives it to you)</string>
+    <string name="recording_note">Recording your note…</string>
+    <string name="still_trying">Still trying to reach the parking system (attempt %1$d). Please wait.</string>
+    <string name="finishing">Finishing…</string>
+    <string name="printing">Printing your receipt.</string>
+    <string name="paid_thanks">Paid. Thank you!</string>
+    <string name="part_paid">Part paid</string>
+    <string name="change_amount">Change: %1$s</string>
+    <string name="still_due">%1$s still due</string>
+    <string name="collect_change">Please collect your change from the attendant.</string>
+    <string name="drive_to_exit">You can now drive to the exit.</string>
+    <string name="receipt_not_printed">The receipt was not printed.</string>
+    <string name="receipt_ask_reprint">Receipt: ask the attendant to reprint it (%1$s).</string>
+    <string name="no_cash_taken">No cash taken</string>
+    <string name="nothing_charged">Nothing was charged.</string>
+    <string name="keep_slip">Keep this slip</string>
+    <string name="slip_not_printed">The slip could not be printed. Please call the attendant.</string>
+    <string name="call_attendant">Please call the attendant</string>
+    <string name="needs_check">This payment needs a check by the attendant.</string>
+    <string name="reference">Reference: %1$s</string>
+    <string name="reader_problem">The note reader has a problem: %1$s</string>
+    <string name="last_note_checked">Your last note is being checked.</string>
+    <string name="cannot_take_cash">Cannot take cash</string>
+    <string name="receipt_printed">Receipt printed.</string>
+    <string name="printing_failed">Printing failed: %1$s. Please call the attendant.</string>
+    <string name="reprint_unreachable">Cannot reach the parking system to reprint. Please call the attendant.</string>
+    <string name="note_returned">Note returned. Please try again.</string>
+    <string name="refused_unreachable">The parking system is not answering. Please call the attendant.</string>
+    <string name="refused_nothing_due">Nothing to pay for this visit.</string>
+    <string name="refused_operation_open">This visit is already being paid at another kiosk.</string>
+    <string name="back_to_start_in">Back to the start in %1$d s · touch the screen for more time</string>
+
+    <!-- Spoken (voice guide). Recorded clips replace these; amounts are only spoken by text-to-speech. -->
+    <string name="voice_welcome">Welcome. Please scan the QR code on your ticket, or type your number plate.</string>
+    <string name="voice_found">%1$s to pay. Please check that the photo shows your car, then press Pay with cash.</string>
+    <string name="voice_found_pay_elsewhere">%1$s to pay. Please pay at the attendant.</string>
+    <string name="voice_nothing_to_pay">There is nothing to pay. You can drive to the exit.</string>
+    <string name="voice_not_found">Sorry, this ticket was not found. Please check it and try again.</string>
+    <string name="voice_insert_notes">Please insert your notes. %1$s to pay.</string>
+    <string name="voice_note_accepted">%1$s received. %2$s left.</string>
+    <string name="voice_note_returned">The note was returned. Please try it again.</string>
+    <string name="voice_paid">Payment complete. Thank you. Please take your receipt.</string>
+    <string name="voice_change">Payment complete. Please collect your change, %1$s, from the attendant, and take your receipt.</string>
+    <string name="voice_part_paid">Part paid. %1$s is still due.</string>
+    <string name="voice_no_cash_taken">Cancelled. Nothing was charged.</string>
+    <string name="voice_call_attendant">Please call the attendant. Press the Help button.</string>
+    <string name="voice_server_down">The parking system is not answering. Please try again, or press Help.</string>
+    <string name="voice_help_offer">Do you need help? Press Call the attendant, or record a message.</string>
+    <string name="voice_help_record">Speak after the tone. Press Send when you finish.</string>
+    <string name="voice_help_sent">Your request was sent. The attendant will come to help you.</string>
+    <string name="voice_help_coming">The attendant is coming. Please wait.</string>
+
+    <!-- Help (driver screens) -->
+    <string name="help">Help</string>
+    <string name="help_description">Ask the attendant for help</string>
+    <string name="help_title">Need help?</string>
+    <string name="help_body">We can call the attendant for you.</string>
+    <string name="help_photo_note">The attendant sees a photo from this camera.</string>
+    <string name="help_call">Call the attendant</string>
+    <string name="help_record">Record a message</string>
+    <string name="help_send">Stop and send</string>
+    <string name="help_recording">Recording… %1$d s left. Speak now.</string>
+    <string name="help_sending">Calling the attendant…</string>
+    <string name="help_sent">The attendant has your request.</string>
+    <string name="help_coming">%1$s is coming.</string>
+    <string name="help_coming_someone">The attendant is coming.</string>
+    <string name="help_resolved">Marked as solved.</string>
+    <string name="help_waiting">Please wait here. You can keep using the kiosk.</string>
+    <string name="help_solved">My problem is solved</string>
+    <string name="help_close">Close</string>
+    <string name="help_failed">The help request could not be sent. Please go to the attendant.</string>
+    <string name="help_not_supported">This kiosk cannot call the attendant yet (update Zirp on the PC). Please go to the attendant.</string>
+
+    <!-- Check-only kiosks and the camera scanner -->
+    <string name="pay_elsewhere">Please pay at the attendant.</string>
+    <string name="camera_scan_hint">Hold the ticket\'s QR code in front of the camera</string>
+    <string name="camera_not_allowed">Camera not allowed: open setup and press Allow camera and microphone.</string>
+    <string name="type_plate_only">Type your number plate</string>
+
+    <!-- Setup (attendant only, English) -->
+    <string translatable="false" name="setup">Setup</string>
+    <string translatable="false" name="setup_title">Kiosk setup</string>
+    <string translatable="false" name="connect_title">1. Connect to the Zirp PC</string>
+    <string translatable="false" name="server_address">Zirp PC address (shown in the desktop app: Users → Kiosk devices)</string>
+    <string translatable="false" name="server_address_hint">e.g. 192.168.1.10</string>
+    <string translatable="false" name="kiosk_name">Kiosk name</string>
+    <string translatable="false" name="kiosk_name_hint">e.g. Exit kiosk</string>
+    <string translatable="false" name="connect">Connect</string>
+    <string translatable="false" name="cancel_pairing">Stop waiting</string>
+    <string translatable="false" name="pairing_stopped">Stopped waiting. Press Connect to ask again.</string>
+    <string translatable="false" name="show_advanced">Advanced: enter device id and credential by hand</string>
+    <string translatable="false" name="device_id">Device id (from Users → Kiosk devices)</string>
+    <string translatable="false" name="credential">Device credential (blank = keep the saved one)</string>
+    <string translatable="false" name="validator_port">Port: usb (USB cable), usb:VVVV:PPPP, or a /dev/tty… board port</string>
+    <string translatable="false" name="channels">Channels: which channel is which note (channel=TZS), e.g. 1=1000,2=2000,3=5000,4=10000</string>
+    <string translatable="false" name="printer_port">Printer port</string>
+    <string translatable="false" name="printer_baud">Printer baud</string>
+    <string translatable="false" name="save">Save</string>
+    <string translatable="false" name="test_connection">Test connection</string>
+    <string translatable="false" name="list_usb">List USB devices</string>
+    <string translatable="false" name="exit_kiosk">Leave kiosk lock until restart</string>
+    <string translatable="false" name="server_pin">Server certificate pin (https only; sha256/…)</string>
+    <string translatable="false" name="validator_key">eSSP fixed key (16 hex digits; blank = plain SSP)</string>
+    <string translatable="false" name="scanner_port">Scanner port: usb, usb:VVVV:PPPP, or a /dev/tty… board port</string>
+    <string translatable="false" name="scanner_baud">QR scanner baud</string>
+    <string translatable="false" name="new_pin">New setup PIN (6–12 digits; required the first time)</string>
+    <string translatable="false" name="enter_pin">Setup PIN</string>
+    <string translatable="false" name="usage_title">2. What this kiosk does</string>
+    <string translatable="false" name="usage_cash">Takes cash: drivers pay with notes in the note reader</string>
+    <string translatable="false" name="usage_check">Checks the fee only: drivers see what they owe and pay elsewhere</string>
+    <string translatable="false" name="pay_elsewhere_label">Where drivers pay (fee-check kiosks; blank = "Please pay at the attendant.")</string>
+    <string translatable="false" name="welcome_label">Start screen text (blank = "Scan the QR code on your ticket" in the driver\'s language)</string>
+    <string translatable="false" name="allow_plate">Drivers may type their number plate</string>
+    <string translatable="false" name="show_photos">Show the entry photo so drivers check it is their car</string>
+    <string translatable="false" name="reader_title">3. Note reader</string>
+    <string translatable="false" name="printer_title">4. Receipt printer</string>
+    <string translatable="false" name="printer_port_serial">Port: a /dev/tty… board port (root), or usb:VVVV:PPPP for a USB-serial cable (List USB devices shows the ids)</string>
+    <string translatable="false" name="printer_port_usb">USB printer: blank for the first USB printer, or VVVV:PPPP (List USB devices shows the ids)</string>
+    <string translatable="false" name="printer_port_network">Printer address: 192.168.1.50, or 192.168.1.50:9100</string>
+    <string translatable="false" name="paper_width">Paper</string>
+    <string translatable="false" name="printer_cut">Cutter</string>
+    <string translatable="false" name="printer_feed">Blank lines before the cut (0–12)</string>
+    <string translatable="false" name="receipt_header">Your text above every receipt (one line each), e.g. a welcome</string>
+    <string translatable="false" name="receipt_footer">Your text below every receipt, e.g. Thank you · phone number</string>
+    <string translatable="false" name="test_print">Test print</string>
+    <string translatable="false" name="scanner_title">5. Ticket scanner</string>
+    <string translatable="false" name="camera_facing">Camera (for the camera scanner and help photos)</string>
+    <string translatable="false" name="camera_front">Front (facing the driver)</string>
+    <string translatable="false" name="camera_back">Back</string>
+    <string translatable="false" name="voice_title">6. Voice and sounds</string>
+    <string translatable="false" name="voice_enabled">Talk to drivers (your recordings, else the device\'s voice)</string>
+    <string translatable="false" name="sounds_enabled">Alert sounds (button press, note taken, paid, problem)</string>
+    <string translatable="false" name="volume_label">Volume: %1$d%%</string>
+    <string translatable="false" name="speech_rate_label">Voice speed: %1$d%%</string>
+    <string translatable="false" name="test_voice">Test voice and sounds</string>
+    <string translatable="false" name="voice_prompts">Record or import voice…</string>
+    <string translatable="false" name="help_setup_title">7. Help button</string>
+    <string translatable="false" name="help_enabled">Show a Help button: drivers can call the attendant (the Zirp PC rings)</string>
+    <string translatable="false" name="help_photo">Send a photo from the kiosk camera with the call</string>
+    <string translatable="false" name="help_voice">Let drivers record a voice message for the attendant</string>
+    <string translatable="false" name="allow_permissions">Allow camera and microphone</string>
+    <string translatable="false" name="language_pin_title">8. Language and setup PIN</string>
+    <string translatable="false" name="voice_activity_title">Voice and sounds</string>
+    <string translatable="false" name="driver_language">Language drivers see first (they can switch on screen)</string>
+    <string translatable="false" name="language_site">Same as the site (Settings → Site)</string>
+    <string translatable="false" name="language_en">English</string>
+    <string translatable="false" name="language_sw">Kiswahili</string>
+</resources>

@@ -97,6 +97,7 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
     global _APP
     _APP = QApplication.instance() or QApplication([])  # keep a reference: a freed app crashes Qt
     calls = []
+    payloads = []
     devices = [{"id": 1, "device_id": "kiosk-1", "name": "Exit B", "status": "ACTIVE",
                 "last_seen_at": None, "created_at": "2026-11-15T08:00:00"}]
 
@@ -107,6 +108,8 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
 
         def post(self, path, payload=None):
             calls.append(("POST", path))
+            if path == "/kiosk-devices":
+                payloads.append(payload)
             return {**devices[0], "credential": "shown-once"}
 
         def can(self, permission):
@@ -120,6 +123,7 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
     # thread; the test drives it directly and inline.
     with patch.object(desktop, "api", FakeApi()), patch.object(desktop_common, "TASKS_INLINE", True), \
          patch.object(desktop.QInputDialog, "getText", new=lambda *_a, **_k: ("Exit B", True)), \
+         patch.object(desktop.QInputDialog, "getItem", new=lambda _p, _t, _l, items, *_a, **_k: (items[1], True)), \
          patch.object(desktop.KioskDevicesBox, "show_credential", new=lambda _self, created: shown.append(created["credential"])), \
          patch.object(desktop.QMessageBox, "question", new=lambda *_a, **_k: QMessageBox.Yes):
         box = desktop.KioskDevicesBox()
@@ -130,3 +134,50 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
         box.table.setCurrentCell(0, 0)
         box.revoke_device()
     assert ("POST", "/kiosk-devices") in calls and ("POST", "/kiosk-devices/1/revoke") in calls
+    assert payloads == [{"name": "Exit B", "kind": "ANDROID_CASH"}]
+
+
+def test_admin_approves_a_waiting_kiosk_after_checking_its_number():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    import app.desktop.main as desktop
+    import app.desktop.common as desktop_common
+
+    global _APP
+    _APP = QApplication.instance() or QApplication([])
+    calls, asked = [], []
+    waiting = {"requests": [{"id": "r1", "name": "Exit kiosk", "code": "4821", "address": "192.0.2.50",
+                             "status": "pending", "created_at": "2026-12-04T10:15:00+00:00"}],
+               "server_addresses": ["192.0.2.10"]}
+
+    class FakeApi:
+        def get(self, path):
+            calls.append(("GET", path))
+            return waiting if path == "/kiosk-cash/pairing" else []
+
+        def post(self, path, payload=None):
+            calls.append(("POST", path))
+            return {}
+
+        def can(self, permission):
+            return True
+
+    def question(_parent, _title, text, *_a, **_k):
+        asked.append(text)
+        return QMessageBox.Yes
+
+    with patch.object(desktop, "api", FakeApi()), patch.object(desktop_common, "TASKS_INLINE", True), \
+         patch.object(desktop.QMessageBox, "question", new=question):
+        box = desktop.KioskDevicesBox()
+        box.refresh()
+        assert "192.0.2.10" in box.pair_hint.text()
+        assert box.pair_table.rowCount() == 1 and box.pair_table.item(0, 1).text() == "4821"
+        box.approve_pairing()
+        waiting["requests"] = []            # the kiosk collected its key
+        box.refresh_pairing()
+        assert box.pair_table.isHidden()
+    assert ("POST", "/kiosk-cash/pairing/r1/approve") in calls
+    assert asked and "4821" in asked[0]

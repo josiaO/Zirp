@@ -553,6 +553,49 @@ def patch_site_policy(payload: SitePolicyUpdate, db: Session = Depends(get_db), 
     return saved
 
 
+@app.get("/settings/ticket")
+def get_ticket_settings(db: Session = Depends(get_db), _: User = Depends(require_any("settings.view", "settings.manage", "hardware.view"))):
+    """Settings → Tickets: paper width, language, the site's own lines, what the ticket shows."""
+    from app.services.ticket_settings import ticket_settings, ticket_site_name
+    return {**ticket_settings(db), "site_name": ticket_site_name(db)}
+
+
+@app.patch("/settings/ticket")
+def patch_ticket_settings(payload: dict = Body(...), db: Session = Depends(get_db), user: User = Depends(require("settings.manage"))):
+    from app.services.ticket_settings import save_ticket_settings, ticket_site_name
+    try:
+        saved = save_ticket_settings(db, {k: v for k, v in (payload or {}).items() if k != "site_name"})
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from exc
+    write_audit(db, user, "settings.ticket", "site", "ticket",
+                f"{saved['paper_width_mm']} mm, {saved['language']}")
+    db.commit()
+    return {**saved, "site_name": ticket_site_name(db)}
+
+
+def _ticket_preview(db: Session, draft: dict | None) -> HTMLResponse:
+    from app.infrastructure.hardware.printers import receipt_html
+    from app.services.ticket_settings import sample_document
+    try:
+        document = sample_document(db, {k: v for k, v in (draft or {}).items() if k != "site_name"})
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return HTMLResponse(receipt_html(document), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/settings/ticket/preview", response_class=HTMLResponse)
+def ticket_preview(db: Session = Depends(get_db), _: User = Depends(require_any("settings.view", "settings.manage", "hardware.view"))):
+    """A sample ticket with the saved settings, laid out like the thermal print."""
+    return _ticket_preview(db, None)
+
+
+@app.post("/settings/ticket/preview", response_class=HTMLResponse)
+def ticket_preview_draft(payload: dict = Body(default={}), db: Session = Depends(get_db), _: User = Depends(require_any("settings.view", "settings.manage", "hardware.view"))):
+    """The same sample with unsaved changes, so the operator sees them before saving."""
+    return _ticket_preview(db, payload)
+
+
 @app.get("/settings/migration")
 def get_migration_flags(db: Session = Depends(get_db), _: User = Depends(require("hardware.view"))):
     from app.services.flags import flags as migration_flags

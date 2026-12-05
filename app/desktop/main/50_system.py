@@ -609,6 +609,7 @@ class SettingsPage(QWidget):
         if api.can("cameras.view") or api.can("cameras.manage"):
             self._build_calibration()
         if manage:
+            self._build_tickets()
             self._build_recognition()
             self._build_payments()
             self._build_alerts()
@@ -729,6 +730,107 @@ class SettingsPage(QWidget):
         self.park_status=self._status_label(); v.addWidget(self.park_status)
         v.addStretch()
         self.tabs.addTab(self._scroll(page), "Parking rules")
+
+    # ------------------------------------------------------------ tickets --
+    def _build_tickets(self):
+        """Settings → Tickets: what the printed entry ticket looks like."""
+        page=QWidget(); v=QVBoxLayout(page)
+        v.addWidget(self._note(
+            "How the entry ticket looks on paper. The site name comes from the Site tab. "
+            "Preview shows your changes before you save; Print test ticket (Parking rules) prints one."))
+        self.ticket_language=QComboBox()
+        for code, name in (("both", "English and Kiswahili"), ("sw", "Kiswahili"), ("en", "English")):
+            self.ticket_language.addItem(name, code)
+        self.ticket_paper=QComboBox()
+        for mm, name in ((80, "80 mm roll (48 characters a line)"), (58, "58 mm roll (32 characters a line)")):
+            self.ticket_paper.addItem(name, mm)
+        self.ticket_header=QPlainTextEdit(); self.ticket_header.setFixedHeight(72)
+        self.ticket_header.setPlaceholderText("Up to 3 lines under the site name, e.g.\nPlot 12, Ohio Street\nTIN 123-456-789")
+        self.ticket_footer=QPlainTextEdit(); self.ticket_footer.setFixedHeight(72)
+        self.ticket_footer.setPlaceholderText("Up to 3 lines at the bottom, e.g.\nThank you · Asante\nLost ticket: TZS 10,000")
+        self.ticket_help=QLineEdit(); self.ticket_help.setPlaceholderText("0712 345 678"); self.ticket_help.setMaxLength(24)
+        self.ticket_show_rate=QCheckBox("Show the parking rate")
+        self.ticket_show_gate=QCheckBox("Show the entry gate")
+        self.ticket_show_reference=QCheckBox("Show the ticket reference (for typing at the kiosk)")
+        self.ticket_show_exit=QCheckBox("Show the \"valid at any exit\" note")
+        form=QFormLayout()
+        form.addRow("Language", self.ticket_language)
+        form.addRow("Paper", self.ticket_paper)
+        form.addRow("Lines under the name", self.ticket_header)
+        form.addRow("Lines at the bottom", self.ticket_footer)
+        form.addRow("Help phone", self.ticket_help)
+        for box in (self.ticket_show_rate, self.ticket_show_gate, self.ticket_show_reference, self.ticket_show_exit):
+            form.addRow("", box)
+        v.addLayout(form)
+        row=QHBoxLayout()
+        self.ticket_save=QPushButton("Save ticket settings"); self.ticket_save.clicked.connect(self.save_tickets)
+        self.ticket_preview=QPushButton("Preview"); self.ticket_preview.setObjectName("secondary"); self.ticket_preview.clicked.connect(self.preview_ticket)
+        self.ticket_reload=QPushButton("Reload"); self.ticket_reload.setObjectName("secondary"); self.ticket_reload.clicked.connect(self.load_tickets)
+        row.addWidget(self.ticket_save); row.addWidget(self.ticket_preview); row.addWidget(self.ticket_reload); row.addStretch(); v.addLayout(row)
+        self.ticket_status=self._status_label(); v.addWidget(self.ticket_status)
+        v.addStretch()
+        self.tabs.addTab(self._scroll(page), "Tickets")
+
+    def load_tickets(self):
+        self.ticket_status.setText("Loading ticket settings…")
+        run_task(self, lambda: api.get("/settings/ticket"), lambda data: SettingsPage._show_tickets(self, data),
+                 buttons=getattr(self, "ticket_reload", None), busy_text="Loading…",
+                 on_error=lambda message, _e: self.ticket_status.setText(message))
+
+    def _show_tickets(self, data):
+        data=data or {}
+        SettingsPage._set_combo(self.ticket_language, data.get("language") or "both")
+        idx=self.ticket_paper.findData(int(data.get("paper_width_mm") or 80))
+        if idx>=0: self.ticket_paper.setCurrentIndex(idx)
+        self.ticket_header.setPlainText("\n".join(data.get("header_lines") or []))
+        self.ticket_footer.setPlainText("\n".join(data.get("footer_lines") or []))
+        self.ticket_help.setText(str(data.get("help_phone") or ""))
+        self.ticket_show_rate.setChecked(bool(data.get("show_rate", True)))
+        self.ticket_show_gate.setChecked(bool(data.get("show_gate", True)))
+        self.ticket_show_reference.setChecked(bool(data.get("show_reference", True)))
+        self.ticket_show_exit.setChecked(bool(data.get("show_exit_note", True)))
+        self.ticket_status.setText(f"Tickets print as \"{data.get('site_name') or 'the site name'}\".")
+
+    def _ticket_payload(self):
+        lines=lambda box: [line.strip() for line in box.toPlainText().splitlines() if line.strip()]
+        return {
+            "language": self.ticket_language.currentData() or "both",
+            "paper_width_mm": int(self.ticket_paper.currentData() or 80),
+            "header_lines": lines(self.ticket_header),
+            "footer_lines": lines(self.ticket_footer),
+            "help_phone": self.ticket_help.text().strip(),
+            "show_rate": self.ticket_show_rate.isChecked(),
+            "show_gate": self.ticket_show_gate.isChecked(),
+            "show_reference": self.ticket_show_reference.isChecked(),
+            "show_exit_note": self.ticket_show_exit.isChecked(),
+        }
+
+    def save_tickets(self):
+        payload=self._ticket_payload()
+        self.ticket_status.setText("Saving…")
+        def done(saved):
+            SettingsPage._show_tickets(self, saved)
+            show_status(self, "Ticket settings saved. The next ticket prints this way.")
+        run_task(self, lambda: api.patch("/settings/ticket", payload), done,
+                 buttons=getattr(self, "ticket_save", None), busy_text="Saving…",
+                 on_error=lambda message, _e: self.ticket_status.setText(message))
+
+    def preview_ticket(self):
+        """Render the unsaved settings on the Site Server and open the sample in the browser."""
+        payload=self._ticket_payload()
+        def fetch():
+            import tempfile
+            page=api.post_text("/settings/ticket/preview", payload)
+            path=Path(tempfile.gettempdir())/"zirp-ticket-preview.html"
+            path.write_text(page, encoding="utf-8")
+            return str(path)
+        def opened(path):
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            self.ticket_status.setText("Preview opened in your browser (sample plate, not saved).")
+        run_task(self, fetch, opened, buttons=getattr(self, "ticket_preview", None), busy_text="Rendering…",
+                 on_error=lambda message, _e: self.ticket_status.setText(message))
 
     # ------------------------------------------------------ calibration --
     def _build_calibration(self):
@@ -956,6 +1058,8 @@ class SettingsPage(QWidget):
                 self.load_payments()
             if hasattr(self, "al_save"):
                 self.load_alerts()
+            if hasattr(self, "ticket_save"):
+                self.load_tickets()
             if hasattr(self, "rec_save"):
                 self.load_recognition()
             if hasattr(self, "dev_save"):

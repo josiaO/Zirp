@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Zirp navy (the Zirp mark) with the kiosk's amber. -->
+    <color name="brand">#1B3C80</color>
+    <color name="brand_dark">#091B3F</color>
+    <color name="brand_soft">#E8EEF8</color>
+    <color name="accent">#F2A900</color>
+    <color name="accent_dark">#B07600</color>
+    <color name="ink">#111827</color>
+    <color name="ink_soft">#374151</color>
+    <color name="muted">#5B6472</color>
+    <color name="surface">#F3F5F9</color>
+</resources>

@@ -433,6 +433,75 @@ def _alpr_leave() -> None:
 _alpr_inflight = {"n": 0}
 
 
+def _box_place(box, width: int, height: int) -> dict:
+    """Where a plate box is on its picture, as fractions, plus its size in pixels."""
+    try:
+        x1, y1, x2, y2 = (float(box[k]) for k in ("x1", "y1", "x2", "y2"))
+        w = float(box.get("image_width") or width or 0)
+        h = float(box.get("image_height") or height or 0)
+    except (KeyError, TypeError, ValueError):
+        return {}
+    if w <= 0 or h <= 0:
+        return {}
+    return {"cx": round((x1 + x2) / 2 / w, 4), "cy": round((y1 + y2) / 2 / h, 4),
+            "w_px": round(x2 - x1), "h_px": round(y2 - y1)}
+
+
+def _trace_read(camera: Camera, jpeg: bytes, native: dict, info: dict, result, started: float) -> None:
+    """One ``recognition.read`` trace record per read: what was found, judged and decided.
+
+    Answers the questions the earlier trace could not: how long detection and
+    OCR took, how sure the read was, where the plate was on the picture, and
+    why a picture gave no stored read (calibration, no plate, unreadable,
+    budget, policy). Never raises: a trace problem must not stop a read.
+    """
+    try:
+        from app.core import latency_trace
+        from app.services import capture_calibration as calibration_rules
+        from app.services.camera_lpr import jpeg_pixel_size
+
+        result = result or {}
+        width, height = jpeg_pixel_size(jpeg or b"")
+        best = result.get("best") or {}
+        timings = best.get("timings") if isinstance(best.get("timings"), dict) else {}
+        config = calibration_rules.for_camera(int(camera.id))
+        enforce = calibration_rules.enforce_of(config)
+        if info.get("stored"):
+            outcome = "stored"
+        elif result.get("read_budget"):
+            outcome = "skipped:already read"
+        elif info.get("refused"):
+            outcome = "calibration_refused"
+        elif result.get("persist_skipped"):
+            outcome = "not stored:" + str(result["persist_skipped"])[:60]
+        elif result.get("ok") is False:
+            outcome = "error"
+        elif not best:
+            outcome = "no plate" if "no plate" in str(result.get("detail") or "") else "unread"
+        else:
+            outcome = "read, not stored"
+        latency_trace.emit(
+            "recognition.read", camera=int(camera.id), visit_id=str(native.get("visit_id") or "") or None,
+            image_id=int(native.get("image_id") or 0) or None, snap_type=native.get("snap_type"),
+            picture=f"{width}x{height}" if width else None, outcome=outcome,
+            boxes=info.get("boxes"), kept=info.get("kept"), refused=info.get("refused_count"),
+            refused_reasons=info.get("refused_reasons"), refused_place=info.get("refused_place"),
+            read_place=_box_place(best.get("bbox") or {}, width, height) or None,
+            plate=str(best.get("plate") or "") or None,
+            confidence=round(float(best.get("confidence") or 0), 3) if best else None,
+            detector_confidence=round(float(best.get("detector_confidence") or 0), 3) if best.get("detector_confidence") else None,
+            detector_ms=result.get("detector_ms"), crop_ms=timings.get("crop_ms"), ocr_ms=timings.get("ocr_ms"),
+            pipeline=result.get("pipeline"), total_ms=round((time.perf_counter() - started) * 1000, 1),
+            detail=str(result.get("detail") or result.get("error") or "")[:120] or None,
+            ocr_rejected=result.get("ocr_rejected") or None,
+            calibration_version=config.get("version") if config.get("enabled") else None,
+            rules={k: enforce.get(k) for k in ("zone", "zone_before", "zone_after", "start_line", "end_line")}
+            if config.get("enabled") else None,
+        )
+    except Exception:
+        log.debug("recognition.read trace failed", exc_info=True)
+
+
 async def _run_local_alpr_locked(
     db: Session,
     camera: Camera,
@@ -447,6 +516,35 @@ async def _run_local_alpr_locked(
     abandon: asyncio.Event | None = None,
     stale_frame_ms: float | None = None,
 ) -> dict | None:
+    info: dict = {}
+    started = time.perf_counter()
+    result = None
+    try:
+        result = await _run_local_alpr_locked_inner(
+            db, camera, jpeg, native=native, presence=presence, image_id=image_id, force=force,
+            plate_crop=plate_crop, ticket=ticket, abandon=abandon, stale_frame_ms=stale_frame_ms, trace_info=info,
+        )
+        return result
+    finally:
+        _trace_read(camera, jpeg, dict(native or {}), info, result, started)
+
+
+async def _run_local_alpr_locked_inner(
+    db: Session,
+    camera: Camera,
+    jpeg: bytes,
+    *,
+    native: dict | None = None,
+    presence: bool = True,
+    image_id: int = 0,
+    force: bool = False,
+    plate_crop: bytes = b"",
+    ticket=None,
+    abandon: asyncio.Event | None = None,
+    stale_frame_ms: float | None = None,
+    trace_info: dict | None = None,
+) -> dict | None:
+    trace_info = trace_info if trace_info is not None else {}
     from app.services.inference_thread import run_inference
     native = native or {}
     from app.services.media_gateway import gateway
@@ -527,10 +625,15 @@ async def _run_local_alpr_locked(
             # Measuring plate sharpness decodes the full-size still: keep it
             # off the event loop that also serves live video.
             kept, refused = await asyncio.to_thread(calibration_rules.plates_to_read, int(camera.id), jpeg, boxes)
+            trace_info.update(boxes=len(boxes), kept=len(kept), refused_count=len(refused))
+            if refused:
+                trace_info["refused_reasons"] = sorted({r for c in refused for r in c.reasons})[:4]
+                trace_info["refused_place"] = _box_place(refused[0].box, 0, 0) or None
             if kept:
                 boxes = kept
             else:
                 refused_all = refused
+                trace_info["refused"] = True
     if refused_all is not None:
         first = refused_all[0] if refused_all else None
         calibration_rules.note_rejected(
@@ -645,4 +748,5 @@ async def _run_local_alpr_locked(
     # Cropping decodes the full frame: keep it off the event loop.
     plate_crop_jpeg = await asyncio.to_thread(_crop_from_alpr, alpr, jpeg)
     await _persist_capture_event(db, camera, capture, jpeg, plate_crop_jpeg)
+    trace_info["stored"] = True
     return alpr
