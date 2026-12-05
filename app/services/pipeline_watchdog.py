@@ -51,6 +51,10 @@ class WatchdogDeps:
     mediamtx_camera: Callable[[int], dict]
     restart_hvx_service: Callable[[], bool]
     record_event: Callable[[str, str, str], None]
+    # Before restarting the host: does it answer on a connection of its own?
+    # If it does, only our side is broken; renew that instead.
+    hvx_answers_fresh: Callable[[], Awaitable[bool]] | None = None
+    renew_hvx_clients: Callable[[], None] | None = None
 
 
 @dataclass
@@ -109,8 +113,21 @@ class PipelineWatchdog:
                 detail = str(info.get("startup_error") or info.get("error") or "no answer")[:200]
                 problems.append({"component": "hvx_host", "detail": detail})
                 if self._hvx_failures >= self.hvx_failures_before_restart and self._cooled("hvx_host"):
-                    restarted = deps.restart_hvx_service()
-                    action = "hvx_host service restarted" if restarted else "hvx_host not restartable (logon task); event only"
+                    answers = False
+                    if deps.hvx_answers_fresh is not None:
+                        try:
+                            answers = bool(await deps.hvx_answers_fresh())
+                        except Exception:
+                            answers = False
+                    if answers and deps.renew_hvx_clients is not None:
+                        # SITE-PC01, 5 Dec 2026: the Site Service's own pool
+                        # jammed, and restarting the healthy host every few
+                        # minutes kept all four cameras offline for hours.
+                        deps.renew_hvx_clients()
+                        action = "hvx_host answers on a new connection; Site Service connections renewed, host not restarted"
+                    else:
+                        restarted = deps.restart_hvx_service()
+                        action = "hvx_host service restarted" if restarted else "hvx_host not restartable (logon task); event only"
                     actions.append(action)
                     deps.record_event("watchdog.hvx_host", "hvx_host", f"{detail}; {action}")
 
@@ -262,7 +279,7 @@ def _record_event(action: str, target: str, detail: str) -> None:
 
 
 def default_deps() -> WatchdogDeps:
-    from app.services.hvx_client import HVXHostClient
+    from app.services.hvx_client import HVXHostClient, host_answers_on_new_connection, renew_host_clients
     from app.services.mediamtx_telemetry import camera_telemetry
 
     client = HVXHostClient()
@@ -279,6 +296,8 @@ def default_deps() -> WatchdogDeps:
         mediamtx_camera=camera_telemetry,
         restart_hvx_service=_restart_hvx_service,
         record_event=_record_event,
+        hvx_answers_fresh=lambda: host_answers_on_new_connection(client.base_url),
+        renew_hvx_clients=lambda: renew_host_clients(client.base_url),
     )
 
 

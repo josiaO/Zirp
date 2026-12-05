@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +11,9 @@ import httpx
 
 from app.config import settings
 from app.core import latency_trace
+
+
+log = logging.getLogger(__name__)
 
 
 class HVXHostUnavailable(RuntimeError):
@@ -27,7 +31,7 @@ _live_executor: ThreadPoolExecutor | None = None
 _live_executor_lock = threading.Lock()
 _live_clients: dict[tuple[str, int], httpx.Client] = {}
 _live_clients_lock = threading.Lock()
-_poll_clients: dict[tuple[int, str], httpx.AsyncClient] = {}
+_poll_clients: dict[tuple[int, str], "_ShieldedHostClient"] = {}
 # host base URL -> (monotonic time, {camera ip: handle}); see handle_for_ip().
 _handle_maps: dict[str, tuple[float, dict[str, int]]] = {}
 
@@ -40,16 +44,71 @@ def _live_pool() -> ThreadPoolExecutor:
         return _live_executor
 
 
-def _shared_poll_client(base_url: str) -> httpx.AsyncClient:
+def _consume_result(task: asyncio.Future) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
+class _ShieldedHostClient:
+    """The shared host client, safe against callers that stop waiting.
+
+    Callers wrap host calls in ``asyncio.wait_for`` (1-2 s). Cancelling a
+    request while httpcore is opening its connection leaves that connection
+    in the pool as CONNECTING for good; after enough of them all 16 slots are
+    dead and every call ends in PoolTimeout. On SITE-PC01 (5 Dec 2026) that
+    cut the Site Service off from the SDK host: no camera was logged back in
+    and the watchdog restarted the healthy host every 2-5 minutes. Requests
+    here run in their own task: a caller that gives up stops waiting, and the
+    request ends by its own httpx timeout. A PoolTimeout still replaces the
+    client, so a pool that jams any other way heals on the next call.
+    """
+
+    def __init__(self, client: httpx.AsyncClient, key: tuple[int, str]) -> None:
+        self._client = client
+        self._key = key
+
+    @property
+    def is_closed(self) -> bool:
+        return self._client.is_closed
+
+    async def _call(self, method: str, url, **kwargs):
+        task = asyncio.ensure_future(getattr(self._client, method)(url, **kwargs))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            task.add_done_callback(_consume_result)
+            raise
+        except httpx.PoolTimeout:
+            self._retire()
+            raise
+
+    async def get(self, url, **kwargs):
+        return await self._call("get", url, **kwargs)
+
+    async def post(self, url, **kwargs):
+        return await self._call("post", url, **kwargs)
+
+    def _retire(self) -> None:
+        if _poll_clients.get(self._key) is self:
+            _poll_clients.pop(self._key, None)
+        log.warning("SDK host connection pool jammed; replaced it")
+        closing = asyncio.ensure_future(self._client.aclose())
+        closing.add_done_callback(_consume_result)
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+
+def _shared_poll_client(base_url: str) -> _ShieldedHostClient:
     key = (id(asyncio.get_running_loop()), base_url.rstrip("/"))
     client = _poll_clients.get(key)
     if client is None or client.is_closed:
-        client = httpx.AsyncClient(
+        client = _ShieldedHostClient(httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             timeout=settings.request_timeout_seconds,
             limits=httpx.Limits(max_keepalive_connections=8, max_connections=16),
             trust_env=False,
-        )
+        ), key)
         _poll_clients[key] = client
     return client
 
@@ -57,7 +116,7 @@ def _shared_poll_client(base_url: str) -> httpx.AsyncClient:
 class _TimedHostClient:
     """The shared host client with one call's timeout (no per-call client)."""
 
-    def __init__(self, client: httpx.AsyncClient, timeout) -> None:
+    def __init__(self, client: _ShieldedHostClient, timeout) -> None:
         self._client = client
         self._timeout = timeout
 
@@ -79,6 +138,30 @@ async def _host_client(base_url: str, timeout):
     every snapshot trigger, GPIO write or capture read (seen as loop stalls).
     """
     yield _TimedHostClient(_shared_poll_client(base_url), timeout)
+
+
+async def host_answers_on_new_connection(base_url: str | None = None, timeout: float = 3.0) -> bool:
+    """Ask the host for /info on a connection of its own, not the shared pool.
+
+    Tells "the host is down" apart from "our connections to it are broken".
+    """
+    url = (base_url or settings.hvx_host_url).rstrip("/")
+    try:
+        async with httpx.AsyncClient(base_url=url, timeout=timeout, trust_env=False) as client:
+            response = await client.get("/info")
+            return response.status_code == 200 and bool(response.json().get("available"))
+    except Exception:
+        return False
+
+
+def renew_host_clients(base_url: str | None = None) -> None:
+    """Drop this loop's shared client(s) to the host; the next call opens new ones."""
+    url = (base_url or settings.hvx_host_url).rstrip("/")
+    key = (id(asyncio.get_running_loop()), url)
+    client = _poll_clients.pop(key, None)
+    if client is not None:
+        closing = asyncio.ensure_future(client.aclose())
+        closing.add_done_callback(_consume_result)
 
 
 async def close_host_clients() -> None:

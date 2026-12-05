@@ -172,3 +172,40 @@ def test_watchdog_does_not_reset_by_number_when_the_camera_is_not_connected():
     report = asyncio.run(PipelineWatchdog(clock=_Clock()).run_once(deps))
     assert disconnects == []                     # the restore loop logs it in
     assert report["cameras"][0]["reason"] == "not connected on this PC's camera SDK host"
+
+
+def test_a_host_that_answers_on_a_new_connection_is_not_restarted():
+    """SITE-PC01, 5 Dec 2026: the Site Service's own connection pool to the
+    host jammed. The host was healthy, but the watchdog restarted it every
+    2-5 minutes for hours, so no camera stayed connected. When the host
+    answers on a connection of its own, only our connections are renewed."""
+    async def down():
+        raise RuntimeError("")
+
+    async def answers():
+        return True
+
+    renewed = []
+    deps, events, _, restarts = _deps(hvx_info=down, hvx_answers_fresh=answers,
+                                      renew_hvx_clients=lambda: renewed.append(1))
+    dog = PipelineWatchdog()
+    asyncio.run(dog.run_once(deps))
+    asyncio.run(dog.run_once(deps))
+    assert restarts == [] and renewed == [1]
+    assert any("connections renewed" in detail for _, target, detail in events if target == "hvx_host")
+
+
+def test_a_host_that_does_not_answer_at_all_is_still_restarted():
+    async def down():
+        raise RuntimeError("")
+
+    async def silent():
+        return False
+
+    renewed = []
+    deps, _, _, restarts = _deps(hvx_info=down, hvx_answers_fresh=silent,
+                                 renew_hvx_clients=lambda: renewed.append(1))
+    dog = PipelineWatchdog()
+    asyncio.run(dog.run_once(deps))
+    asyncio.run(dog.run_once(deps))
+    assert restarts == [1] and renewed == []
