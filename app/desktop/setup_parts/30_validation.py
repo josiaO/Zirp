@@ -17,6 +17,10 @@ def _wizard_engine(url: str):
     return create_engine(url, **kwargs)
 
 
+SITE_IDENTITY_KEYS = {"name", "site_code", "country", "currency"}
+SITE_CODE_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
+
+
 class _SetupValidationMixin:
     def _test_connection(self) -> bool:
         url = self.server_url.text().strip().rstrip("/")
@@ -249,38 +253,133 @@ class _SetupValidationMixin:
         self.timezone_status.setText(f"Tariff day/night times and receipts use {name}.")
         return True
 
-    def _save_site_timezone(self, db_config: DatabaseConfig) -> None:
-        """Store the chosen timezone in the site policy of the selected DB.
+    # Site fields: (policy key, widget value, value the picker started with).
+    def _site_choices(self) -> list[tuple[str, str, str]]:
+        rows = [
+            ("name", self.site_name.text().strip(), getattr(self, "_initial_site_name", "")),
+            ("site_code", self.site_code.text().strip().upper(), getattr(self, "_initial_site_code", "")),
+            ("country", str(self.site_country.currentData() or ""), getattr(self, "_initial_site_country", "")),
+            ("currency", self.site_currency.currentText().strip().upper(), getattr(self, "_initial_site_currency", "")),
+            ("language", str(self.site_language.currentData() or ""), getattr(self, "_initial_site_language", "")),
+            ("timezone", self.site_timezone.currentText().strip(), self._initial_site_timezone),
+            ("plate_validation", str(self.site_plate_country.currentData() or ""), getattr(self, "_initial_plate_country", "")),
+        ]
+        return rows
 
-        On a re-run over an existing database a stored timezone is kept unless
-        the technician changed the picker.
+    def _stored_site_values(self, db_config: DatabaseConfig) -> dict:
+        """The site policy row as stored, or {} for a new/empty database. Read-only."""
+        from sqlalchemy import inspect, select
+
+        from app.database_config import database_url
+        from app.models import SiteSetting
+
+        engine = _wizard_engine(database_url(db_config, password=(self.pg_password.text() or None) if not db_config.is_sqlite else None))
+        try:
+            if "site_settings" not in inspect(engine).get_table_names():
+                return {}
+            from sqlalchemy.orm import Session
+
+            with Session(engine) as db:
+                row = db.scalar(select(SiteSetting).where(SiteSetting.key == "site"))
+                return dict(row.value) if row is not None and isinstance(row.value, dict) else {}
+        finally:
+            engine.dispose()
+
+    def _site_changes(self, stored: dict) -> tuple[dict, list[str]]:
+        """What Apply writes, and which stored identity values it would replace.
+
+        A stored value is kept unless the technician changed that field in this
+        run. An empty field never clears a stored value.
         """
-        from sqlalchemy import create_engine
+        changes: dict = {}
+        replaced: list[str] = []
+        for key, chosen, initial in self._site_choices():
+            if not chosen:
+                continue
+            current = stored.get(key)
+            if current not in (None, "") and chosen == initial:
+                continue  # untouched picker: keep what the site saved
+            if current == chosen:
+                continue
+            changes[key] = chosen
+            if key in SITE_IDENTITY_KEYS and current not in (None, ""):
+                replaced.append(f"{key}: {current} -> {chosen}")
+        if "currency" in changes:
+            changes["currency_precision"] = 0 if changes["currency"] in ZERO_DECIMAL_CURRENCIES else 2
+        return changes, replaced
+
+    def _site_identity_conflicts(self, db_config: DatabaseConfig) -> list[str]:
+        _changes, replaced = self._site_changes(self._stored_site_values(db_config))
+        return replaced
+
+    def _save_site_timezone(self, db_config: DatabaseConfig) -> dict:
+        """Store the site page in the site policy of the selected database.
+
+        Returns the effective policy. Name kept for older callers; it now saves
+        every site field, not only the timezone.
+        """
         from sqlalchemy.orm import Session
 
         from app.database_config import database_url
         from app.models import SiteSetting
-        from app.services.site_policy import save_site_policy
+        from app.services.site_policy import save_site_policy, site_policy
 
-        chosen = self.site_timezone.currentText().strip()
-        country_box = getattr(self, "site_plate_country", None)
-        country = str(country_box.currentData() or "") if country_box is not None else ""
         engine = _wizard_engine(database_url(db_config, password=self.pg_password.text() or None))
         try:
             with Session(engine) as db:
                 row = db.get(SiteSetting, "site")
-                value = row.value if row is not None and isinstance(row.value, dict) else {}
-                changes = {}
-                if not (value.get("timezone") and chosen == self._initial_site_timezone):
-                    changes["timezone"] = chosen
-                # Same rule for the plate country: keep what the site saved
-                # unless the technician changed the picker.
-                if country and not (value.get("plate_validation") and country == getattr(self, "_initial_plate_country", None)):
-                    changes["plate_validation"] = country
+                stored = row.value if row is not None and isinstance(row.value, dict) else {}
+                changes, replaced = self._site_changes(stored)
+                if replaced and not self.site_identity_authorized.isChecked():
+                    # Checked before anything was written; kept here as a guard.
+                    raise PermissionError("Changing the stored site identity needs authorization: " + "; ".join(replaced))
                 if changes:
-                    save_site_policy(db, changes)
+                    return save_site_policy(db, changes)
+                return site_policy(db)
         finally:
             engine.dispose()
+
+    def _site_country_changed(self, *_):
+        """On a new site, suggest the country's currency and timezone."""
+        if self._database_already_chosen():
+            return
+        code = self.site_country.currentData()
+        for country, _label_text, currency, zone in SITE_COUNTRIES:
+            if country == code:
+                if self.site_currency.currentText().strip().upper() == self._initial_site_currency:
+                    self.site_currency.setEditText(currency)
+                    self._initial_site_currency = currency
+                if self.site_timezone.currentText().strip() == self._initial_site_timezone:
+                    self.site_timezone.setEditText(zone)
+                    self._initial_site_timezone = zone
+                if country in {"TZ", "KE", "ZA", "AE"}:
+                    index = self.site_plate_country.findData(country)
+                    if index >= 0 and self.site_plate_country.currentData() == self._initial_plate_country:
+                        self.site_plate_country.setCurrentIndex(index)
+                        self._initial_plate_country = country
+
+    def _validate_site_page(self) -> bool:
+        name = self.site_name.text().strip()
+        code = self.site_code.text().strip().upper()
+        currency = self.site_currency.currentText().strip().upper()
+        if not name:
+            self.site_status.setText("Enter the site name.")
+            return False
+        if not code and not self.current.configured:
+            self.site_status.setText("Enter a site code, unique among your sites (for example DAR-01).")
+            return False
+        if code and not SITE_CODE_PATTERN.match(code):
+            self.site_status.setText("Site code: 2 to 32 letters, digits or dashes, starting with a letter or digit.")
+            return False
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            self.site_status.setText("Currency must be a three-letter ISO code such as TZS or USD.")
+            return False
+        if not self._validate_timezone():
+            self.site_status.setText(self.timezone_status.text())
+            return False
+        self.site_code.setText(code)
+        self.site_status.setText("Site details validated.")
+        return True
 
     def _validate_database_page(self) -> bool:
         """Validate the local Site Server DB or the shared node DB."""

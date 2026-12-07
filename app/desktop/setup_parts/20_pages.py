@@ -25,6 +25,22 @@ SQLITE_ACKNOWLEDGEMENT = (
 )
 
 
+# Country -> suggested currency and timezone for a new site. Suggestions
+# only: every value can be changed, and TZS is one choice among several.
+SITE_COUNTRIES = (
+    ("TZ", "Tanzania", "TZS", "Africa/Dar_es_Salaam"),
+    ("KE", "Kenya", "KES", "Africa/Nairobi"),
+    ("UG", "Uganda", "UGX", "Africa/Kampala"),
+    ("RW", "Rwanda", "RWF", "Africa/Kigali"),
+    ("ZM", "Zambia", "ZMW", "Africa/Lusaka"),
+    ("ZA", "South Africa", "ZAR", "Africa/Johannesburg"),
+    ("AE", "United Arab Emirates", "AED", "Asia/Dubai"),
+    ("OTHER", "Other", "USD", "UTC"),
+)
+SITE_CURRENCIES = ("TZS", "KES", "UGX", "RWF", "ZMW", "ZAR", "AED", "USD", "EUR")
+ZERO_DECIMAL_CURRENCIES = {"TZS", "KES", "UGX", "RWF"}
+
+
 class _SetupPagesMixin:
     def _database_already_chosen(self) -> bool:
         """Whether this computer's database was chosen before this wizard run."""
@@ -52,6 +68,15 @@ class _SetupPagesMixin:
             "connect to the Site Server and keep no local parking data."
         ))
         body.addWidget(_label("A configuration is marked operational only after its database, schema and required identity checks pass."))
+        if self.current.state in {CONFIGURING, RECOVERY_REQUIRED}:
+            self.interrupted_notice = _label(
+                "A previous setup on this computer did not finish "
+                f"(state {self.current.state}). Running setup again is safe: the database choice is kept, "
+                "existing site data and administrators are never deleted, and an existing database is backed up "
+                "before it is upgraded."
+            )
+            self.interrupted_notice.setStyleSheet("color:#a35a00")
+            body.addWidget(self.interrupted_notice)
         body.addStretch()
         return page
 
@@ -76,9 +101,47 @@ class _SetupPagesMixin:
         self.lan_adapter_status = _label("Adapters are listed when this page opens.")
         body.addWidget(self.lan_adapter_status)
         self.adapters = []
+        self.ports_label = _label("")
+        body.addWidget(self.ports_label)
+        body.addStretch()
+        return page
+
+    def _site_page(self):
+        page = _ValidationPage(self._validate_site_page)
+        page.setTitle("Site")
+        page.setSubTitle("Who and where this site is. Receipts, tariffs, plates and reports use these settings.")
+        form = QFormLayout(page)
         self.site_name = QLineEdit(self.current.site_name or settings.site_name)
-        body.addWidget(_label("Site name"))
-        body.addWidget(self.site_name)
+        self._initial_site_name = self.site_name.text()
+        form.addRow("Site name", self.site_name)
+        self.site_code = QLineEdit()
+        self.site_code.setPlaceholderText("e.g. DAR-01 (letters, digits, dashes)")
+        self._initial_site_code = ""
+        form.addRow("Site code", self.site_code)
+        form.addRow(_label("A short code that is unique among your sites. It appears in reports and backups."))
+        self.site_country = QComboBox()
+        for code, label, _currency, _zone in SITE_COUNTRIES:
+            self.site_country.addItem(label, code)
+        initial_country = str(getattr(settings, "plate_validation", "") or "TZ").upper()
+        index = self.site_country.findData(initial_country)
+        self.site_country.setCurrentIndex(index if index >= 0 else 0)
+        self._initial_site_country = self.site_country.currentData()
+        self.site_country.currentIndexChanged.connect(self._site_country_changed)
+        form.addRow("Country", self.site_country)
+        self.site_currency = QComboBox()
+        self.site_currency.setEditable(True)
+        self.site_currency.addItems(SITE_CURRENCIES)
+        self._initial_site_currency = str(getattr(settings, "fee_currency", "") or "TZS").upper()
+        self.site_currency.setEditText(self._initial_site_currency)
+        form.addRow("Currency", self.site_currency)
+        self.site_language = QComboBox()
+        for code, label in (("en", "English"), ("sw", "Kiswahili")):
+            self.site_language.addItem(label, code)
+        initial_language = str(getattr(settings, "site_language", "") or "en").lower()
+        index = self.site_language.findData(initial_language)
+        self.site_language.setCurrentIndex(index if index >= 0 else 0)
+        self._initial_site_language = self.site_language.currentData()
+        form.addRow("Language", self.site_language)
         # Tariff day/night boundaries and every time an operator sees are
         # site-local. A wrong zone shifts the 05:05/23:05 boundaries.
         self.site_timezone = QComboBox()
@@ -87,9 +150,8 @@ class _SetupPagesMixin:
         self._initial_site_timezone = str(getattr(settings, "site_timezone", "") or "Africa/Dar_es_Salaam")
         self.site_timezone.setEditText(self._initial_site_timezone)
         self.timezone_status = _label("Tariff day/night times and receipts use this timezone.")
-        body.addWidget(_label("Site timezone (IANA name)"))
-        body.addWidget(self.site_timezone)
-        body.addWidget(self.timezone_status)
+        form.addRow("Timezone (IANA name)", self.site_timezone)
+        form.addRow(self.timezone_status)
         # Which country's plates the lanes read. Drives plate validation and
         # the recognition country profile (no SMARTPARK_ALPR_COUNTRY needed).
         self.site_plate_country = QComboBox()
@@ -100,11 +162,17 @@ class _SetupPagesMixin:
         index = self.site_plate_country.findData(initial_country)
         self.site_plate_country.setCurrentIndex(index if index >= 0 else 0)
         self._initial_plate_country = self.site_plate_country.currentData()
-        body.addWidget(_label("Number plates on this site"))
-        body.addWidget(self.site_plate_country)
-        self.ports_label = _label("")
-        body.addWidget(self.ports_label)
-        body.addStretch()
+        form.addRow("Number plates", self.site_plate_country)
+        self.site_identity_authorized = QCheckBox(
+            "I am authorized to change this site's stored name, code, country or currency."
+        )
+        self.site_identity_authorized.setVisible(bool(self.current.configured))
+        form.addRow(self.site_identity_authorized)
+        self.site_status = _label(
+            "Reconfiguring keeps the values stored in the site database unless you change a field here."
+            if self.current.configured else ""
+        )
+        form.addRow(self.site_status)
         return page
 
     def _connection_page(self):

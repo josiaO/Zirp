@@ -47,7 +47,7 @@ class _SetupNavigationMixin:
                 engine = "PostgreSQL" if self.postgres_radio.isChecked() else "SQLite (development / demo / evaluation only, not a production site)"
                 adapter = self._selected_adapter()
                 lan = f"{adapter.name} ({adapter.ipv4})" if adapter is not None else "not selected"
-                self.summary.setText(f"Role: {role}\nSite: {self.site_name.text().strip() or settings.site_name}\nTimezone: {self.site_timezone.currentText().strip()}\nDatabase: {engine}\nSite LAN adapter: {lan}\nAPI binding: 0.0.0.0:{int(settings.api_port)}\n\nApply backs up an existing database before upgrading it, initializes/migrates the schema and creates the administrator transactionally.")
+                self.summary.setText(f"Role: {role}\nSite: {self.site_name.text().strip() or settings.site_name} ({self.site_code.text().strip().upper() or 'code kept'}), {self.site_country.currentText()}\nCurrency: {self.site_currency.currentText().strip().upper()}  Timezone: {self.site_timezone.currentText().strip()}\nDatabase: {engine}\nSite LAN adapter: {lan}\nAPI binding: 0.0.0.0:{int(settings.api_port)}\n\nApply backs up an existing database before upgrading it, initializes/migrates the schema and creates the administrator transactionally.")
 
     def _validate_node_credentials(self) -> bool:
         if not self.node_radio.isChecked():
@@ -80,7 +80,7 @@ class _SetupNavigationMixin:
             return self.database_id
         if self.node_radio.isChecked() and self.currentId() == self.database_id:
             return self.review_id
-        if self.client_radio.isChecked() and self.currentId() in {self.requirements_id, self.network_id, self.database_id, self.admin_id}:
+        if self.client_radio.isChecked() and self.currentId() in {self.requirements_id, self.network_id, self.site_page_id, self.database_id, self.admin_id}:
             return self.review_id
         return super().nextId()
 
@@ -124,8 +124,8 @@ class _SetupNavigationMixin:
             if not self.node_radio.isChecked() and not self._validate_admin_page():
                 QMessageBox.warning(self, "Administrator not ready", self.admin_status.text())
                 return
-            if not self.node_radio.isChecked() and not self._validate_timezone():
-                QMessageBox.warning(self, "Timezone not valid", self.timezone_status.text())
+            if not self.node_radio.isChecked() and not self._validate_site_page():
+                QMessageBox.warning(self, "Site details not valid", self.site_status.text())
                 return
             candidate = {
                 "role": EDGE_NODE if self.node_radio.isChecked() else SITE_SERVER,
@@ -143,6 +143,23 @@ class _SetupNavigationMixin:
                 candidate["paired_site_id"] = str(self.server_identity.get("site_id") or self.server_identity.get("server_id") or "")
                 candidate["paired_server_id"] = str(self.server_identity.get("server_installation_id") or self.server_identity.get("installation_id") or "")
                 candidate["node_username"] = self.node_username.text().strip()
+            if not self.node_radio.isChecked():
+                # Read-only: would Apply replace a stored site identity?
+                try:
+                    replaced = self._site_identity_conflicts(db_config)
+                except Exception as exc:  # the save step re-checks
+                    log.warning("Could not read the stored site identity: %s", str(exc)[:200])
+                    replaced = []
+                if replaced and not self.site_identity_authorized.isChecked():
+                    self.site_identity_authorized.setVisible(True)
+                    QMessageBox.warning(
+                        self, "Site identity would change",
+                        "This database already belongs to a site. Applying would change:\n  "
+                        + "\n  ".join(replaced)
+                        + "\n\nNothing was changed. Go back to the Site page and either restore these values or tick "
+                        "the authorization box.",
+                    )
+                    return
             if not self.node_radio.isChecked():
                 # An existing database that Apply will upgrade is backed up
                 # first. No backup, no upgrade: setup stops with nothing changed.
@@ -173,7 +190,9 @@ class _SetupNavigationMixin:
                 created_admin = False
             else:
                 created_admin = self._create_admin(db_config)
-                self._save_site_timezone(db_config)
+                policy = self._save_site_timezone(db_config)
+                if isinstance(policy, dict) and policy.get("name"):
+                    candidate["site_name"] = str(policy["name"])
                 if not created_admin:
                     self.admin_status.setText(
                         "An administrator already exists in this database; existing users and passwords were preserved."

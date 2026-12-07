@@ -324,3 +324,31 @@ Not covered yet (needs a real Windows machine and PostgreSQL, see Phase 4):
 provisioning against a real server, `pg_dump` discovery under the service
 account, adapter listing on Windows 10, and an Edge Node joining across a
 real firewall.
+
+## 14. Phase 3 results (2026-12-07)
+
+| File | Why it changed |
+|---|---|
+| `app/desktop/setup_parts/*`, `app/domain/site.py` | New **Site** page: name, site code (validated, required on a new site), country, currency, language, timezone, plate format. Country suggests currency and timezone only on a new site. Stored values are kept unless the field was changed; an empty field never clears one. Replacing a stored name, code, country or currency needs explicit authorization and is checked read-only before anything is written. The welcome page says when a previous setup did not finish. `site_code` and `country` added to the site policy defaults. |
+| `app/deployment_report.py` (new) | Role-specific checks (installation, configuration, connectivity, operation), hardware commissioning state per camera, barrier and kiosk from recorded evidence, read-only payment status, overall status in the order Installation Failed, Configuration Incomplete, Installation Successful, Operationally Verified. Markdown and JSON written atomically; recursive redaction of secret keys and URL credentials. |
+| `packaging/installer/bin/zirpctl.ps1` | `zirpctl report`; the report runs after every successful activation (never fatal); an activation-in-progress marker is written at the start and removed on success, on a recorded failure and after a healthy rollback. A leftover marker is reported by `status`, the next `activate` (history event `interrupted-activation-detected`) and the report. |
+| `docs/install.md` | Site page, interrupted setup, identity authorization, deployment report and its statuses, file locations. |
+| `tests/test_deployment_report.py`, `tests/test_setup_site_identity.py` (new) | 35 tests: gate and camera state derivation (dry runs and stale contact are not evidence), edge node sees only its assigned gates, payments, status order, per-role evidence, redaction, full collection for Site Server / Operator / Kiosk against fakes and temporary SQLite, interrupted activation, zirpctl parse and marker; site code validation, keep-unless-changed, authorization guard (nothing written without it), interrupted-setup notice. |
+
+Smoke-checked on the development PC (read-only): the report found the Site
+Server services running, PostgreSQL 18, the schema current, and reported
+**Installation Successful** with gates "Tested" (production mode, but no
+barrier command accepted by Zirp in 7 days, which matches a site where
+another system still moves the barriers). Optional services (shared cache,
+media) absent from a release are not failures.
+
+Full suite after Phase 3: **1787 passed, 17 failed, 6 skipped**. 16 are
+baseline failures. The 17th, `test_slow_link_does_not_freeze_the_service`,
+is a timing race between the 1 s pool timeout and the 1 s connect timeout
+in code no phase touched; it passes intermittently when run alone.
+
+Not covered yet (needs a real Windows installation, see Phase 4): the report
+running under the installer after activation, DPAPI secret access from the
+elevated zirpctl session, the activation marker across a real power cut, and
+the site page on a high-DPI screen.
+

@@ -98,8 +98,48 @@ subnet ([database.md](database.md)).
    Zirp answers its health check. The first start creates the database
    tables, so give it a minute or two.
 4. Open **Zirp** from the Start menu. On a fresh site the setup wizard walks
-   you through the database connection, the server network address and the
-   first administrator account.
+   you through the site LAN adapter, the site details (name, site code,
+   country, currency, timezone), the database connection and the first
+   administrator account.
+
+If setup is interrupted (power cut, window closed), open Zirp again: the
+wizard says the previous setup did not finish and resumes safely. Existing
+site data and administrators are never deleted, and a database that already
+holds data is backed up to `backups\pre-setup` before it is upgraded.
+
+Changing the name, site code, country or currency of a site that already has
+them needs the **I am authorized to change this site's identity** box; without
+it setup stops before writing anything.
+
+## Deployment report: is it really working?
+
+After every successful installation or update, and whenever you run
+
+```powershell
+& "C:\Program Files\Zirpin\zirpctl.ps1" report
+```
+
+Zirp writes `C:\ProgramData\SmartParkEdge\logs\install\deployment-report-latest.md`
+(and a `.json` copy, plus a dated pair). It checks only what applies to this
+computer's role and gives one overall result:
+
+| Result | Meaning |
+|---|---|
+| Installation Failed | Program files or services are missing, or the last installation was interrupted. Run the installer again or roll back. |
+| Configuration Incomplete | Installed, but setup is not finished or something it needs does not answer (database, Site Server, a stopped service). Each failed check says what to do. |
+| Installation Successful | Installed, configured and connected, but not yet **proven** in daily operation. |
+| Operationally Verified | Also proven by recorded operation: on a Site Server every gate is in production with barrier commands accepted in the last 7 days and every camera has read plates; on an Operator Workstation the paired Site Server answers and is the right one. |
+
+Hardware is listed per device as Not configured, Configured, Connected,
+Tested, Operational or Error, from what Zirp has recorded (camera contact
+and plate reads, verified barrier control, accepted barrier commands). A
+device is never "Operational" just because it is set up. Receipt printers,
+QR scanners, RFID readers and cash devices are checked on the kiosk or
+workstation they are attached to; a Windows Payment Kiosk therefore stops at
+Installation Successful. Mobile money shows Simulated, Incomplete,
+Configured or Live enabled; only a real payment and its callback prove it.
+
+The report never contains passwords, API keys or other credentials.
 
 ## Updating or repairing
 
@@ -152,7 +192,10 @@ C:\ProgramData\SmartParkEdge\
     config\zirp.env         site settings (ClickPesa keys, camera options, ...)
     config\portal.env       portal settings
     backups\pre-upgrade\    database dump taken before every update
+    backups\pre-setup\      database dump taken before setup upgrades an existing database
+    deployment.json         this computer's role and database connection
     logs\                   service logs, install logs
+    logs\install\           zirpctl logs, history.jsonl, deployment reports
 ```
 
 ## Rolling back
@@ -170,6 +213,10 @@ before the update (this throws away visits and payments recorded since):
 ```powershell
 & "C:\Program Files\Zirp\bin\zirpctl.ps1" rollback -RestoreDatabase
 ```
+
+If an installation was interrupted part-way (the deployment report and
+`zirpctl status` say so), running the same installer again repairs it, and a
+healthy rollback also clears the warning.
 
 More `zirpctl` commands are in [operations.md](operations.md).
 

@@ -24,6 +24,7 @@
         zirpctl rollback [-To 1.3.2] [-RestoreDatabase] [-Force]
         zirpctl services start|stop|restart|install|remove
         zirpctl backup [-Label manual]
+        zirpctl report               (deployment report: logs\install\deployment-report-latest.md)
         zirpctl uninstall            (services, tasks, firewall rules, junction; no data)
         zirpctl purge-data -Force    (deletes C:\ProgramData\SmartParkEdge)
 #>
@@ -89,6 +90,9 @@ function Assert-Admin {
 # ------------------------------------------------------------------ state
 
 $StateFile = Join-Path $DataDir "install\state.json"
+# Present only while an activation runs. Left behind = it was interrupted
+# (power cut, killed installer); the next activate and the report say so.
+$ActivationMarker = Join-Path $DataDir "install\activation-in-progress.json"
 $Warnings = New-Object System.Collections.Generic.List[string]
 
 function Write-TextFile([string]$Path, [string]$Text) {
@@ -675,6 +679,33 @@ function Register-KioskTask([string]$User) {
 
 # ------------------------------------------------------------------ commands
 
+function Get-InterruptedActivation {
+    if (-not (Test-Path $ActivationMarker)) { return $null }
+    try { return (Get-Content $ActivationMarker -Raw -Encoding UTF8 | ConvertFrom-Json) }
+    catch { return [pscustomobject]@{ version = "?"; started = "?" } }
+}
+
+function Invoke-DeploymentReport {
+    # Never fatal: the report describes the installation, it does not gate it.
+    $py = Join-Path $Current "python64\python.exe"
+    if (-not (Test-Path $py)) { Write-Warning "No active Zirp version: the deployment report was not written."; return }
+    $old = @{ SMARTPARK_HOME = $env:SMARTPARK_HOME; PYTHONPATH = $env:PYTHONPATH }
+    $env:SMARTPARK_HOME = $Current; $env:PYTHONPATH = $Current
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    Push-Location $Current
+    try {
+        $out = & $py -m app.deployment_report 2>&1
+        Write-Host (($out | ForEach-Object { "$_" }) -join "`r`n")
+    } catch {
+        Write-Warning "The deployment report could not be written: $($_.Exception.Message)"
+    } finally {
+        Pop-Location
+        $ErrorActionPreference = $previousPreference
+        $env:SMARTPARK_HOME = $old.SMARTPARK_HOME; $env:PYTHONPATH = $old.PYTHONPATH
+    }
+}
+
 function Invoke-Activate {
     Assert-Admin
     if (-not $Version) { throw "activate needs -Version." }
@@ -687,6 +718,13 @@ function Invoke-Activate {
     if (-not (Test-Path (Join-Path $newDir "VERSION"))) { throw "Version $Version is not installed in $Versions." }
     $previous = Get-ActiveVersion
     Write-Host "Activating Zirp $Version (role $R; previous: $(if ($previous) { $previous } else { 'none' }))"
+    $interrupted = Get-InterruptedActivation
+    if ($interrupted) {
+        Write-Warning "An earlier activation of $($interrupted.version) (started $($interrupted.started)) did not finish. This run repairs it."
+        Add-History "interrupted-activation-detected" @{ version = [string]$interrupted.version; started = [string]$interrupted.started }
+    }
+    Write-TextFile $ActivationMarker ([ordered]@{ version = $Version; previous = $previous; role = $R
+                                                  started = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json)
 
     New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
     Move-LegacyRegistrations
@@ -741,6 +779,8 @@ function Invoke-Activate {
         }
         $why = Get-SiteServiceError
         if ($why) { $err = "$err Site Service: $why" }
+        # The failure and what was done about it are recorded: not "in progress".
+        Remove-Item $ActivationMarker -Force -ErrorAction SilentlyContinue
         throw "Activation of $Version failed: $err. Log: $RunLog"
     }
 
@@ -754,7 +794,9 @@ function Invoke-Activate {
         foreach ($w in $Warnings) { Write-Warning $w }
     }
     Clear-OldVersions $Version $keepPrevious
+    Remove-Item $ActivationMarker -Force -ErrorAction SilentlyContinue
     Write-Host "Zirp $Version is active."
+    Invoke-DeploymentReport
 }
 
 function Invoke-Rollback {
@@ -789,6 +831,7 @@ function Invoke-Rollback {
     $healthy = Test-Health $R
     Set-State @{ CurrentVersion = $target; PreviousVersion = $active }
     Add-History "rolled-back" @{ from = $active; to = $target; database_restored = [bool]$restoreFile; healthy = $healthy }
+    if ($healthy) { Remove-Item $ActivationMarker -Force -ErrorAction SilentlyContinue }
     if (-not $healthy) { throw "Rolled back to $target but it is not healthy. Log: $RunLog" }
     Write-Host "Zirp $target is active again. $active is still installed; 'zirpctl rollback -To $active' returns to it."
 }
@@ -800,6 +843,10 @@ function Show-Status {
     Write-Host "Previous     : $($state.PreviousVersion)"
     Write-Host "Role         : $($state.Role)"
     Write-Host "Installed    : $((Get-InstalledVersions) -join ', ')"
+    $interrupted = Get-InterruptedActivation
+    if ($interrupted) {
+        Write-Warning "Activation of $($interrupted.version) started $($interrupted.started) did not finish. Run the installer again or 'zirpctl rollback'."
+    }
     foreach ($name in $AllServices) {
         $s = Get-Service $name -ErrorAction SilentlyContinue
         if ($s) { Write-Host ("  {0,-28} {1}" -f $name, $s.Status) }
@@ -832,6 +879,7 @@ try {
         "status" { Show-Status }
         "activate" { Invoke-Activate }
         "rollback" { Invoke-Rollback }
+        "report" { Invoke-DeploymentReport }
         "backup" {
             Assert-Admin
             Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) | Out-Null
