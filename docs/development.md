@@ -6,8 +6,8 @@ You need Python 3.11 or 3.12. Linux works for nearly everything except the
 camera SDK host, which is Windows-only and 32-bit.
 
 ```bash
-git clone https://github.com/josiaO/ParkSystem.git
-cd ParkSystem
+git clone https://github.com/josiaO/Zirp.git
+cd Zirp
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt

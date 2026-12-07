@@ -6,11 +6,11 @@ MediaMTX and the web portal. You don't need Python, Node or Git on the site PC,
 and you don't need internet during installation. It installs the compiled program, not its source code.
 
 **Download:** grab the latest installer from the
-[Releases page](https://github.com/josiaO/ParkSystem/releases). Each release
+[Releases page](https://github.com/josiaO/Zirp/releases). Each release
 also has a `.sha256` file so you can check the download is intact:
 
 ```powershell
-Get-FileHash .\Zirp-Setup-1.0.0-rc4.exe -Algorithm SHA256
+Get-FileHash .\Zirp-Setup-<version>.exe -Algorithm SHA256
 ```
 
 The hash should match the one in the `.sha256` file and in the release notes.
@@ -35,15 +35,29 @@ kiosks, cash and exits keep working.
 
 ## Pick a role
 
-The installer asks what this computer does on the site:
+The installer asks what this computer does on the site. The same names are
+used in the installer, the setup wizard and these guides:
 
-| Role in the installer | What it runs | Use it for |
-|---|---|---|
-| **Site Server with cameras and gates** | Site Service, media, recognition, camera SDK host, portal | A small site where one PC does everything |
-| **Site Server only** | Site Service, portal | The central server when lanes have their own Edge Nodes |
-| **Edge Node** | Site Service, media, recognition, camera SDK host | A lane PC wired to cameras and barriers |
-| **Operator Workstation** | Desktop app only | Cashier and supervisor desks |
-| **Payment Kiosk** | Full-screen kiosk app | The driver-facing pay station |
+| Role | What it runs | Database | Use it for |
+|---|---|---|---|
+| **Site Server** | Site Service, portal, backups, plus media, recognition and camera SDK host | Hosts the site's PostgreSQL database | A small site where one PC does everything |
+| **Site Server (software only)** | Site Service, portal, backups | Hosts the site's PostgreSQL database | The central server when lanes have their own Edge Nodes |
+| **Processing / Edge Node** | Site Service, media, recognition, camera SDK host for its gate | Uses the Site Server's PostgreSQL database; none of its own | A lane PC wired to cameras and barriers |
+| **Operator Workstation** | Desktop app only | None on this PC | Cashier and supervisor desks |
+| **Windows Payment Kiosk** | Full-screen kiosk screen | None on this PC | A driver-facing pay station that runs Windows |
+
+The setup wizard shows Site Server for both Site Server roles (the installer
+already decided whether cameras run on it) and one entry for Operator
+Workstations and Windows Payment Kiosks, which connect to the Site Server the
+same way.
+
+The **Android cash kiosk** is a different product: an Android app for the
+cash kiosk device, built from `android-kiosk/` and installed on that device.
+The Windows installer does not install it. See [kiosk-install.md](kiosk-install.md).
+
+A Site Server or Edge Node never silently falls back to a local SQLite file.
+SQLite exists only as an explicit development, demo or evaluation choice on a
+single Site Server; see [database.md](database.md).
 
 For a kiosk, the installer asks which Windows account runs it. Use a dedicated
 standard (non-admin) account that signs in automatically. Zirp starts full
@@ -88,7 +102,7 @@ Your settings, database, photos and payment keys live in
 ### Silent install for IT
 
 ```powershell
-.\Zirp-Setup-1.0.0-rc4.exe /VERYSILENT /ROLE=OPERATOR
+.\Zirp-Setup-<version>.exe /VERYSILENT /ROLE=OPERATOR
 ```
 
 Add `/RECONFIGURE=1` to show the role pages again on an update.

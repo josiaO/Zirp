@@ -11,7 +11,25 @@ SITE_TIMEZONE_CHOICES = (
 )
 
 
+SITE_DATABASE_SUBTITLE = (
+    "A Site Server uses PostgreSQL. Choose SQLite only for development, a demo or an evaluation on one computer."
+)
+SQLITE_CONSEQUENCES = (
+    "SQLite keeps the whole site in one file on this computer. Processing / Edge Nodes, Operator Workstations "
+    "and kiosks cannot share it, it cannot be moved to PostgreSQL later without a manual migration, and it is "
+    "not supported for a real parking site."
+)
+SQLITE_ACKNOWLEDGEMENT = (
+    "I understand: SQLite is for development, demo or evaluation only. This computer will not be a "
+    "production Site Server, and no other computer can join it."
+)
+
+
 class _SetupPagesMixin:
+    def _database_already_chosen(self) -> bool:
+        """Whether this computer's database was chosen before this wizard run."""
+        return bool(self.current.configured) or self.current.state in {CONFIGURING, RECOVERY_REQUIRED}
+
     def _review_page(self):
         page = QWizardPage()
         page.setTitle("Review and apply")
@@ -29,8 +47,9 @@ class _SetupPagesMixin:
         body = QVBoxLayout(page)
         body.addWidget(_label(
             f"Version {settings.app_version}\nComputer: {socket.gethostname()}\n\n"
-            "Site Server owns the database, API, cameras, recognition, MediaMTX and gates. "
-            "Operator Workstations connect to that server and do not create local parking data."
+            "The Site Server owns the site database (PostgreSQL) and the API. Processing / Edge Nodes run cameras "
+            "and recognition against the Site Server's database. Operator Workstations and Windows Payment Kiosks "
+            "connect to the Site Server and keep no local parking data."
         ))
         body.addWidget(_label("A configuration is marked operational only after its database, schema and required identity checks pass."))
         body.addStretch()
@@ -84,7 +103,7 @@ class _SetupPagesMixin:
     def _connection_page(self):
         page = _ValidationPage(self._test_connection)
         page.setTitle("Site Server connection")
-        page.setSubTitle("Processing Nodes and Operator Workstations must verify an existing Site Server before setup can finish.")
+        page.setSubTitle("Processing / Edge Nodes, Operator Workstations and Windows Payment Kiosks must verify an existing Site Server before setup can finish.")
         form = QFormLayout(page)
         configured_url = self.current.server_base_url or ""
         if self.current.role == EDGE_NODE and configured_url.lower().rstrip("/") in {
@@ -145,7 +164,7 @@ class _SetupPagesMixin:
     def _requirements_page(self):
         page = QWizardPage()
         page.setTitle("Processing requirements")
-        page.setSubTitle("These checks apply to the Site Server and Processing Node roles.")
+        page.setSubTitle("Checked on this computer now. Items marked NOT CHECKED are verified later, as stated.")
         body = QVBoxLayout(page)
         self.requirement_status = _label("Checking local runtime…")
         body.addWidget(self.requirement_status)
@@ -159,18 +178,20 @@ class _SetupPagesMixin:
         # this page is returned to __init__.
         self.database_page = page
         page.setTitle("Database")
-        page.setSubTitle("PostgreSQL is recommended for production. SQLite is automatic for testing and evaluation.")
+        page.setSubTitle(SITE_DATABASE_SUBTITLE)
         body = QVBoxLayout(page)
-        self.postgres_radio = QRadioButton("PostgreSQL — recommended for production")
-        self.sqlite_radio = QRadioButton("SQLite — testing / evaluation")
-        # A clean kit must be installable without an external database. An
-        # explicit SMARTPARK_DATABASE_URL=postgresql... still flows through
-        # default_database_config and selects PostgreSQL here.
-        use_postgres = self.current.database.engine == POSTGRESQL
+        self.postgres_radio = QRadioButton("PostgreSQL (production site database)")
+        self.sqlite_radio = QRadioButton("SQLite (development, demo or evaluation only)")
+        # A real site runs on PostgreSQL, so a fresh installation starts with
+        # PostgreSQL selected. SQLite is an explicit development/demo choice.
+        # A database already chosen for this computer (a saved deployment, a
+        # setup that was interrupted, or a legacy SQLite installation) is kept:
+        # reconfiguring a working site must not switch its database.
+        use_postgres = self.current.database.engine == POSTGRESQL or not self._database_already_chosen()
         self.postgres_radio.setChecked(use_postgres)
         self.sqlite_radio.setChecked(not use_postgres)
         body.addWidget(self.postgres_radio)
-        self.postgres_description = _label(f"Multi-user, reliable server database. {PRODUCT_NAME} expects an existing PostgreSQL installation; this package does not bundle PostgreSQL.")
+        self.postgres_description = _label(f"The site database every computer on the site shares. {PRODUCT_NAME} expects an existing PostgreSQL installation with a dedicated {PRODUCT_NAME} login; this package does not bundle PostgreSQL (see docs/database.md).")
         body.addWidget(self.postgres_description)
         links = QLabel(
             'Technician resources: '
@@ -180,10 +201,10 @@ class _SetupPagesMixin:
         links.setOpenExternalLinks(True)
         links.setWordWrap(True)
         body.addWidget(links)
-        self.database_network_hint = _label(f"Install PostgreSQL as a Windows service before testing. The Site Server owns this database. A Processing Node must point to the Site Server's PostgreSQL host; it must not use SQLite or create a local database.")
+        self.database_network_hint = _label(f"Install PostgreSQL as a Windows service before testing. The Site Server owns this database. A Processing / Edge Node must point to the Site Server's PostgreSQL host; it must not use SQLite or create a local database.")
         body.addWidget(self.database_network_hint)
         body.addWidget(self.sqlite_radio)
-        self.sqlite_description = _label(f"{PRODUCT_NAME} creates and migrates SQLite automatically. It is not recommended for a multi-workstation production installation.")
+        self.sqlite_description = _label(SQLITE_CONSEQUENCES)
         body.addWidget(self.sqlite_description)
         self.pg_form = QFormLayout()
         self.pg_host = QLineEdit(self.current.database.postgres_host)
@@ -195,7 +216,7 @@ class _SetupPagesMixin:
         for name, widget in (("Database server", self.pg_host), ("Port", self.pg_port), ("Database name", self.pg_name), ("Username", self.pg_user), ("Password", self.pg_password)):
             self.pg_form.addRow(name, widget)
         body.addLayout(self.pg_form)
-        self.sqlite_warning = QCheckBox("I understand that SQLite is a testing/evaluation database and is not recommended for a multi-workstation production site.")
+        self.sqlite_warning = QCheckBox(SQLITE_ACKNOWLEDGEMENT)
         self.sqlite_warning.setVisible(self.sqlite_radio.isChecked())
         body.addWidget(self.sqlite_warning)
         self.db_status = _label("Database not tested")
@@ -214,16 +235,18 @@ class _SetupPagesMixin:
         page.setTitle("Deployment role")
         page.setSubTitle("Choose the role for this computer.")
         body = QVBoxLayout(page)
-        self.server_radio = QRadioButton("Site Server")
-        self.node_radio = QRadioButton("Processing Node")
-        self.client_radio = QRadioButton("Operator Workstation")
+        self.server_radio = QRadioButton(role_profile("COMBINED").label)
+        self.node_radio = QRadioButton(role_profile("EDGE").label)
+        self.client_radio = QRadioButton(f'{role_profile("OPERATOR").label} / {role_profile("KIOSK").label}')
         self.server_radio.setChecked(self.current.role == SITE_SERVER)
         self.node_radio.setChecked(self.current.role == EDGE_NODE)
         self.client_radio.setChecked(self.current.role == OPERATOR_CLIENT)
         for radio, description in (
-            (self.server_radio, f"Runs the central {PRODUCT_NAME} API, database, cameras, recognition, MediaMTX, gates and backups."),
-            (self.node_radio, "Runs local cameras, MediaMTX and recognition for one assigned gate against the shared PostgreSQL database. It starts fail-closed until a gate is assigned."),
-            (self.client_radio, "Runs the desktop UI only. It connects to an existing Site Server and owns no database, camera SDK or gate process."),
+            (self.server_radio, role_profile("COMBINED").responsibility
+             + " The installer decided whether cameras run here (Site Server or Site Server (software only))."),
+            (self.node_radio, role_profile("EDGE").responsibility + " It starts fail-closed until a gate is assigned."),
+            (self.client_radio, role_profile("OPERATOR").responsibility
+             + " A Windows Payment Kiosk uses this role too, set up by the installer to run full screen."),
         ):
             group = QGroupBox()
             layout = QVBoxLayout(group)

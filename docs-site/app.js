@@ -2,7 +2,7 @@
   "use strict";
 
   var THEME_KEY = "zirp-docs-theme";
-  var REPO = "josiaO/ParkSystem";
+  var REPO = "josiaO/Zirp";
 
   function getTheme() {
     var saved = localStorage.getItem(THEME_KEY);

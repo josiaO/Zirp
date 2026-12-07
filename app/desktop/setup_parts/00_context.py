@@ -38,6 +38,7 @@ from app.deployment import (
     RECOVERY_REQUIRED,
     SITE_SERVER,
     DeploymentConfig,
+    role_profile,
     save_deployment_config,
 )
 

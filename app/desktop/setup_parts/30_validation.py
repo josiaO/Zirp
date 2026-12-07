@@ -51,7 +51,7 @@ class _SetupValidationMixin:
             if self.current.paired_site_id and self.server_identity.get("site_id", self.server_identity.get("server_id")) != self.current.paired_site_id:
                 raise RuntimeError("Site identity changed. Verify the selected Site Server before pairing.")
             if not self._validate_node_credentials():
-                self.test_status.setText("Server found, but the Processing Node account is not ready")
+                self.test_status.setText("Server found, but the Edge Node account is not ready")
                 self.test_status.setStyleSheet("color:#a33a2b")
                 return False
             self.test_status.setText(f"Server found PASS · API PASS · identity VERIFIED · {self.server_identity.get('site_name') or PRODUCT_NAME}")
@@ -129,7 +129,7 @@ class _SetupValidationMixin:
         try:
             config = self._database_config()
             if config.is_sqlite and not self.sqlite_warning.isChecked():
-                self.db_status.setText("Acknowledge the SQLite testing/evaluation warning before continuing.")
+                self.db_status.setText("SQLite is for development, demo or evaluation only. Tick the acknowledgement to use it, or choose PostgreSQL.")
                 return False
             self.db_result = preflight(
                 config,
@@ -166,7 +166,7 @@ class _SetupValidationMixin:
             self.postgres_radio.setChecked(True)
             self.postgres_radio.setEnabled(False)
             self.database_page.setTitle("Shared Site Server database")
-            self.database_page.setSubTitle("A Processing Node joins the existing Site Server PostgreSQL database. It cannot use SQLite or initialize a local site database.")
+            self.database_page.setSubTitle("A Processing / Edge Node joins the Site Server's PostgreSQL database. It cannot use SQLite or create a local site database.")
             self.database_network_hint.setText(
                 "Enter the PostgreSQL host used by the Site Server, usually the same LAN address as the Site Server connection. "
                 "The Site Server HTTP port and PostgreSQL port are separate: PostgreSQL must listen on the LAN address, allow this node in pg_hba.conf, and allow TCP 5432 through Windows Firewall."
@@ -182,8 +182,8 @@ class _SetupValidationMixin:
         else:
             self.postgres_radio.setEnabled(True)
             self.database_page.setTitle("Database")
-            self.database_page.setSubTitle("PostgreSQL is recommended for production. SQLite is automatic for testing and evaluation.")
-            self.database_network_hint.setText("PostgreSQL is local to the Site Server. Processing Nodes require PostgreSQL LAN listening and Windows Firewall access on TCP 5432; 127.0.0.1 only works on this computer.")
+            self.database_page.setSubTitle(SITE_DATABASE_SUBTITLE)
+            self.database_network_hint.setText("PostgreSQL runs on the Site Server. Processing / Edge Nodes require PostgreSQL LAN listening and Windows Firewall access on TCP 5432; 127.0.0.1 only works on this computer.")
         self._database_mode_changed(self.sqlite_radio.isChecked())
 
     def _create_admin(self, db_config: DatabaseConfig) -> bool:
@@ -272,11 +272,11 @@ class _SetupValidationMixin:
     def _validate_database_page(self) -> bool:
         """Validate the local Site Server DB or the shared node DB."""
         if self.node_radio.isChecked() and self.sqlite_radio.isChecked():
-            self.db_status.setText("A Processing Node must connect to the existing Site Server PostgreSQL database. SQLite is disabled for nodes.")
+            self.db_status.setText("A Processing / Edge Node must connect to the Site Server's PostgreSQL database. SQLite is not available on Edge Nodes.")
             return False
         if self.sqlite_radio.isChecked():
             if not self.sqlite_warning.isChecked():
-                self.db_status.setText("Acknowledge the SQLite testing/evaluation warning before continuing.")
+                self.db_status.setText("SQLite is for development, demo or evaluation only. Tick the acknowledgement to use it, or choose PostgreSQL.")
                 return False
             return self._test_database()
 
@@ -300,7 +300,7 @@ class _SetupValidationMixin:
     def _database_config(self) -> DatabaseConfig:
         if self.sqlite_radio.isChecked():
             if self.node_radio.isChecked():
-                raise ValueError("A Processing Node must use the existing Site Server PostgreSQL database; SQLite is not supported for nodes")
+                raise ValueError("A Processing / Edge Node must use the Site Server's PostgreSQL database; SQLite is not available on Edge Nodes")
             return DatabaseConfig(engine=SQLITE, sqlite_path=str(self.current.database.sqlite_file()))
         try:
             port = int(self.pg_port.text().strip() or "5432")
@@ -326,8 +326,10 @@ class _SetupValidationMixin:
 
     def _database_mode_changed(self, checked: bool):
         if self.node_radio.isChecked() and checked:
+            # Auto-exclusive radio buttons ignore setChecked(False); select
+            # PostgreSQL instead, which clears SQLite.
             self.sqlite_radio.blockSignals(True)
-            self.sqlite_radio.setChecked(False)
+            self.postgres_radio.setChecked(True)
             self.sqlite_radio.blockSignals(False)
             checked = False
         self.sqlite_warning.setVisible(bool(checked))
@@ -354,8 +356,8 @@ class _SetupValidationMixin:
         # into a node installation failure.
         if self.node_radio.isChecked():
             self.admin_status.setText(
-                "Processing Nodes do not create an administrator. "
-                "Sign in after setup with the existing Site Server or Processing Node account."
+                "Processing / Edge Nodes do not create an administrator. "
+                "Sign in after setup with the existing Site Server or Edge Node account."
             )
             return True
         if self.current.configured:

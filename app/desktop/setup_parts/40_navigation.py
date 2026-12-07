@@ -24,15 +24,23 @@ class _SetupNavigationMixin:
     def initializePage(self, page_id):
         super().initializePage(page_id)
         if page_id == self.requirements_id:
-            self.requirement_status.setText("64-bit Python runtime: PASS\nNetwork adapter: PASS\nLocal API port 8760: checked when service starts\nSite Server connection: required on the next page\nPostgreSQL: shared Site Server database\nHVX/MediaMTX/FastALPR: conditional on configured hardware")
+            # Report what was measured. Anything verified later says so.
+            from app.install_checks import format_checks, local_requirements
+
+            self.requirement_checks = local_requirements(
+                api_port=int(settings.api_port),
+                data_dir=settings.data_dir,
+                edge_node=self.node_radio.isChecked(),
+            )
+            self.requirement_status.setText(format_checks(self.requirement_checks))
         elif page_id == self.review_id:
-            role = "Operator Workstation" if self.client_radio.isChecked() else "Processing Node" if self.node_radio.isChecked() else "Site Server"
+            role = self.client_radio.text() if self.client_radio.isChecked() else self.node_radio.text() if self.node_radio.isChecked() else self.server_radio.text()
             if self.client_radio.isChecked():
                 self.summary.setText(f"Role: {role}\nServer: {self.server_url.text().strip()}\n\nThe server identity will be paired after a successful connection test. No local database or server service will be started.")
             elif self.node_radio.isChecked():
                 self.summary.setText(f"Role: {role}\nDatabase: PostgreSQL\nAPI binding: 0.0.0.0:{int(settings.api_port)}\n\nThe node starts with no camera ownership. After login, assign this PC to its gate in Live Gates. Camera and recognition access is derived from that persisted gate assignment.")
             else:
-                engine = "PostgreSQL" if self.postgres_radio.isChecked() else "SQLite (testing/evaluation)"
+                engine = "PostgreSQL" if self.postgres_radio.isChecked() else "SQLite (development / demo / evaluation only, not a production site)"
                 self.summary.setText(f"Role: {role}\nSite: {self.site_name.text().strip() or settings.site_name}\nTimezone: {self.site_timezone.currentText().strip()}\nDatabase: {engine}\nAPI binding: 0.0.0.0:{int(settings.api_port)}\n\nApply will initialize/migrate the database and create the administrator transactionally.")
 
     def _validate_node_credentials(self) -> bool:
@@ -96,9 +104,9 @@ class _SetupNavigationMixin:
         try:
             if self.node_radio.isChecked() and not self._test_connection():
                 if not self._validate_node_credentials():
-                    QMessageBox.warning(self, "Processing Node account not ready", self.node_credentials_status.text())
+                    QMessageBox.warning(self, "Edge Node account not ready", self.node_credentials_status.text())
                 else:
-                    QMessageBox.warning(self, "Site Server unavailable", "Connect to the existing Site Server before configuring this Processing Node.")
+                    QMessageBox.warning(self, "Site Server unavailable", "Connect to the existing Site Server before configuring this Processing / Edge Node.")
                 return
             if not self._validate_database_page():
                 QMessageBox.warning(self, "Database not ready", self.db_status.text())

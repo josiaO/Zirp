@@ -5,8 +5,22 @@ visits, payments, barrier commands, cameras, users and settings. Every PC on
 the site talks to that one database over the LAN, and nothing important lives
 only on a lane PC.
 
-SQLite is supported for development and single-PC demos. Don't use it for a
-real site.
+| Role | Database |
+|---|---|
+| Site Server, Site Server (software only) | PostgreSQL on this PC (selected by default) |
+| Processing / Edge Node | The Site Server's PostgreSQL database over the LAN |
+| Operator Workstation, Windows Payment Kiosk | None: they talk to the Site Server's API |
+
+SQLite is only for development, demos and evaluation on one PC. The setup
+wizard offers it on a Site Server as an explicit choice, explains what you
+give up (no other computer can join, no Edge Nodes, no move to PostgreSQL
+without a manual migration) and asks you to confirm. It is never chosen for
+you when PostgreSQL is missing or unreachable: the wizard tells you what to
+fix instead. An Edge Node cannot use SQLite at all; if its saved settings ever
+name SQLite, Zirp refuses to start its services and reopens the setup wizard.
+
+An existing installation keeps the database it was set up with. Reconfiguring
+or updating never switches the engine.
 
 ## Setting up PostgreSQL
 

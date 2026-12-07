@@ -169,13 +169,32 @@ def database_url(config: DatabaseConfig, *, password: str | None = None) -> str:
     ).render_as_string(hide_password=False)
 
 
+def unreachable_message(config: DatabaseConfig) -> str:
+    """What to check when nothing answers on the PostgreSQL address.
+
+    It never suggests SQLite: a production site needs its PostgreSQL database,
+    and switching engines is an explicit development/demo decision.
+    """
+    where = f"{config.postgres_host}:{int(config.postgres_port)}"
+    if is_this_computer(config.postgres_host):
+        return (
+            f"PostgreSQL did not answer on {where} (this computer). Check that PostgreSQL is installed and that "
+            "its Windows service (postgresql-x64-<version>) is running, and that the port is right."
+        )
+    return (
+        f"PostgreSQL did not answer on {where}. Check that the Site Server is switched on and reachable, that "
+        "its PostgreSQL service is running, that postgresql.conf listen_addresses includes the Site Server's LAN "
+        f"address, and that Windows Firewall on the Site Server allows TCP {int(config.postgres_port)} from this computer."
+    )
+
+
 def _tcp_preflight(config: DatabaseConfig) -> dict[str, Any]:
     started = time.perf_counter()
     try:
         with socket.create_connection((connect_host(config), int(config.postgres_port)), timeout=3):
             return {"ok": True, "latency_ms": round((time.perf_counter() - started) * 1000, 1)}
     except OSError as exc:
-        return {"ok": False, "error": "PostgreSQL could not be reached on this computer.", "technical": str(exc)[:240]}
+        return {"ok": False, "error": unreachable_message(config), "technical": str(exc)[:240]}
 
 
 def preflight(
@@ -246,7 +265,7 @@ def preflight(
     tcp = _tcp_preflight(config)
     result["checks"].append({"name": "PostgreSQL server", **tcp})
     if not tcp.get("ok"):
-        result["error"] = "PostgreSQL could not be reached on this computer. Install PostgreSQL or select SQLite for testing."
+        result["error"] = unreachable_message(config)
         return result
     engine = None
     phase = "authentication/database"
