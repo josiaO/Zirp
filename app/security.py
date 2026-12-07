@@ -186,6 +186,48 @@ def authenticate_processing_node(db: Session, username: str, password: str) -> U
     return user
 
 
+# A sign-in lasts its lifetime (12 h for people, 24 h for kiosks) from its
+# last use, not from when it was made: a control-room desktop that polls the
+# cameras day and night was signed out 12 h after sign-in and every camera
+# panel showed "Session expired". No sign-in outlives this cap.
+SESSION_RENEW_HOURS = 12
+SESSION_MAX_AGE = timedelta(days=30)
+
+
+def _renew_session_in_use(db: Session, row: AuthSession, expires_at: datetime) -> None:
+    """Keep a sign-in alive while it is used.
+
+    Once less than half of SESSION_RENEW_HOURS remains, expiry moves to
+    SESSION_RENEW_HOURS from now: at most one write per six hours per sign-in,
+    and an unused sign-in still ends 6 to 12 hours after its last use.
+    Written through its own short transaction so the request's transaction is
+    never committed early; a failure leaves the sign-in valid until its
+    current expiry.
+    """
+    created_at = row.created_at
+    if created_at is None:
+        return
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    lifetime = timedelta(hours=SESSION_RENEW_HOURS)
+    now = datetime.now(timezone.utc)
+    if expires_at - now > lifetime / 2:
+        return
+    renewed = min(now + lifetime, created_at + SESSION_MAX_AGE)
+    if renewed <= expires_at:
+        return
+    try:
+        with Session(bind=db.get_bind()) as writer:
+            writer.execute(
+                AuthSession.__table__.update()
+                .where(AuthSession.__table__.c.id == row.id)
+                .values(expires_at=renewed)
+            )
+            writer.commit()
+    except Exception:
+        pass
+
+
 def revoke_session(db: Session, token: str) -> None:
     row = db.scalar(select(AuthSession).where(AuthSession.token_hash == _token_hash(token)))
     if row:
@@ -208,6 +250,7 @@ def _user_for_session(db: Session, row: AuthSession | None) -> User:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
     if expires_at < datetime.now(timezone.utc):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
+    _renew_session_in_use(db, row, expires_at)
     user = db.scalar(
         select(User)
         .options(selectinload(User.roles).selectinload(UserRole.role))

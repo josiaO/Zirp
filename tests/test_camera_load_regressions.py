@@ -205,3 +205,41 @@ def test_automatic_recognition_does_not_fall_back_to_display_only_frames():
          patch.object(api_main, "get_state", return_value=cached), \
          patch.object(api_main.time, "monotonic", return_value=500.0):
         assert api_main._current_recognition_jpeg(7) == b""
+
+
+def test_an_empty_decoder_is_restarted_at_most_once_per_30_seconds():
+    """Field log, 6 Dec 2026: "Restarting empty video decoder" 83 times in 9 s.
+
+    The pump reloaded ``retry_at`` from the start-retry table on every pass,
+    which reset the 30 s holdoff to 0 whenever the camera was not retrying a
+    start; each pass then stopped and restarted the camera's video, until the
+    host force-disconnected the camera.
+    """
+    sdk = make_sdk()
+    clock = [100.0]
+
+    class Viewer(dict):
+        def get(self, key, default=None):
+            return clock[0]          # a viewer is always watching
+
+    sdk._live_requested_at = Viewer()
+    sdk._get_jpg_buffer = Mock(return_value=b"")      # the decoder delivers nothing
+    restarts = []
+
+    def recover(handle, *, reason="native decoder fault"):
+        restarts.append(clock[0])
+        return False
+
+    def advance(duration):
+        clock[0] += max(duration, 0.01)
+        if clock[0] > 190.0:
+            sdk._video_running = False
+
+    sdk._recover_video_decoder = recover
+    sdk._wait_for_frame = lambda handle, ready, timeout: advance(timeout)
+    with patch("tools.hvx_sdk_host.hvx_sdk.time.monotonic", side_effect=lambda: clock[0]), \
+         patch("tools.hvx_sdk_host.hvx_sdk.time.sleep", side_effect=advance):
+        sdk._camera_video_loop(7)
+    assert restarts, "a decoder that stays empty must still be restarted"
+    assert len(restarts) <= 4                          # 90 s of empty decoder
+    assert all(b - a >= 29.9 for a, b in zip(restarts, restarts[1:]))
