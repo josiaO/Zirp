@@ -56,20 +56,26 @@ class _SetupPagesMixin:
         return page
 
     def _network_page(self):
-        page = QWizardPage()
+        page = _ValidationPage(self._validate_network_page)
         page.setTitle("Server network")
-        page.setSubTitle("The API listens on the LAN so Operator Workstations can reach this Site Server.")
+        page.setSubTitle("Choose the network adapter on the site LAN. Other Zirp computers reach this Site Server at its address.")
         body = QVBoxLayout(page)
-        try:
-            addresses = sorted({row[4][0] for row in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)})
-        except OSError:
-            addresses = []
         body.addWidget(_label(
-            f"Computer name: {socket.gethostname()}\n"
-            f"IPv4 addresses: {', '.join(addresses) or 'not detected'}\n"
-            f"API port: {int(settings.api_port)}\n\n"
-            f"Use a stable address or DHCP reservation. {PRODUCT_NAME} does not silently change Windows network settings."
+            f"Computer name: {socket.gethostname()}. {PRODUCT_NAME} only reads the network settings; it never changes "
+            "adapters, addresses, gateways, DNS or the firewall's on/off state."
         ))
+        adapter_row = QHBoxLayout()
+        self.lan_adapter = QComboBox()
+        self.lan_adapter.currentIndexChanged.connect(self._lan_adapter_changed)
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(self._load_adapters)
+        adapter_row.addWidget(self.lan_adapter, 1)
+        adapter_row.addWidget(refresh)
+        body.addWidget(_label("Site LAN adapter"))
+        body.addLayout(adapter_row)
+        self.lan_adapter_status = _label("Adapters are listed when this page opens.")
+        body.addWidget(self.lan_adapter_status)
+        self.adapters = []
         self.site_name = QLineEdit(self.current.site_name or settings.site_name)
         body.addWidget(_label("Site name"))
         body.addWidget(self.site_name)
@@ -96,7 +102,8 @@ class _SetupPagesMixin:
         self._initial_plate_country = self.site_plate_country.currentData()
         body.addWidget(_label("Number plates on this site"))
         body.addWidget(self.site_plate_country)
-        body.addWidget(_label("Required from Operator Workstations: TCP 8760. For WebRTC live video: TCP 8889 and UDP/TCP 8189. PostgreSQL remains local to the Site Server."))
+        self.ports_label = _label("")
+        body.addWidget(self.ports_label)
         body.addStretch()
         return page
 
@@ -203,6 +210,28 @@ class _SetupPagesMixin:
         body.addWidget(links)
         self.database_network_hint = _label(f"Install PostgreSQL as a Windows service before testing. The Site Server owns this database. A Processing / Edge Node must point to the Site Server's PostgreSQL host; it must not use SQLite or create a local database.")
         body.addWidget(self.database_network_hint)
+        # Site Server only: find PostgreSQL here and prepare the Zirp login
+        # and database with the administrator password, used once.
+        self.pg_assistant_box = QGroupBox("Prepare PostgreSQL on this computer")
+        assistant = QFormLayout(self.pg_assistant_box)
+        self.pg_detect_status = _label("Not detected yet.")
+        detect = QPushButton("Detect PostgreSQL")
+        detect.clicked.connect(self._detect_postgres)
+        assistant.addRow(detect, self.pg_detect_status)
+        self.pg_admin_user = QLineEdit("postgres")
+        self.pg_admin_password = QLineEdit()
+        self.pg_admin_password.setEchoMode(QLineEdit.EchoMode.Password)
+        assistant.addRow("Administrator login", self.pg_admin_user)
+        assistant.addRow("Administrator password", self.pg_admin_password)
+        assistant.addRow(_label(
+            "Used once to create the Zirp login and database below, then forgotten: it is not saved or logged. "
+            "Existing logins and databases are kept as they are; nothing is dropped or reset."
+        ))
+        provision = QPushButton("Create Zirp login and database")
+        provision.clicked.connect(self._provision_postgres)
+        self.pg_provision_status = _label("")
+        assistant.addRow(provision, self.pg_provision_status)
+        body.addWidget(self.pg_assistant_box)
         body.addWidget(self.sqlite_radio)
         self.sqlite_description = _label(SQLITE_CONSEQUENCES)
         body.addWidget(self.sqlite_description)

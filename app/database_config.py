@@ -169,23 +169,16 @@ def database_url(config: DatabaseConfig, *, password: str | None = None) -> str:
     ).render_as_string(hide_password=False)
 
 
-def unreachable_message(config: DatabaseConfig) -> str:
+def unreachable_message(config: DatabaseConfig, kind: str = "UNREACHABLE") -> str:
     """What to check when nothing answers on the PostgreSQL address.
 
     It never suggests SQLite: a production site needs its PostgreSQL database,
     and switching engines is an explicit development/demo decision.
     """
-    where = f"{config.postgres_host}:{int(config.postgres_port)}"
-    if is_this_computer(config.postgres_host):
-        return (
-            f"PostgreSQL did not answer on {where} (this computer). Check that PostgreSQL is installed and that "
-            "its Windows service (postgresql-x64-<version>) is running, and that the port is right."
-        )
-    return (
-        f"PostgreSQL did not answer on {where}. Check that the Site Server is switched on and reachable, that "
-        "its PostgreSQL service is running, that postgresql.conf listen_addresses includes the Site Server's LAN "
-        f"address, and that Windows Firewall on the Site Server allows TCP {int(config.postgres_port)} from this computer."
-    )
+    from app.postgres_assistant import unreachable_diagnosis
+
+    diagnosis = unreachable_diagnosis(config, kind)
+    return f"{diagnosis['message']} {diagnosis['remediation']}"
 
 
 def _tcp_preflight(config: DatabaseConfig) -> dict[str, Any]:
@@ -194,7 +187,16 @@ def _tcp_preflight(config: DatabaseConfig) -> dict[str, Any]:
         with socket.create_connection((connect_host(config), int(config.postgres_port)), timeout=3):
             return {"ok": True, "latency_ms": round((time.perf_counter() - started) * 1000, 1)}
     except OSError as exc:
-        return {"ok": False, "error": unreachable_message(config), "technical": str(exc)[:240]}
+        from app.postgres_assistant import tcp_failure_kind, unreachable_diagnosis
+
+        diagnosis = unreachable_diagnosis(config, tcp_failure_kind(exc))
+        return {
+            "ok": False,
+            "error": diagnosis["message"],
+            "diagnosis": diagnosis["code"],
+            "remediation": diagnosis["remediation"],
+            "technical": str(exc)[:240],
+        }
 
 
 def preflight(
@@ -265,7 +267,9 @@ def preflight(
     tcp = _tcp_preflight(config)
     result["checks"].append({"name": "PostgreSQL server", **tcp})
     if not tcp.get("ok"):
-        result["error"] = unreachable_message(config)
+        result["error"] = tcp["error"]
+        result["diagnosis"] = tcp.get("diagnosis", "")
+        result["remediation"] = tcp.get("remediation", "")
         return result
     engine = None
     phase = "authentication/database"
@@ -276,12 +280,46 @@ def preflight(
             conn.execute(text("CREATE TEMP TABLE smartpark_preflight (id integer)"))
             conn.execute(text("INSERT INTO smartpark_preflight VALUES (1)"))
             conn.execute(text("SELECT id FROM smartpark_preflight"))
+            from app.postgres_assistant import FAIL as _FAIL, WARN as _WARN, inspect_server
+
+            facts = inspect_server(conn)
         result["checks"].extend([
             {"name": "authentication", "ok": True},
             {"name": "database", "ok": True},
             {"name": "permissions", "ok": True},
             {"name": "read/write transaction", "ok": True},
+            {"name": "server version", "ok": facts["version"]["status"] != _FAIL, "detail": facts["version"]["detail"]},
         ])
+        result["server_major"] = facts["major"]
+        warnings = result.setdefault("warnings", [])
+        if facts["version"]["status"] == _WARN:
+            warnings.append(facts["version"]["detail"])
+        if facts["is_superuser"]:
+            warnings.append(
+                f"{config.postgres_username} is a PostgreSQL superuser. Use a dedicated login without superuser rights "
+                "(the wizard can create one)."
+            )
+        if facts["version"]["status"] == _FAIL:
+            result["error"] = facts["version"]["detail"]
+            return result
+        if not required_tables and not facts["can_create_tables"]:
+            # A Site Server creates and upgrades the schema itself. Without
+            # CREATE it can only run a schema that is already current.
+            from app.migrations.runner import head_revision, current_revision
+
+            if initialize or current_revision(engine) != head_revision():
+                result["checks"].append({"name": "can create tables", "ok": False})
+                result["error"] = (
+                    f"{config.postgres_username} cannot create tables in {config.postgres_database}, and the schema "
+                    "needs to be created or upgraded."
+                )
+                result["remediation"] = (
+                    f"Make it the database owner (ALTER DATABASE {config.postgres_database} OWNER TO "
+                    f"{config.postgres_username};) or grant it CREATE on schema public. For a new database the "
+                    "wizard's 'Create Zirp login and database' sets this up."
+                )
+                return result
+            warnings.append(f"{config.postgres_username} cannot create tables; future upgrades will need CREATE on schema public.")
         phase = "schema migration" if initialize else "schema status"
         if initialize:
             from app.migrations.runner import upgrade_to_head
@@ -308,7 +346,12 @@ def preflight(
         elif phase == "schema status":
             result["error"] = "PostgreSQL schema status could not be read."
         else:
-            result["error"] = "PostgreSQL was found but authentication, database access, or permissions failed."
+            from app.postgres_assistant import diagnose_connection_error
+
+            diagnosis = diagnose_connection_error(message, config)
+            result["error"] = diagnosis["message"]
+            result["diagnosis"] = diagnosis["code"]
+            result["remediation"] = diagnosis["remediation"]
         result["technical"] = message[:300]
     finally:
         if engine is not None:

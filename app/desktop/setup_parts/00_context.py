@@ -7,6 +7,8 @@ MediaMTX and recognition workers, but joins the existing Site Server
 PostgreSQL database and never creates a second site database.
 """
 
+import os
+
 import socket
 
 import sys
@@ -20,7 +22,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, QLineEdit, QMessageBox,
+    QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPushButton, QRadioButton, QVBoxLayout, QWizard, QWizardPage,
 )
 

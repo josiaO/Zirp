@@ -162,6 +162,10 @@ class DeploymentConfig:
     configured_at: str = ""
     database: DatabaseConfig = field(default_factory=default_database_config)
     station: str = STATION_STANDARD
+    # The site LAN adapter the technician picked in the wizard. Informational:
+    # the API still binds 0.0.0.0; this records which address other PCs use.
+    lan_interface: str = ""
+    lan_address: str = ""
 
     @property
     def is_kiosk(self) -> bool:
@@ -241,6 +245,8 @@ def _from_mapping(data: dict) -> DeploymentConfig:
         configured_at=str(data.get("configured_at") or ""),
         database=database,
         station=_station(data.get("station"), role),
+        lan_interface=str(data.get("lan_interface") or ""),
+        lan_address=str(data.get("lan_address") or ""),
     )
 
 

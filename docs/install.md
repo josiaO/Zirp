@@ -25,9 +25,9 @@ The hash should match the one in the `.sha256` file and in the release notes.
 |---|---|
 | Windows 10 (1809 or later) or Windows 11, 64-bit | The installer refuses older systems. |
 | An administrator account | Zirp installs per machine and registers Windows services. |
-| PostgreSQL on the Site Server | The site database (we run PostgreSQL 18). Zirp doesn't install PostgreSQL for you; see [database.md](database.md). |
+| PostgreSQL on the Site Server | The site database (tested: PostgreSQL 18). Zirp doesn't install PostgreSQL, but its setup wizard finds it and creates the Zirp login and database; see [database.md](database.md). |
 | 2 GB free disk at least | Photos and database backups grow over time; plan for more. |
-| A fixed LAN IP for the Site Server | Every other PC, camera and kiosk talks to it. |
+| A fixed LAN IP for the Site Server | Every other PC, camera and kiosk talks to it. Use a static address or a DHCP reservation; see [Network](#network). |
 
 Everything runs on the local network. Internet is only needed for mobile-money
 payments (ClickPesa) and optional cloud backups, and even without it gates,
@@ -66,6 +66,29 @@ screen when that account signs in and comes back if someone closes it.
 For roles with cameras, you also choose how the 32-bit camera SDK host runs:
 as a Windows service (works with nobody signed in) or when a user signs in. Use
 the service option only once the camera model has been tested that way on site.
+
+## Network
+
+The setup wizard lists this PC's network adapters with their address, subnet,
+gateway and whether DHCP assigned the address, and asks which one is on the
+site LAN. It refuses disconnected, loopback and self-assigned (169.254.x.x)
+adapters, and warns about DHCP addresses, virtual or VPN adapters and public
+addresses. It never changes adapter, address, gateway or DNS settings; no
+site address is built into Zirp.
+
+Ports between the computers:
+
+| On | Port | Used by |
+|---|---|---|
+| Site Server | TCP 8760 | Every Zirp computer (API) |
+| Site Server | TCP 5432 | Edge Nodes (PostgreSQL), site subnet only |
+| Site Server | TCP 3000 | Web portal in a browser |
+| Site Server, Edge Node with cameras | TCP 8889, UDP/TCP 8189 | Live video to workstations |
+| Edge Node | TCP 8760 | The Site Server (node API) |
+
+The installer adds Windows Firewall rules for Zirp's own ports, open to the
+local subnet only. PostgreSQL's rule is yours to add, also limited to the site
+subnet ([database.md](database.md)).
 
 ## First install
 

@@ -295,3 +295,32 @@ baseline failures except `test_stability::test_ttl_cache` (50 ms TTL timing),
 which passed 3 of 3 times when rerun alone. Two baseline failures did not
 recur this run (timing). The Inno Setup script was not compiled in this phase;
 the next installer build compiles it.
+
+## 13. Phase 2 results (2026-12-07)
+
+Decision recorded: Zirp **detects and prepares** PostgreSQL but does not
+install it (the installer stays offline and does not bundle PostgreSQL).
+Tested version: 18; 14 to 17 accepted with a warning; 13 and older refused.
+
+| File | Why it changed |
+|---|---|
+| `app/postgres_assistant.py` (new) | Detection (registry, Windows service state, port and `listen_addresses` from `postgresql.conf`); version policy; error classification (timeout, refused, name, `pg_hba`, auth, missing role/database, permission) with remediation; `provision()` creates a NOSUPERUSER/NOCREATEDB/NOCREATEROLE login and an owned database only if missing, never alters or drops existing ones, sends a SCRAM verifier instead of the password, uses the administrator password once; reads live `listen_addresses`/`pg_hba` rules and says what Edge Nodes need; `backup_before_migration()` reuses `services.backup.dump_sql`. |
+| `app/network_discovery.py` (new) | Read-only adapter list via one `Get-NetIPConfiguration` call (name, status, IPv4, prefix, gateway, DHCP); suitability (disconnected, loopback, link-local, virtual/VPN, DHCP, public); preferred adapter; per-role port table; TCP reachability with cause. |
+| `app/database_config.py` | `preflight()` adds server version, superuser warning, `diagnosis`/`remediation`; fails on missing CREATE only when the schema must be created or upgraded, so a working current site is not blocked. |
+| `app/deployment.py` | Optional `lan_interface`/`lan_address` (informational; the API still binds 0.0.0.0; older versions ignore the keys). |
+| `app/desktop/setup_parts/*` | Network page: adapter picker with warnings and ports, refuses unusable adapters. Database page: Detect PostgreSQL, Create Zirp login and database (Site Server only, local server only), richer result text. Apply backs up a database with data before upgrading it; a failed backup stops setup without marking the deployment `RECOVERY_REQUIRED`. Edge Node connection test also probes the PostgreSQL port. |
+| `app/desktop/launch.py` | Exports the installer role key (`SMARTPARK_INSTALLER_ROLE`) so the wizard knows whether cameras run on this Site Server. |
+| `docs/database.md`, `docs/install.md` | Version table, assistant steps, manual SQL, Edge Node access (listen_addresses, pg_hba, firewall), failure table, existing-database backup; network section and port table. |
+| `tests/test_postgres_assistant.py`, `tests/test_network_discovery.py` (new) | 60 tests, all against fakes or temporary SQLite: provisioning (fresh, reuse, superuser/NOLOGIN refusal, weak admin, old/untested versions, pre-15 grant, no DROP/ALTER, password never in SQL or report), detection, diagnosis, backup success/failure, wizard backup/provisioning/detection, adapter parsing and assessment, ports, wizard adapter selection. |
+
+Smoke-checked on the development PC (read-only): PostgreSQL 18 detected as
+running on 5432 with its `listen_addresses`; adapters listed with status and
+DHCP flags.
+
+Full suite after Phase 2: **1753 passed, 16 failed, 6 skipped**. All 16 are
+baseline failures; none new.
+
+Not covered yet (needs a real Windows machine and PostgreSQL, see Phase 4):
+provisioning against a real server, `pg_dump` discovery under the service
+account, adapter listing on Windows 10, and an Edge Node joining across a
+real firewall.
