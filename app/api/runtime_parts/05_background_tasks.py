@@ -456,8 +456,8 @@ async def _maybe_local_ipcam_alpr(camera_id: int) -> None:
         # generic camera connection.
         if adapter_requires_native_stream(camera.adapter_id) and camera.sdk_handle is not None:
             return
-    from app.recognition_worker import worker_owns_software_reads
-    if worker_owns_software_reads(camera_id):
+    from app.recognition_worker import worker_owns_software_reads_async
+    if await worker_owns_software_reads_async(camera_id):
         from app.services.mediamtx_detect import stop_detect_consumer
         stop_detect_consumer(camera_id)
         return

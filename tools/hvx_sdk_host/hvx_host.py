@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import ctypes
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import logging
@@ -580,6 +581,35 @@ def start_instrumentation():
     ).start()
 
 
+HOST_PRIORITY_CLASSES = {"normal": 0x0020, "above_normal": 0x8000}
+
+
+def raise_host_priority() -> str:
+    """Run the camera host one step above normal Windows priority.
+
+    The host turns camera video into the frames every screen and the plate
+    detector use, and it carries plate events and boom relays. It needs about
+    one core. When a car arrives, plate detection briefly asks for every core
+    the PC has; at normal priority the host waited its turn and the live
+    picture stalled for up to a second. One step up (never "high") lets the
+    host run first while leaving the rest of the CPU to detection.
+    SMARTPARK_HVX_PRIORITY=normal turns this off.
+    """
+    wanted = str(os.environ.get("SMARTPARK_HVX_PRIORITY") or "above_normal").strip().lower()
+    priority = HOST_PRIORITY_CLASSES.get(wanted)
+    if priority is None or not sys.platform.startswith("win"):
+        return "unchanged"
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        if kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), priority):
+            return wanted
+    except Exception:
+        pass
+    return "unchanged"
+
+
 if __name__ == "__main__":
     log_directory = HOST_LOG_DIRECTORY
     try:
@@ -595,6 +625,7 @@ if __name__ == "__main__":
     host_log.setLevel(logging.INFO)
     host_log.addHandler(handler)
     host_log.info("SDK host starting: bits=%s vendor=%s available=%s error=%s fake=%s", struct.calcsize('P')*8, VENDOR, sdk is not None, startup_error, bool(getattr(sdk, "fake_sdk", False)))
+    host_log.info("SDK host priority: %s", raise_host_priority())
     start_instrumentation()
     print(f"SmartPark HVX SDK Host — http://{HOST}:{PORT}")
     print(f"Python bitness: {struct.calcsize('P')*8}")

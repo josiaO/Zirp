@@ -39,7 +39,10 @@ def _app_frames(frame, limit: int = 4) -> str:
     while frame is not None and len(parts) < limit:
         code = frame.f_code
         name = code.co_filename.replace("\\", "/")
-        if "/app/" in name or "runtime_parts" in name or "/tests/" in name:
+        # The installed build compiles with relative paths ("app/services/x.py"),
+        # so "/app/" alone missed every frame outside runtime_parts and most
+        # stalls on site were logged as "outside app code".
+        if "/app/" in name or name.startswith("app/") or "runtime_parts" in name or "/tests/" in name:
             parts.append(f"{name.rsplit('/', 1)[-1]}:{frame.f_lineno} {code.co_name}")
         frame = frame.f_back
     return " < ".join(parts) or "outside app code"

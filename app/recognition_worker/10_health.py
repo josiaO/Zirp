@@ -125,6 +125,21 @@ def worker_owns_software_reads(camera_id: int) -> bool:
     _owns_cache[camera_id] = (now, enabled)
     return enabled
 
+async def worker_owns_software_reads_async(camera_id: int) -> bool:
+    """``worker_owns_software_reads`` for the Site Service event loop.
+
+    Same answer, same one-second cache, same errors. A fresh answer needs a
+    database session and several queries; done on the loop, four cameras
+    asking four times a second froze live video and plate events (the
+    largest named source of loop stalls on SERVER01, Dec 2026).
+    """
+    import asyncio
+
+    cached = _owns_cache.get(int(camera_id))
+    if cached is not None and (time.monotonic() - cached[0]) < 1.0:
+        return cached[1]
+    return await asyncio.to_thread(worker_owns_software_reads, int(camera_id))
+
 def _camera_rows() -> list[dict]:
     from app.db import SessionLocal
     from app.models import Camera

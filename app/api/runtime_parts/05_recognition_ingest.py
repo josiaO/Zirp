@@ -189,7 +189,7 @@ async def _process_native_capture(
             if row is None:
                 return
             from app.services.ocr_policy import NATIVE_ONLY, camera_recognition_mode
-            from app.recognition_worker import worker_owns_software_reads
+            from app.recognition_worker import worker_owns_software_reads_async
             from app.services import hybrid_fusion
             from app.core.plate import is_empty_scene_ocr
 
@@ -206,7 +206,7 @@ async def _process_native_capture(
                 await _persist_capture_event(db, row, capture, jpeg, crop)
             # Software and hybrid modes must reach their FastALPR/fusion
             # decision before native text can create a session or open a gate.
-            if presence and not worker_owns_software_reads(camera_id) and should_run_local(
+            if presence and not await worker_owns_software_reads_async(camera_id) and should_run_local(
                 native_plate=str(native.get("plate") or ""),
                 native_confidence=float(native.get("confidence") or 0),
                 presence=True,
@@ -470,8 +470,8 @@ async def _drain_camera_events(
                     await _persist_capture_event(db, row, capture, jpeg, crop)
                 # Software and hybrid modes must reach their FastALPR/fusion
                 # decision before native text can create a session or open a gate.
-                from app.recognition_worker import worker_owns_software_reads
-                if presence and not worker_owns_software_reads(camera_id) and should_run_local(
+                from app.recognition_worker import worker_owns_software_reads_async
+                if presence and not await worker_owns_software_reads_async(camera_id) and should_run_local(
                     native_plate=str(native.get("plate") or ""),
                     native_confidence=float(native.get("confidence") or 0),
                     presence=True,
@@ -825,8 +825,8 @@ async def _maybe_watch_local_alpr(camera_id: int, handle: int) -> None:
     mailbox bounds OCR. Do not poll HVX live_jpeg here — that stacked SDK grabs
     with inference on the four-camera site.
     """
-    from app.recognition_worker import worker_owns_software_reads
-    if worker_owns_software_reads(camera_id):
+    from app.recognition_worker import worker_owns_software_reads_async
+    if await worker_owns_software_reads_async(camera_id):
         from app.services.mediamtx_detect import stop_detect_consumer
         stop_detect_consumer(camera_id)
         return
