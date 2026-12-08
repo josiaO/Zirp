@@ -36,6 +36,7 @@ $z = "C:\Program Files\Zirp\bin\zirpctl.ps1"
 & $z services stop
 & $z services start
 & $z backup -Label manual        # database dump now
+& $z report                      # deployment report: logs\install\deployment-report-latest.md
 & $z rollback                    # back to the previous version
 & $z rollback -RestoreDatabase   # ...and the database from before the update
 ```

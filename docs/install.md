@@ -94,9 +94,10 @@ subnet ([database.md](database.md)).
 
 1. Run the installer as administrator.
 2. Pick the role (see above) and click through.
-3. The installer copies the files, registers the services and waits until
-   Zirp answers its health check. The first start creates the database
-   tables, so give it a minute or two.
+3. The installer copies the files and registers the services. On a first
+   installation the services stay stopped until setup is finished (there is
+   no database connection yet); on an update it waits until Zirp answers its
+   health check and switches back if it doesn't.
 4. Open **Zirp** from the Start menu. On a fresh site the setup wizard walks
    you through the site LAN adapter, the site details (name, site code,
    country, currency, timezone), the database connection and the first
@@ -219,6 +220,30 @@ If an installation was interrupted part-way (the deployment report and
 healthy rollback also clears the warning.
 
 More `zirpctl` commands are in [operations.md](operations.md).
+
+## Troubleshooting installation
+
+Start with the deployment report (`zirpctl report`, see above): every failed
+check names the cause and the fix. The files behind it:
+
+| File | What it holds |
+|---|---|
+| `logs\install\last-error.txt` | The error the installer showed |
+| `logs\install\zirpctl-<time>-<command>.log` | Everything one zirpctl run did |
+| `logs\install\history.jsonl` | Activations, failures, rollbacks, interrupted installs |
+| `logs\install\deployment-report-latest.md` | The latest deployment report |
+| `logs\services\<service>*.log` | Why a service stopped |
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| Installer says the activation failed and it switched back | The new version did not pass its health check | Read the Site Service error in the message and `logs\services`; the previous version is running, nothing was lost. |
+| "An earlier activation ... did not finish" | Power cut or the installer was closed mid-way | Run the same installer again; it repairs the activation. |
+| Wizard: PostgreSQL not found | PostgreSQL is not installed on this PC, or its service is stopped | Install PostgreSQL (18 tested) or start `postgresql-x64-<version>`; see [database.md](database.md). |
+| Wizard: password authentication failed / no pg_hba entry | Wrong login, or PostgreSQL does not allow this computer | The wizard's "What to do" text says which; [database.md](database.md) has the failure table. |
+| Edge Node: Site Server not reachable / timed out | Firewall on the Site Server, wrong address, or the Site Server is off | Check the [port table](#network) and that the Site Server has a fixed address. |
+| Wizard refuses the network adapter | Disconnected, self-assigned (169.254.x.x) or loopback | Connect the LAN cable or fix the address, then Refresh. |
+| Report: "Site LAN address ... is no longer on this computer" | DHCP gave the Site Server a new address | Create a DHCP reservation or set a static address; rerun setup. |
+| Report: Installation Successful, not Operationally Verified | Hardware not proven yet | Expected until gates are in production, cameras have read plates and barriers have been opened by Zirp. The report lists each device's state. |
 
 ## Uninstalling
 

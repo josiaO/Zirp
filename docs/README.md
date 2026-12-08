@@ -5,6 +5,7 @@ Start with the question you have:
 | I want to... | Read |
 |---|---|
 | Install Zirp, update it, or roll back | [install.md](install.md) |
+| Validate a new installer on a clean Windows PC before release | [installation/clean-machine-validation.md](installation/clean-machine-validation.md) |
 | Connect a camera, fix a black picture, calibrate where cars are read | [cameras.md](cameras.md) |
 | Wire barriers and ground loops, open a barrier by hand, set up owner alerts | [gates-and-loops.md](gates-and-loops.md) |
 | Look up the loop board UDP protocol | [loop-boards.md](loop-boards.md) |
@@ -19,6 +20,9 @@ Reports:
 
 - [audit-2026-11.md](audit-2026-11.md): the November 2026 production audit:
   what we tested, what we fixed, and what still needs on-site hardware checks.
+- [installation/installation-baseline.md](installation/installation-baseline.md):
+  the guided-installation work: baseline, defects, what changed per phase,
+  test results and what still needs a real Windows machine.
 
 Component READMEs:
 

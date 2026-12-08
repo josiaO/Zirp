@@ -352,3 +352,78 @@ running under the installer after activation, DPAPI secret access from the
 elevated zirpctl session, the activation marker across a real power cut, and
 the site page on a high-DPI screen.
 
+
+## 15. Phase 4 results and final deliverables (2026-12-08)
+
+Phase 4 changed documentation only:
+
+| File | Why it changed |
+|---|---|
+| `docs/installation/clean-machine-validation.md` (new) | Step-by-step validation of the installer on clean Windows 10/11 machines for every role. It covers fresh and existing PostgreSQL, Edge Node join and failure cases, upgrade, failed upgrade, rollback, interrupted installation and uninstall, and ends with a results table and the checks only a real site can do. |
+| `docs/install.md` | First-install step corrected: on a first install the services start after setup, not at the end of the installer. Adds a troubleshooting section (log files, symptoms, causes, fixes). |
+| `docs/operations.md` | `zirpctl report` added to the command list. |
+| `docs/README.md` | Links to the validation procedure and this baseline. |
+
+The installer script (`packaging/installer/Zirp.iss`, changed in Phase 1)
+was compiled with Inno Setup 6 against the existing staged build and the
+Phase 3 `zirpctl.ps1`: it compiled without errors (exit 0). That build was
+a compile check only, not a release, never installed, and deleted afterwards.
+
+Full suite after Phase 4: **1788 passed, 16 failed, 6 skipped**. 15 are
+baseline failures (installed SmartPark services on the development PC, no
+pytest-asyncio, FFmpeg/recognition environment, timing). The 16th,
+`test_circuit_opens_and_half_opens`, is a timing test that passed 3 of 3
+runs on its own; Phase 4 changed no code. Two baseline failures passed this
+run, including the Phase 3 timing race.
+
+### Where each deliverable is
+
+| # | Deliverable | Where |
+|---|---|---|
+| 1 | Installation baseline | This document, sections 1 to 11 |
+| 2 | Guided installation wizard | `app/desktop/setup_parts/*`: network, site, database pages, review, interrupted-setup notice |
+| 3 | Safe PostgreSQL setup assistant | `app/postgres_assistant.py`; wizard database page; `docs/database.md` |
+| 4 | Network discovery and validation | `app/network_discovery.py`, `app/install_checks.py`; wizard network page |
+| 5 | Role definitions and documentation | `app/deployment.py` (`ROLE_PROFILES`), `Zirp.iss` labels, `docs/install.md` |
+| 6 | Site configuration | Wizard Site page; `app/domain/site.py` (`site_code`, `country`) |
+| 7 | Deployment verification and report | `app/deployment_report.py`, `zirpctl report` |
+| 8 | Recovery and upgrade safeguards | Pre-setup backup, activation marker, Edge Node SQLite refusal, RECOVERY_REQUIRED handling; existing versioned activation, pre-upgrade backup and health rollback kept unchanged |
+| 9 | Automated tests | `tests/test_installation_policy.py`, `test_postgres_assistant.py`, `test_network_discovery.py`, `test_deployment_report.py`, `test_setup_site_identity.py`, updated `test_setup_wizard_validation.py` |
+| 10 | Installation and troubleshooting docs | `docs/install.md`, `docs/database.md`, `docs/operations.md` |
+| 11 | Modified files and why | Sections 12 to 15 |
+| 12 | Test results | Below, and per phase in sections 12 to 14 |
+| 13 | Limitations and hardware tests | Below, and `clean-machine-validation.md` section 12 |
+| 14 | Clean-machine procedure | `docs/installation/clean-machine-validation.md` |
+
+### Test requirements of the brief and what covers them
+
+| Requirement | Automated (fakes, temporary SQLite) | Needs a real Windows machine |
+|---|---|---|
+| Role selection, database default, SQLite restrictions | `test_installation_policy.py`, `test_setup_wizard_validation.py` | Installer role pages (procedure 3 to 7) |
+| PostgreSQL detection, reuse, missing/misconfigured, auth and connection failure | `test_postgres_assistant.py` | Real server, `pg_dump` under the service account (procedure 3, 4) |
+| Edge Node connectivity failure | `test_network_discovery.py`, `test_postgres_assistant.py` | Real firewall and `pg_hba` (procedure 5) |
+| Adapter selection, required ports | `test_network_discovery.py` | `Get-NetIPConfiguration` on Windows 10 1809 |
+| Existing configuration preservation, site identity | `test_setup_site_identity.py`, `test_installation_policy.py` | Procedure 4 |
+| Deployment report | `test_deployment_report.py` | Report under the installer and DPAPI access (procedure 2) |
+| Interrupted installation | `test_deployment_report.py` (marker), `test_setup_site_identity.py` (wizard notice) | Hard power-off during activation (procedure 9) |
+| Upgrade and rollback | `test_windows_installer.py` (static checks of `zirpctl.ps1`), PowerShell parse test | Procedure 8; the activation logic itself only runs on Windows with services |
+
+### Outstanding limitations
+
+- No clean-machine installation has been run yet. **Zirp is not
+  production-ready for any role until `clean-machine-validation.md` has been
+  completed and recorded.**
+- Zirp detects and prepares PostgreSQL but does not install it (decision
+  recorded in section 13).
+- The deployment report cannot see receipt printers, QR scanners, RFID
+  readers or cash devices, so a Windows Payment Kiosk stops at Installation
+  Successful.
+- "Operationally Verified" relies on recorded evidence (plate reads, accepted
+  barrier commands in the last 7 days). A site where another system still
+  moves the barriers correctly stays at Installation Successful.
+- PostgreSQL remote access for Edge Nodes (`listen_addresses`, `pg_hba.conf`,
+  the 5432 firewall rule) is explained but left to the technician on purpose.
+- The `origin` remote of the development checkout still points at the old
+  repository name; GitHub redirects it.
+- The Android cash kiosk has been tested on an emulator only, not on the
+  kiosk hardware.
