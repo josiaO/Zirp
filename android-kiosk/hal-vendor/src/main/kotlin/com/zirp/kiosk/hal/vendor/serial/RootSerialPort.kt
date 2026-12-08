@@ -13,7 +13,7 @@ import java.io.IOException
  * Line settings use `stty` through `su`; if the board has no stty the port
  * keeps its current settings (Phase 0 checks this).
  */
-class RootSerialPort(path: String, settings: LineSettings, private val log: (String) -> Unit = {}) : SerialTransport {
+class RootSerialPort(private val path: String, private val settings: LineSettings, private val log: (String) -> Unit = {}) : SerialTransport {
     private val input: FileInputStream
     private val output: FileOutputStream
 
@@ -24,15 +24,7 @@ class RootSerialPort(path: String, settings: LineSettings, private val log: (Str
         if (!device.canRead() || !device.canWrite()) {
             if (!Root.run("chmod 666 $path", log)) throw IOException("cannot open $path: no root, or su refused")
         }
-        val parity = when (settings.parity) {
-            LineSettings.Parity.NONE -> "-parenb"
-            LineSettings.Parity.ODD -> "parenb parodd"
-            LineSettings.Parity.EVEN -> "parenb -parodd"
-        }
-        val stop = if (settings.stopBits == 2) "cstopb" else "-cstopb"
-        if (!Root.run("stty -F $path ${settings.baud} raw -echo cs${settings.dataBits} $stop $parity", log)) {
-            log("stty failed: $path keeps its current line settings")
-        }
+        if (!stty(settings.baud)) log("stty failed: $path keeps its current line settings")
         input = FileInputStream(device)
         output = FileOutputStream(device)
     }
@@ -54,6 +46,18 @@ class RootSerialPort(path: String, settings: LineSettings, private val log: (Str
 
     override fun drain() {
         while (input.available() > 0) input.skip(input.available().toLong())
+    }
+
+    override fun setBaud(baud: Int): Boolean = baud in BAUDS && stty(baud)
+
+    private fun stty(baud: Int): Boolean {
+        val parity = when (settings.parity) {
+            LineSettings.Parity.NONE -> "-parenb"
+            LineSettings.Parity.ODD -> "parenb parodd"
+            LineSettings.Parity.EVEN -> "parenb -parodd"
+        }
+        val stop = if (settings.stopBits == 2) "cstopb" else "-cstopb"
+        return Root.run("stty -F $path $baud raw -echo cs${settings.dataBits} $stop $parity", log)
     }
 
     override fun close() {

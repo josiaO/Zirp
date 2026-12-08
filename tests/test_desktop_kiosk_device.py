@@ -112,6 +112,10 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
                 payloads.append(payload)
             return {**devices[0], "credential": "shown-once"}
 
+        def delete(self, path):
+            calls.append(("DELETE", path))
+            return {"id": 1, "outcome": "deleted"}
+
         def can(self, permission):
             return True
 
@@ -133,7 +137,10 @@ def test_admin_kiosk_section_lists_creates_and_revokes():
         assert shown == ["shown-once"]
         box.table.setCurrentCell(0, 0)
         box.revoke_device()
+        box.table.setCurrentCell(0, 0)
+        box.delete_device()
     assert ("POST", "/kiosk-devices") in calls and ("POST", "/kiosk-devices/1/revoke") in calls
+    assert ("DELETE", "/kiosk-devices/1") in calls
     assert payloads == [{"name": "Exit B", "kind": "ANDROID_CASH"}]
 
 

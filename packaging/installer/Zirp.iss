@@ -229,19 +229,23 @@ begin
       MaintenancePage.SelectedValueIndex := 0;
   end;
 
+  // Labels match ROLE_PROFILES in app/deployment.py and docs/install.md.
+  // The keys (COMBINED, SERVER, EDGE, OPERATOR, KIOSK) are stored on site PCs: never change them.
   RolePage := CreateInputOptionPage(wpSelectDir,
     'Role of this computer', 'What will this computer do on the parking site?',
-    'Choose one. Settings, database and photos are kept in C:\ProgramData\SmartParkEdge and survive upgrades.',
+    'Choose one. A Site Server needs PostgreSQL (see the installation guide). ' +
+    'Settings, database and photos are kept in C:\ProgramData\SmartParkEdge and survive upgrades. ' +
+    'The Android cash kiosk is a separate app and is not installed from here.',
     True, False);
-  RolePage.Add('Site Server with cameras and gates (single-computer site)');
-  RolePage.Add('Site Server only (cameras and gates are on Edge Nodes)');
-  RolePage.Add('Edge Node (lane computer with cameras and barriers)');
-  RolePage.Add('Operator Workstation (desk application only)');
-  RolePage.Add('Payment Kiosk (driver-facing, full screen)');
+  RolePage.Add('Site Server: site database (PostgreSQL), API and portal, plus cameras and barriers on this PC');
+  RolePage.Add('Site Server (software only): site database (PostgreSQL), API and portal; cameras are on Edge Nodes');
+  RolePage.Add('Processing / Edge Node: lane PC with cameras and barriers, uses the Site Server database');
+  RolePage.Add('Operator Workstation: cashier or supervisor desk, no local database');
+  RolePage.Add('Windows Payment Kiosk: driver-facing pay station on Windows, full screen, no local database');
   RolePage.SelectedValueIndex := RoleIndex(PreviousRole);
 
   KioskPage := CreateInputQueryPage(RolePage.ID,
-    'Payment kiosk', 'Which Windows account runs the kiosk?',
+    'Windows Payment Kiosk', 'Which Windows account runs the kiosk?',
     'Zirp starts full screen when this account signs in and restarts if it is closed. ' +
     'Use a dedicated standard (non-administrator) account set to sign in automatically.');
   KioskPage.Add('Windows account (e.g. KIOSK01\kiosk):', False);

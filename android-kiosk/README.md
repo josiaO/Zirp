@@ -161,11 +161,30 @@ In setup choose *Kiosk board hardware*:
   `1=1000,2=2000,3=5000,4=10000` is a guess: the driver logs the
   `SETUP_REQUEST` (0x05) reply at start-up (`adb logcat -s ZirpKiosk`); set the
   channels from it before taking real money.
-- **Printer**: a `/dev/tty…` path and baud for an ESC/POS printer (root).
-  Blank means no printer; the screen then tells the driver to see the attendant.
-- **QR scanner**: blank for a USB keyboard (HID) scanner, or `usb`,
-  `usb:VVVV[:PPPP]` or a `/dev/tty…` path for a scanner in serial mode
-  (one code per line).
+- **Printer**: *USB printer* with a blank port finds a printer-class device,
+  a printer with its own USB interface, or one behind a USB-serial chip (then
+  set its baud); `VVVV:PPPP` picks one. Serial: a `/dev/tty…` path (root) or
+  `usb:VVVV[:PPPP]`. *Test print* gives the reason when it fails.
+- **QR scanner**: keyboard mode (with or without an Enter suffix), *USB
+  scanner read directly* (the app claims the device and decodes keyboard
+  reports, HID-POS reports or a vendor byte stream, as the vendor app does with
+  its VGuang head), serial mode, or the camera.
+- **Hardware check** (setup) lists USB devices with interfaces and endpoints,
+  input devices, serial ports and root, and shows raw scanner bytes live. It
+  saves `/sdcard/Android/data/com.zirp.kiosk/files/hardware-check.txt`.
+  *Find scanner* listens on every port at once; *Find printer* asks every port
+  for a printer status (DLE EOT) at the common speeds and prints on the one that
+  answers.
+- Serial speed is found by itself: printers by a status request when the port
+  opens (`EscPosPrinter.findBaud`), scanners by dropping a scan that arrives as
+  noise and trying the next speed (`BaudHunt`). A USB serial chip in *USB
+  scanner* mode is driven through its serial driver, since it sends nothing raw.
+
+```sh
+adb shell dumpsys usb | grep -iE "device|class|vendor|product"   # what the board's USB host sees
+adb shell getevent -l                                           # scan a QR: key events = keyboard mode
+adb pull /sdcard/Android/data/com.zirp.kiosk/files/hardware-check.txt
+```
 
 **Kiosk lock.** On a freshly reset board with no accounts, make the app device
 owner once; it then pins itself with lock task and starts on boot:

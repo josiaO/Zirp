@@ -11,7 +11,41 @@ SITE_TIMEZONE_CHOICES = (
 )
 
 
+SITE_DATABASE_SUBTITLE = (
+    "A Site Server uses PostgreSQL. Choose SQLite only for development, a demo or an evaluation on one computer."
+)
+SQLITE_CONSEQUENCES = (
+    "SQLite keeps the whole site in one file on this computer. Processing / Edge Nodes, Operator Workstations "
+    "and kiosks cannot share it, it cannot be moved to PostgreSQL later without a manual migration, and it is "
+    "not supported for a real parking site."
+)
+SQLITE_ACKNOWLEDGEMENT = (
+    "I understand: SQLite is for development, demo or evaluation only. This computer will not be a "
+    "production Site Server, and no other computer can join it."
+)
+
+
+# Country -> suggested currency and timezone for a new site. Suggestions
+# only: every value can be changed, and TZS is one choice among several.
+SITE_COUNTRIES = (
+    ("TZ", "Tanzania", "TZS", "Africa/Dar_es_Salaam"),
+    ("KE", "Kenya", "KES", "Africa/Nairobi"),
+    ("UG", "Uganda", "UGX", "Africa/Kampala"),
+    ("RW", "Rwanda", "RWF", "Africa/Kigali"),
+    ("ZM", "Zambia", "ZMW", "Africa/Lusaka"),
+    ("ZA", "South Africa", "ZAR", "Africa/Johannesburg"),
+    ("AE", "United Arab Emirates", "AED", "Asia/Dubai"),
+    ("OTHER", "Other", "USD", "UTC"),
+)
+SITE_CURRENCIES = ("TZS", "KES", "UGX", "RWF", "ZMW", "ZAR", "AED", "USD", "EUR")
+ZERO_DECIMAL_CURRENCIES = {"TZS", "KES", "UGX", "RWF"}
+
+
 class _SetupPagesMixin:
+    def _database_already_chosen(self) -> bool:
+        """Whether this computer's database was chosen before this wizard run."""
+        return bool(self.current.configured) or self.current.state in {CONFIGURING, RECOVERY_REQUIRED}
+
     def _review_page(self):
         page = QWizardPage()
         page.setTitle("Review and apply")
@@ -29,31 +63,85 @@ class _SetupPagesMixin:
         body = QVBoxLayout(page)
         body.addWidget(_label(
             f"Version {settings.app_version}\nComputer: {socket.gethostname()}\n\n"
-            "Site Server owns the database, API, cameras, recognition, MediaMTX and gates. "
-            "Operator Workstations connect to that server and do not create local parking data."
+            "The Site Server owns the site database (PostgreSQL) and the API. Processing / Edge Nodes run cameras "
+            "and recognition against the Site Server's database. Operator Workstations and Windows Payment Kiosks "
+            "connect to the Site Server and keep no local parking data."
         ))
         body.addWidget(_label("A configuration is marked operational only after its database, schema and required identity checks pass."))
+        if self.current.state in {CONFIGURING, RECOVERY_REQUIRED}:
+            self.interrupted_notice = _label(
+                "A previous setup on this computer did not finish "
+                f"(state {self.current.state}). Running setup again is safe: the database choice is kept, "
+                "existing site data and administrators are never deleted, and an existing database is backed up "
+                "before it is upgraded."
+            )
+            self.interrupted_notice.setStyleSheet("color:#a35a00")
+            body.addWidget(self.interrupted_notice)
         body.addStretch()
         return page
 
     def _network_page(self):
-        page = QWizardPage()
+        page = _ValidationPage(self._validate_network_page)
         page.setTitle("Server network")
-        page.setSubTitle("The API listens on the LAN so Operator Workstations can reach this Site Server.")
+        page.setSubTitle("Choose the network adapter on the site LAN. Other Zirp computers reach this Site Server at its address.")
         body = QVBoxLayout(page)
-        try:
-            addresses = sorted({row[4][0] for row in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)})
-        except OSError:
-            addresses = []
         body.addWidget(_label(
-            f"Computer name: {socket.gethostname()}\n"
-            f"IPv4 addresses: {', '.join(addresses) or 'not detected'}\n"
-            f"API port: {int(settings.api_port)}\n\n"
-            f"Use a stable address or DHCP reservation. {PRODUCT_NAME} does not silently change Windows network settings."
+            f"Computer name: {socket.gethostname()}. {PRODUCT_NAME} only reads the network settings; it never changes "
+            "adapters, addresses, gateways, DNS or the firewall's on/off state."
         ))
+        adapter_row = QHBoxLayout()
+        self.lan_adapter = QComboBox()
+        self.lan_adapter.currentIndexChanged.connect(self._lan_adapter_changed)
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(self._load_adapters)
+        adapter_row.addWidget(self.lan_adapter, 1)
+        adapter_row.addWidget(refresh)
+        body.addWidget(_label("Site LAN adapter"))
+        body.addLayout(adapter_row)
+        self.lan_adapter_status = _label("Adapters are listed when this page opens.")
+        body.addWidget(self.lan_adapter_status)
+        self.adapters = []
+        self.ports_label = _label("")
+        body.addWidget(self.ports_label)
+        body.addStretch()
+        return page
+
+    def _site_page(self):
+        page = _ValidationPage(self._validate_site_page)
+        page.setTitle("Site")
+        page.setSubTitle("Who and where this site is. Receipts, tariffs, plates and reports use these settings.")
+        form = QFormLayout(page)
         self.site_name = QLineEdit(self.current.site_name or settings.site_name)
-        body.addWidget(_label("Site name"))
-        body.addWidget(self.site_name)
+        self._initial_site_name = self.site_name.text()
+        form.addRow("Site name", self.site_name)
+        self.site_code = QLineEdit()
+        self.site_code.setPlaceholderText("e.g. DAR-01 (letters, digits, dashes)")
+        self._initial_site_code = ""
+        form.addRow("Site code", self.site_code)
+        form.addRow(_label("A short code that is unique among your sites. It appears in reports and backups."))
+        self.site_country = QComboBox()
+        for code, label, _currency, _zone in SITE_COUNTRIES:
+            self.site_country.addItem(label, code)
+        initial_country = str(getattr(settings, "plate_validation", "") or "TZ").upper()
+        index = self.site_country.findData(initial_country)
+        self.site_country.setCurrentIndex(index if index >= 0 else 0)
+        self._initial_site_country = self.site_country.currentData()
+        self.site_country.currentIndexChanged.connect(self._site_country_changed)
+        form.addRow("Country", self.site_country)
+        self.site_currency = QComboBox()
+        self.site_currency.setEditable(True)
+        self.site_currency.addItems(SITE_CURRENCIES)
+        self._initial_site_currency = str(getattr(settings, "fee_currency", "") or "TZS").upper()
+        self.site_currency.setEditText(self._initial_site_currency)
+        form.addRow("Currency", self.site_currency)
+        self.site_language = QComboBox()
+        for code, label in (("en", "English"), ("sw", "Kiswahili")):
+            self.site_language.addItem(label, code)
+        initial_language = str(getattr(settings, "site_language", "") or "en").lower()
+        index = self.site_language.findData(initial_language)
+        self.site_language.setCurrentIndex(index if index >= 0 else 0)
+        self._initial_site_language = self.site_language.currentData()
+        form.addRow("Language", self.site_language)
         # Tariff day/night boundaries and every time an operator sees are
         # site-local. A wrong zone shifts the 05:05/23:05 boundaries.
         self.site_timezone = QComboBox()
@@ -62,9 +150,8 @@ class _SetupPagesMixin:
         self._initial_site_timezone = str(getattr(settings, "site_timezone", "") or "Africa/Dar_es_Salaam")
         self.site_timezone.setEditText(self._initial_site_timezone)
         self.timezone_status = _label("Tariff day/night times and receipts use this timezone.")
-        body.addWidget(_label("Site timezone (IANA name)"))
-        body.addWidget(self.site_timezone)
-        body.addWidget(self.timezone_status)
+        form.addRow("Timezone (IANA name)", self.site_timezone)
+        form.addRow(self.timezone_status)
         # Which country's plates the lanes read. Drives plate validation and
         # the recognition country profile (no SMARTPARK_ALPR_COUNTRY needed).
         self.site_plate_country = QComboBox()
@@ -75,16 +162,23 @@ class _SetupPagesMixin:
         index = self.site_plate_country.findData(initial_country)
         self.site_plate_country.setCurrentIndex(index if index >= 0 else 0)
         self._initial_plate_country = self.site_plate_country.currentData()
-        body.addWidget(_label("Number plates on this site"))
-        body.addWidget(self.site_plate_country)
-        body.addWidget(_label("Required from Operator Workstations: TCP 8760. For WebRTC live video: TCP 8889 and UDP/TCP 8189. PostgreSQL remains local to the Site Server."))
-        body.addStretch()
+        form.addRow("Number plates", self.site_plate_country)
+        self.site_identity_authorized = QCheckBox(
+            "I am authorized to change this site's stored name, code, country or currency."
+        )
+        self.site_identity_authorized.setVisible(bool(self.current.configured))
+        form.addRow(self.site_identity_authorized)
+        self.site_status = _label(
+            "Reconfiguring keeps the values stored in the site database unless you change a field here."
+            if self.current.configured else ""
+        )
+        form.addRow(self.site_status)
         return page
 
     def _connection_page(self):
         page = _ValidationPage(self._test_connection)
         page.setTitle("Site Server connection")
-        page.setSubTitle("Processing Nodes and Operator Workstations must verify an existing Site Server before setup can finish.")
+        page.setSubTitle("Processing / Edge Nodes, Operator Workstations and Windows Payment Kiosks must verify an existing Site Server before setup can finish.")
         form = QFormLayout(page)
         configured_url = self.current.server_base_url or ""
         if self.current.role == EDGE_NODE and configured_url.lower().rstrip("/") in {
@@ -145,7 +239,7 @@ class _SetupPagesMixin:
     def _requirements_page(self):
         page = QWizardPage()
         page.setTitle("Processing requirements")
-        page.setSubTitle("These checks apply to the Site Server and Processing Node roles.")
+        page.setSubTitle("Checked on this computer now. Items marked NOT CHECKED are verified later, as stated.")
         body = QVBoxLayout(page)
         self.requirement_status = _label("Checking local runtime…")
         body.addWidget(self.requirement_status)
@@ -159,18 +253,20 @@ class _SetupPagesMixin:
         # this page is returned to __init__.
         self.database_page = page
         page.setTitle("Database")
-        page.setSubTitle("PostgreSQL is recommended for production. SQLite is automatic for testing and evaluation.")
+        page.setSubTitle(SITE_DATABASE_SUBTITLE)
         body = QVBoxLayout(page)
-        self.postgres_radio = QRadioButton("PostgreSQL — recommended for production")
-        self.sqlite_radio = QRadioButton("SQLite — testing / evaluation")
-        # A clean kit must be installable without an external database. An
-        # explicit SMARTPARK_DATABASE_URL=postgresql... still flows through
-        # default_database_config and selects PostgreSQL here.
-        use_postgres = self.current.database.engine == POSTGRESQL
+        self.postgres_radio = QRadioButton("PostgreSQL (production site database)")
+        self.sqlite_radio = QRadioButton("SQLite (development, demo or evaluation only)")
+        # A real site runs on PostgreSQL, so a fresh installation starts with
+        # PostgreSQL selected. SQLite is an explicit development/demo choice.
+        # A database already chosen for this computer (a saved deployment, a
+        # setup that was interrupted, or a legacy SQLite installation) is kept:
+        # reconfiguring a working site must not switch its database.
+        use_postgres = self.current.database.engine == POSTGRESQL or not self._database_already_chosen()
         self.postgres_radio.setChecked(use_postgres)
         self.sqlite_radio.setChecked(not use_postgres)
         body.addWidget(self.postgres_radio)
-        self.postgres_description = _label(f"Multi-user, reliable server database. {PRODUCT_NAME} expects an existing PostgreSQL installation; this package does not bundle PostgreSQL.")
+        self.postgres_description = _label(f"The site database every computer on the site shares. {PRODUCT_NAME} expects an existing PostgreSQL installation with a dedicated {PRODUCT_NAME} login; this package does not bundle PostgreSQL (see docs/database.md).")
         body.addWidget(self.postgres_description)
         links = QLabel(
             'Technician resources: '
@@ -180,10 +276,32 @@ class _SetupPagesMixin:
         links.setOpenExternalLinks(True)
         links.setWordWrap(True)
         body.addWidget(links)
-        self.database_network_hint = _label(f"Install PostgreSQL as a Windows service before testing. The Site Server owns this database. A Processing Node must point to the Site Server's PostgreSQL host; it must not use SQLite or create a local database.")
+        self.database_network_hint = _label(f"Install PostgreSQL as a Windows service before testing. The Site Server owns this database. A Processing / Edge Node must point to the Site Server's PostgreSQL host; it must not use SQLite or create a local database.")
         body.addWidget(self.database_network_hint)
+        # Site Server only: find PostgreSQL here and prepare the Zirp login
+        # and database with the administrator password, used once.
+        self.pg_assistant_box = QGroupBox("Prepare PostgreSQL on this computer")
+        assistant = QFormLayout(self.pg_assistant_box)
+        self.pg_detect_status = _label("Not detected yet.")
+        detect = QPushButton("Detect PostgreSQL")
+        detect.clicked.connect(self._detect_postgres)
+        assistant.addRow(detect, self.pg_detect_status)
+        self.pg_admin_user = QLineEdit("postgres")
+        self.pg_admin_password = QLineEdit()
+        self.pg_admin_password.setEchoMode(QLineEdit.EchoMode.Password)
+        assistant.addRow("Administrator login", self.pg_admin_user)
+        assistant.addRow("Administrator password", self.pg_admin_password)
+        assistant.addRow(_label(
+            "Used once to create the Zirp login and database below, then forgotten: it is not saved or logged. "
+            "Existing logins and databases are kept as they are; nothing is dropped or reset."
+        ))
+        provision = QPushButton("Create Zirp login and database")
+        provision.clicked.connect(self._provision_postgres)
+        self.pg_provision_status = _label("")
+        assistant.addRow(provision, self.pg_provision_status)
+        body.addWidget(self.pg_assistant_box)
         body.addWidget(self.sqlite_radio)
-        self.sqlite_description = _label(f"{PRODUCT_NAME} creates and migrates SQLite automatically. It is not recommended for a multi-workstation production installation.")
+        self.sqlite_description = _label(SQLITE_CONSEQUENCES)
         body.addWidget(self.sqlite_description)
         self.pg_form = QFormLayout()
         self.pg_host = QLineEdit(self.current.database.postgres_host)
@@ -195,7 +313,7 @@ class _SetupPagesMixin:
         for name, widget in (("Database server", self.pg_host), ("Port", self.pg_port), ("Database name", self.pg_name), ("Username", self.pg_user), ("Password", self.pg_password)):
             self.pg_form.addRow(name, widget)
         body.addLayout(self.pg_form)
-        self.sqlite_warning = QCheckBox("I understand that SQLite is a testing/evaluation database and is not recommended for a multi-workstation production site.")
+        self.sqlite_warning = QCheckBox(SQLITE_ACKNOWLEDGEMENT)
         self.sqlite_warning.setVisible(self.sqlite_radio.isChecked())
         body.addWidget(self.sqlite_warning)
         self.db_status = _label("Database not tested")
@@ -214,16 +332,18 @@ class _SetupPagesMixin:
         page.setTitle("Deployment role")
         page.setSubTitle("Choose the role for this computer.")
         body = QVBoxLayout(page)
-        self.server_radio = QRadioButton("Site Server")
-        self.node_radio = QRadioButton("Processing Node")
-        self.client_radio = QRadioButton("Operator Workstation")
+        self.server_radio = QRadioButton(role_profile("COMBINED").label)
+        self.node_radio = QRadioButton(role_profile("EDGE").label)
+        self.client_radio = QRadioButton(f'{role_profile("OPERATOR").label} / {role_profile("KIOSK").label}')
         self.server_radio.setChecked(self.current.role == SITE_SERVER)
         self.node_radio.setChecked(self.current.role == EDGE_NODE)
         self.client_radio.setChecked(self.current.role == OPERATOR_CLIENT)
         for radio, description in (
-            (self.server_radio, f"Runs the central {PRODUCT_NAME} API, database, cameras, recognition, MediaMTX, gates and backups."),
-            (self.node_radio, "Runs local cameras, MediaMTX and recognition for one assigned gate against the shared PostgreSQL database. It starts fail-closed until a gate is assigned."),
-            (self.client_radio, "Runs the desktop UI only. It connects to an existing Site Server and owns no database, camera SDK or gate process."),
+            (self.server_radio, role_profile("COMBINED").responsibility
+             + " The installer decided whether cameras run here (Site Server or Site Server (software only))."),
+            (self.node_radio, role_profile("EDGE").responsibility + " It starts fail-closed until a gate is assigned."),
+            (self.client_radio, role_profile("OPERATOR").responsibility
+             + " A Windows Payment Kiosk uses this role too, set up by the installer to run full screen."),
         ):
             group = QGroupBox()
             layout = QVBoxLayout(group)

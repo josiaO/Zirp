@@ -35,6 +35,90 @@ STATION_STANDARD = ""
 STATION_KIOSK = "KIOSK"
 STATIONS = (STATION_STANDARD, STATION_KIOSK)
 
+# Where a role's production database lives. The policy is about fresh
+# installations: a saved deployment.json keeps the engine it already names.
+DATABASE_LOCAL_POSTGRESQL = "LOCAL_POSTGRESQL"            # this PC hosts the site database
+DATABASE_SITE_SERVER_POSTGRESQL = "SITE_SERVER_POSTGRESQL"  # joins the Site Server's database
+DATABASE_NONE = "NONE"                                     # no local production database
+
+
+@dataclass(frozen=True)
+class RoleProfile:
+    """One installer role: its stable keys, its label and what it is for.
+
+    ``key`` is the value the installer, zirpctl and ``HKLM\\SOFTWARE\\Zirp\\Role``
+    use. ``deployment_role``/``station`` are what deployment.json stores. Those
+    identifiers are persisted on live sites and must not change; only the
+    human-facing ``label`` and ``responsibility`` are presentation.
+    """
+
+    key: str
+    label: str
+    deployment_role: str
+    station: str
+    cameras: bool
+    database: str
+    responsibility: str
+
+
+ROLE_PROFILES: tuple[RoleProfile, ...] = (
+    RoleProfile(
+        "COMBINED", "Site Server", SITE_SERVER, STATION_STANDARD, True, DATABASE_LOCAL_POSTGRESQL,
+        "The central computer of the site, also wired to cameras and barriers: site database "
+        "(PostgreSQL), API, web portal, backups, camera SDK host, video and plate recognition.",
+    ),
+    RoleProfile(
+        "SERVER", "Site Server (software only)", SITE_SERVER, STATION_STANDARD, False, DATABASE_LOCAL_POSTGRESQL,
+        "The central computer of the site without cameras: site database (PostgreSQL), API, web portal "
+        "and backups. Cameras and barriers are on Processing / Edge Nodes.",
+    ),
+    RoleProfile(
+        "EDGE", "Processing / Edge Node", EDGE_NODE, STATION_STANDARD, True, DATABASE_SITE_SERVER_POSTGRESQL,
+        "A lane computer wired to cameras and barriers: video, plate recognition and the camera SDK host "
+        "for its assigned gate. It uses the Site Server's PostgreSQL database and has no database of its own.",
+    ),
+    RoleProfile(
+        "OPERATOR", "Operator Workstation", OPERATOR_CLIENT, STATION_STANDARD, False, DATABASE_NONE,
+        "A cashier or supervisor desk: the Zirp desktop application only. It connects to the Site Server "
+        "and keeps no local production database.",
+    ),
+    RoleProfile(
+        "KIOSK", "Windows Payment Kiosk", OPERATOR_CLIENT, STATION_KIOSK, False, DATABASE_NONE,
+        "A driver-facing pay station running Windows: the Zirp kiosk screen, full screen under a dedicated "
+        "Windows account. It connects to the Site Server and keeps no local production database. "
+        "This is not the Android cash kiosk app, which is a separate application installed on the kiosk device.",
+    ),
+)
+
+
+def role_profile(key: str) -> RoleProfile:
+    wanted = str(key or "").strip().upper()
+    for profile in ROLE_PROFILES:
+        if profile.key == wanted:
+            return profile
+    raise ValueError(f"Unknown installer role: {key}")
+
+
+def deployment_role_label(role: str, station: str = STATION_STANDARD) -> str:
+    """Human label for a saved deployment role (Site Server covers both variants)."""
+    role = str(role or "").upper()
+    if role == SITE_SERVER:
+        return "Site Server"
+    for profile in ROLE_PROFILES:
+        if profile.deployment_role == role and profile.station == (station or STATION_STANDARD):
+            return profile.label
+    return role
+
+
+def database_policy(role: str) -> str:
+    """Where a deployment role's production database lives."""
+    role = str(role or "").upper()
+    if role == SITE_SERVER:
+        return DATABASE_LOCAL_POSTGRESQL
+    if role == EDGE_NODE:
+        return DATABASE_SITE_SERVER_POSTGRESQL
+    return DATABASE_NONE
+
 
 def config_path() -> Path:
     return settings.data_dir / "deployment.json"
@@ -78,6 +162,10 @@ class DeploymentConfig:
     configured_at: str = ""
     database: DatabaseConfig = field(default_factory=default_database_config)
     station: str = STATION_STANDARD
+    # The site LAN adapter the technician picked in the wizard. Informational:
+    # the API still binds 0.0.0.0; this records which address other PCs use.
+    lan_interface: str = ""
+    lan_address: str = ""
 
     @property
     def is_kiosk(self) -> bool:
@@ -128,6 +216,14 @@ def _from_mapping(data: dict) -> DeploymentConfig:
     state = str(data.get("state") or (CONFIGURED if configured else UNCONFIGURED)).upper()
     if state not in {UNCONFIGURED, CONFIGURING, CONFIGURED, RECOVERY_REQUIRED}:
         raise ValueError(f"Unsupported deployment state: {state}")
+    database = database_config_from_mapping(data.get("database"))
+    if role == EDGE_NODE and database.is_sqlite and state in {CONFIGURED, CONFIGURING}:
+        # An Edge Node never runs on a local SQLite file: that would split the
+        # site's parking data. A file that says so (or names no database at
+        # all, which used to default to SQLite) is sent back to the wizard
+        # with its role kept, instead of starting on a private database.
+        state = RECOVERY_REQUIRED
+        configured = False
     return DeploymentConfig(
         config_version=int(data.get("config_version") or CONFIG_VERSION),
         configured=configured and state == CONFIGURED,
@@ -147,8 +243,10 @@ def _from_mapping(data: dict) -> DeploymentConfig:
         node_credential_ref=str(data.get("node_credential_ref") or ""),
         machine_name=str(data.get("machine_name") or socket.gethostname()),
         configured_at=str(data.get("configured_at") or ""),
-        database=database_config_from_mapping(data.get("database")),
+        database=database,
         station=_station(data.get("station"), role),
+        lan_interface=str(data.get("lan_interface") or ""),
+        lan_address=str(data.get("lan_address") or ""),
     )
 
 
@@ -213,6 +311,11 @@ def save_deployment_config(config: DeploymentConfig | dict, *, state: str | None
     next_state = str(state or resolved.state or (CONFIGURED if resolved.configured else UNCONFIGURED)).upper()
     if next_state not in {UNCONFIGURED, CONFIGURING, CONFIGURED, RECOVERY_REQUIRED}:
         raise ValueError(f"Unsupported deployment state: {next_state}")
+    if resolved.role == EDGE_NODE and resolved.database.is_sqlite and next_state in {CONFIGURED, CONFIGURING}:
+        raise ValueError(
+            "A Processing / Edge Node must use the Site Server's PostgreSQL database; "
+            "a local SQLite database is not allowed on an Edge Node."
+        )
     resolved = DeploymentConfig(
         **{
             **asdict(resolved),

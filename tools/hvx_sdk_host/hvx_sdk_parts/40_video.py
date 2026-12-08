@@ -649,13 +649,18 @@ class _HVXVideoMixin:
             with self._lock:
                 active = handle in self._video_handles
                 retrying = handle in getattr(self, "_video_retry_handles", set())
-                retry_at = float(getattr(self, "_video_retry_at", {}).get(handle, 0.0) or 0.0)
+                # Its own name: this used to reload ``retry_at`` on every pass,
+                # resetting the decoder-restart holdoff below to 0, so a stalled
+                # camera got "Restarting empty video decoder" every ~80 ms
+                # (83 times in 9 s) instead of once per 30 s, until the host
+                # force-disconnected it.
+                video_retry_at = float(getattr(self, "_video_retry_at", {}).get(handle, 0.0) or 0.0)
                 if not active and not retrying:
                     break
                 current_stream = self._video_streams.get(handle)
             if not active and retrying:
-                if started < retry_at:
-                    time.sleep(min(0.25, retry_at - started))
+                if started < video_retry_at:
+                    time.sleep(min(0.25, video_retry_at - started))
                     continue
                 try:
                     result = self.start_video(handle, current_stream)

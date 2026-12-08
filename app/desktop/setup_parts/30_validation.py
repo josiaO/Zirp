@@ -17,6 +17,10 @@ def _wizard_engine(url: str):
     return create_engine(url, **kwargs)
 
 
+SITE_IDENTITY_KEYS = {"name", "site_code", "country", "currency"}
+SITE_CODE_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
+
+
 class _SetupValidationMixin:
     def _test_connection(self) -> bool:
         url = self.server_url.text().strip().rstrip("/")
@@ -51,10 +55,22 @@ class _SetupValidationMixin:
             if self.current.paired_site_id and self.server_identity.get("site_id", self.server_identity.get("server_id")) != self.current.paired_site_id:
                 raise RuntimeError("Site identity changed. Verify the selected Site Server before pairing.")
             if not self._validate_node_credentials():
-                self.test_status.setText("Server found, but the Processing Node account is not ready")
+                self.test_status.setText("Server found, but the Edge Node account is not ready")
                 self.test_status.setStyleSheet("color:#a33a2b")
                 return False
-            self.test_status.setText(f"Server found PASS · API PASS · identity VERIFIED · {self.server_identity.get('site_name') or PRODUCT_NAME}")
+            status = f"Server found PASS · API PASS · identity VERIFIED · {self.server_identity.get('site_name') or PRODUCT_NAME}"
+            if self.node_radio.isChecked():
+                # Informational here; the database page runs the full test.
+                from app.network_discovery import check_tcp
+
+                try:
+                    pg_port = int(self.pg_port.text().strip() or 5432)
+                except ValueError:
+                    pg_port = 5432
+                pg_host = self.pg_host.text().strip() or server_host
+                probe = check_tcp(pg_host, pg_port)
+                status += f"\nPostgreSQL {pg_host}:{pg_port}: {probe['status']} - {probe['detail']}"
+            self.test_status.setText(status)
             self.test_status.setStyleSheet("color:#147a4b")
             return True
         except Exception as exc:
@@ -129,7 +145,7 @@ class _SetupValidationMixin:
         try:
             config = self._database_config()
             if config.is_sqlite and not self.sqlite_warning.isChecked():
-                self.db_status.setText("Acknowledge the SQLite testing/evaluation warning before continuing.")
+                self.db_status.setText("SQLite is for development, demo or evaluation only. Tick the acknowledgement to use it, or choose PostgreSQL.")
                 return False
             self.db_result = preflight(
                 config,
@@ -158,6 +174,7 @@ class _SetupValidationMixin:
 
     def _database_role_changed(self):
         node = self.node_radio.isChecked()
+        self.pg_assistant_box.setVisible(not node)
         self.sqlite_radio.setVisible(not node)
         self.sqlite_description.setVisible(not node)
         self.sqlite_warning.setVisible(False if node else self.sqlite_radio.isChecked())
@@ -166,7 +183,7 @@ class _SetupValidationMixin:
             self.postgres_radio.setChecked(True)
             self.postgres_radio.setEnabled(False)
             self.database_page.setTitle("Shared Site Server database")
-            self.database_page.setSubTitle("A Processing Node joins the existing Site Server PostgreSQL database. It cannot use SQLite or initialize a local site database.")
+            self.database_page.setSubTitle("A Processing / Edge Node joins the Site Server's PostgreSQL database. It cannot use SQLite or create a local site database.")
             self.database_network_hint.setText(
                 "Enter the PostgreSQL host used by the Site Server, usually the same LAN address as the Site Server connection. "
                 "The Site Server HTTP port and PostgreSQL port are separate: PostgreSQL must listen on the LAN address, allow this node in pg_hba.conf, and allow TCP 5432 through Windows Firewall."
@@ -182,8 +199,8 @@ class _SetupValidationMixin:
         else:
             self.postgres_radio.setEnabled(True)
             self.database_page.setTitle("Database")
-            self.database_page.setSubTitle("PostgreSQL is recommended for production. SQLite is automatic for testing and evaluation.")
-            self.database_network_hint.setText("PostgreSQL is local to the Site Server. Processing Nodes require PostgreSQL LAN listening and Windows Firewall access on TCP 5432; 127.0.0.1 only works on this computer.")
+            self.database_page.setSubTitle(SITE_DATABASE_SUBTITLE)
+            self.database_network_hint.setText("PostgreSQL runs on the Site Server. Processing / Edge Nodes require PostgreSQL LAN listening and Windows Firewall access on TCP 5432; 127.0.0.1 only works on this computer.")
         self._database_mode_changed(self.sqlite_radio.isChecked())
 
     def _create_admin(self, db_config: DatabaseConfig) -> bool:
@@ -236,47 +253,142 @@ class _SetupValidationMixin:
         self.timezone_status.setText(f"Tariff day/night times and receipts use {name}.")
         return True
 
-    def _save_site_timezone(self, db_config: DatabaseConfig) -> None:
-        """Store the chosen timezone in the site policy of the selected DB.
+    # Site fields: (policy key, widget value, value the picker started with).
+    def _site_choices(self) -> list[tuple[str, str, str]]:
+        rows = [
+            ("name", self.site_name.text().strip(), getattr(self, "_initial_site_name", "")),
+            ("site_code", self.site_code.text().strip().upper(), getattr(self, "_initial_site_code", "")),
+            ("country", str(self.site_country.currentData() or ""), getattr(self, "_initial_site_country", "")),
+            ("currency", self.site_currency.currentText().strip().upper(), getattr(self, "_initial_site_currency", "")),
+            ("language", str(self.site_language.currentData() or ""), getattr(self, "_initial_site_language", "")),
+            ("timezone", self.site_timezone.currentText().strip(), self._initial_site_timezone),
+            ("plate_validation", str(self.site_plate_country.currentData() or ""), getattr(self, "_initial_plate_country", "")),
+        ]
+        return rows
 
-        On a re-run over an existing database a stored timezone is kept unless
-        the technician changed the picker.
+    def _stored_site_values(self, db_config: DatabaseConfig) -> dict:
+        """The site policy row as stored, or {} for a new/empty database. Read-only."""
+        from sqlalchemy import inspect, select
+
+        from app.database_config import database_url
+        from app.models import SiteSetting
+
+        engine = _wizard_engine(database_url(db_config, password=(self.pg_password.text() or None) if not db_config.is_sqlite else None))
+        try:
+            if "site_settings" not in inspect(engine).get_table_names():
+                return {}
+            from sqlalchemy.orm import Session
+
+            with Session(engine) as db:
+                row = db.scalar(select(SiteSetting).where(SiteSetting.key == "site"))
+                return dict(row.value) if row is not None and isinstance(row.value, dict) else {}
+        finally:
+            engine.dispose()
+
+    def _site_changes(self, stored: dict) -> tuple[dict, list[str]]:
+        """What Apply writes, and which stored identity values it would replace.
+
+        A stored value is kept unless the technician changed that field in this
+        run. An empty field never clears a stored value.
         """
-        from sqlalchemy import create_engine
+        changes: dict = {}
+        replaced: list[str] = []
+        for key, chosen, initial in self._site_choices():
+            if not chosen:
+                continue
+            current = stored.get(key)
+            if current not in (None, "") and chosen == initial:
+                continue  # untouched picker: keep what the site saved
+            if current == chosen:
+                continue
+            changes[key] = chosen
+            if key in SITE_IDENTITY_KEYS and current not in (None, ""):
+                replaced.append(f"{key}: {current} -> {chosen}")
+        if "currency" in changes:
+            changes["currency_precision"] = 0 if changes["currency"] in ZERO_DECIMAL_CURRENCIES else 2
+        return changes, replaced
+
+    def _site_identity_conflicts(self, db_config: DatabaseConfig) -> list[str]:
+        _changes, replaced = self._site_changes(self._stored_site_values(db_config))
+        return replaced
+
+    def _save_site_timezone(self, db_config: DatabaseConfig) -> dict:
+        """Store the site page in the site policy of the selected database.
+
+        Returns the effective policy. Name kept for older callers; it now saves
+        every site field, not only the timezone.
+        """
         from sqlalchemy.orm import Session
 
         from app.database_config import database_url
         from app.models import SiteSetting
-        from app.services.site_policy import save_site_policy
+        from app.services.site_policy import save_site_policy, site_policy
 
-        chosen = self.site_timezone.currentText().strip()
-        country_box = getattr(self, "site_plate_country", None)
-        country = str(country_box.currentData() or "") if country_box is not None else ""
         engine = _wizard_engine(database_url(db_config, password=self.pg_password.text() or None))
         try:
             with Session(engine) as db:
                 row = db.get(SiteSetting, "site")
-                value = row.value if row is not None and isinstance(row.value, dict) else {}
-                changes = {}
-                if not (value.get("timezone") and chosen == self._initial_site_timezone):
-                    changes["timezone"] = chosen
-                # Same rule for the plate country: keep what the site saved
-                # unless the technician changed the picker.
-                if country and not (value.get("plate_validation") and country == getattr(self, "_initial_plate_country", None)):
-                    changes["plate_validation"] = country
+                stored = row.value if row is not None and isinstance(row.value, dict) else {}
+                changes, replaced = self._site_changes(stored)
+                if replaced and not self.site_identity_authorized.isChecked():
+                    # Checked before anything was written; kept here as a guard.
+                    raise PermissionError("Changing the stored site identity needs authorization: " + "; ".join(replaced))
                 if changes:
-                    save_site_policy(db, changes)
+                    return save_site_policy(db, changes)
+                return site_policy(db)
         finally:
             engine.dispose()
+
+    def _site_country_changed(self, *_):
+        """On a new site, suggest the country's currency and timezone."""
+        if self._database_already_chosen():
+            return
+        code = self.site_country.currentData()
+        for country, _label_text, currency, zone in SITE_COUNTRIES:
+            if country == code:
+                if self.site_currency.currentText().strip().upper() == self._initial_site_currency:
+                    self.site_currency.setEditText(currency)
+                    self._initial_site_currency = currency
+                if self.site_timezone.currentText().strip() == self._initial_site_timezone:
+                    self.site_timezone.setEditText(zone)
+                    self._initial_site_timezone = zone
+                if country in {"TZ", "KE", "ZA", "AE"}:
+                    index = self.site_plate_country.findData(country)
+                    if index >= 0 and self.site_plate_country.currentData() == self._initial_plate_country:
+                        self.site_plate_country.setCurrentIndex(index)
+                        self._initial_plate_country = country
+
+    def _validate_site_page(self) -> bool:
+        name = self.site_name.text().strip()
+        code = self.site_code.text().strip().upper()
+        currency = self.site_currency.currentText().strip().upper()
+        if not name:
+            self.site_status.setText("Enter the site name.")
+            return False
+        if not code and not self.current.configured:
+            self.site_status.setText("Enter a site code, unique among your sites (for example DAR-01).")
+            return False
+        if code and not SITE_CODE_PATTERN.match(code):
+            self.site_status.setText("Site code: 2 to 32 letters, digits or dashes, starting with a letter or digit.")
+            return False
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            self.site_status.setText("Currency must be a three-letter ISO code such as TZS or USD.")
+            return False
+        if not self._validate_timezone():
+            self.site_status.setText(self.timezone_status.text())
+            return False
+        self.site_code.setText(code)
+        self.site_status.setText("Site details validated.")
+        return True
 
     def _validate_database_page(self) -> bool:
         """Validate the local Site Server DB or the shared node DB."""
         if self.node_radio.isChecked() and self.sqlite_radio.isChecked():
-            self.db_status.setText("A Processing Node must connect to the existing Site Server PostgreSQL database. SQLite is disabled for nodes.")
+            self.db_status.setText("A Processing / Edge Node must connect to the Site Server's PostgreSQL database. SQLite is not available on Edge Nodes.")
             return False
         if self.sqlite_radio.isChecked():
             if not self.sqlite_warning.isChecked():
-                self.db_status.setText("Acknowledge the SQLite testing/evaluation warning before continuing.")
+                self.db_status.setText("SQLite is for development, demo or evaluation only. Tick the acknowledgement to use it, or choose PostgreSQL.")
                 return False
             return self._test_database()
 
@@ -300,7 +412,7 @@ class _SetupValidationMixin:
     def _database_config(self) -> DatabaseConfig:
         if self.sqlite_radio.isChecked():
             if self.node_radio.isChecked():
-                raise ValueError("A Processing Node must use the existing Site Server PostgreSQL database; SQLite is not supported for nodes")
+                raise ValueError("A Processing / Edge Node must use the Site Server's PostgreSQL database; SQLite is not available on Edge Nodes")
             return DatabaseConfig(engine=SQLITE, sqlite_path=str(self.current.database.sqlite_file()))
         try:
             port = int(self.pg_port.text().strip() or "5432")
@@ -326,11 +438,14 @@ class _SetupValidationMixin:
 
     def _database_mode_changed(self, checked: bool):
         if self.node_radio.isChecked() and checked:
+            # Auto-exclusive radio buttons ignore setChecked(False); select
+            # PostgreSQL instead, which clears SQLite.
             self.sqlite_radio.blockSignals(True)
-            self.sqlite_radio.setChecked(False)
+            self.postgres_radio.setChecked(True)
             self.sqlite_radio.blockSignals(False)
             checked = False
         self.sqlite_warning.setVisible(bool(checked))
+        self.pg_assistant_box.setEnabled(not checked)
         for widget in (self.pg_host, self.pg_port, self.pg_name, self.pg_user, self.pg_password):
             widget.setEnabled(not checked)
 
@@ -341,6 +456,23 @@ class _SetupValidationMixin:
             lines.append(f"{row.get('name')}: {'PASS' if row.get('ok') else 'FAIL'}")
         if result.get("error"):
             lines.append(str(result["error"]))
+        if result.get("remediation"):
+            lines.append(f"What to do: {result['remediation']}")
+        for warning in result.get("warnings") or []:
+            lines.append(f"Warning: {warning}")
+        migration = result.get("migration") or {}
+        if result.get("ok") and migration:
+            if not migration.get("revision"):
+                lines.append("Schema: empty database; Apply creates the Zirp tables.")
+            elif migration.get("up_to_date"):
+                lines.append("Schema: existing Zirp database, already current; Apply keeps all its data.")
+            else:
+                lines.append(
+                    f"Schema: existing Zirp database at {migration.get('revision')}, newer is {migration.get('head')}. "
+                    "Apply takes a full backup first, then upgrades it. Nothing is dropped."
+                )
+        if result.get("backup"):
+            lines.append(f"Backup: {result['backup']}")
         if result.get("technical"):
             lines.append(f"Technical: {result['technical']}")
         return "\n".join(lines)
@@ -354,8 +486,8 @@ class _SetupValidationMixin:
         # into a node installation failure.
         if self.node_radio.isChecked():
             self.admin_status.setText(
-                "Processing Nodes do not create an administrator. "
-                "Sign in after setup with the existing Site Server or Processing Node account."
+                "Processing / Edge Nodes do not create an administrator. "
+                "Sign in after setup with the existing Site Server or Edge Node account."
             )
             return True
         if self.current.configured:
@@ -378,4 +510,141 @@ class _SetupValidationMixin:
             self.admin_status.setText("Administrator password and confirmation do not match.")
             return False
         self.admin_status.setText("Administrator details validated.")
+        return True
+
+
+class _SetupAssistantMixin:
+    """Network adapter choice and the PostgreSQL assistant (Site Server)."""
+
+    # ---------------------------------------------------------- network
+    def _load_adapters(self):
+        from app.network_discovery import list_adapters, preferred_adapter
+
+        self.adapters = list_adapters()
+        self.lan_adapter.blockSignals(True)
+        self.lan_adapter.clear()
+        for adapter in self.adapters:
+            marker = "" if adapter.suitable else "  [not usable]"
+            self.lan_adapter.addItem(adapter.summary() + marker, adapter.ipv4)
+        self.lan_adapter.blockSignals(False)
+        chosen = preferred_adapter(self.adapters, getattr(self.current, "lan_address", ""))
+        if chosen is not None:
+            self.lan_adapter.setCurrentIndex(self.adapters.index(chosen))
+        self._lan_adapter_changed()
+
+    def _selected_adapter(self):
+        index = self.lan_adapter.currentIndex()
+        adapters = getattr(self, "adapters", []) or []
+        return adapters[index] if 0 <= index < len(adapters) else None
+
+    def _lan_adapter_changed(self, *_):
+        from app.network_discovery import required_ports
+
+        adapter = self._selected_adapter()
+        if adapter is None:
+            self.lan_adapter_status.setText("No network adapter with an IPv4 address was found. Connect this computer to the site LAN.")
+        else:
+            lines = [f"Problem: {issue}" for issue in adapter.issues]
+            lines += [f"Warning: {warning}" for warning in adapter.warnings]
+            if not lines:
+                lines.append("Suitable for the site LAN.")
+            if adapter.ipv4 and adapter.suitable:
+                lines.append(
+                    f"Operator Workstations, kiosks and Edge Nodes will use http://{adapter.ipv4}:{int(settings.api_port)}"
+                )
+            self.lan_adapter_status.setText("\n".join(lines))
+        cameras = str(os.environ.get("SMARTPARK_INSTALLER_ROLE") or "").upper() != "SERVER"
+        rules = required_ports(SITE_SERVER, cameras=cameras, api_port=int(settings.api_port),
+                               pg_port=int(self.pg_port.text() or 5432) if hasattr(self, "pg_port") else 5432)
+        self.ports_label.setText(
+            "Ports other computers need on this Site Server (the installer adds the Windows Firewall rules for Zirp; "
+            "allow PostgreSQL only from the site subnet):\n"
+            + "\n".join(f"  {r.protocol} {r.port}: {r.purpose}" for r in rules)
+        )
+
+    def _validate_network_page(self) -> bool:
+        adapter = self._selected_adapter()
+        if adapter is not None and not adapter.suitable:
+            self.lan_adapter_status.setText(
+                "This adapter cannot serve the site LAN: " + "; ".join(adapter.issues) + ". Choose another adapter."
+            )
+            return False
+        return True
+
+    # -------------------------------------------------------- PostgreSQL
+    def _detect_postgres(self):
+        from app.postgres_assistant import TESTED_MAJOR_VERSIONS, detect_installations, version_assessment
+
+        try:
+            found = detect_installations()
+        except Exception as exc:  # detection is advisory
+            log.warning("PostgreSQL detection failed: %s", exc)
+            found = []
+        self.pg_installations = found
+        tested = ", ".join(str(v) for v in TESTED_MAJOR_VERSIONS)
+        if not found:
+            self.pg_detect_status.setText(
+                f"No PostgreSQL found on this computer. Install PostgreSQL {tested} for Windows (the installer from "
+                "postgresql.org) as a Windows service, keep its superuser password, then click Detect again. "
+                f"{PRODUCT_NAME} does not install PostgreSQL."
+            )
+            return found
+        lines = []
+        for item in found:
+            assessment = version_assessment(item.major)
+            lines.append(f"{item.summary()}: {assessment['status']} - {assessment['detail']}")
+            if item.service_status and item.service_status != "RUNNING":
+                lines.append(f"  The service {item.service} is {item.service_status.lower()}: start it in services.msc.")
+            lines += [f"  {note}" for note in item.notes]
+        running = [i for i in found if i.service_status == "RUNNING"]
+        if len(running) == 1 and self.pg_host.text().strip().lower() in {"", "localhost", "127.0.0.1", "::1"}:
+            self.pg_port.setText(str(running[0].port))
+        if len(found) > 1:
+            lines.append("Several PostgreSQL installations: check that the port above belongs to the one you want.")
+        self.pg_detect_status.setText("\n".join(lines))
+        return found
+
+    def _provision_postgres(self) -> bool:
+        from app.database_config import is_this_computer
+        from app.postgres_assistant import provision
+
+        try:
+            config = self._database_config()
+            if config.is_sqlite:
+                raise ValueError("Choose PostgreSQL first.")
+            if not is_this_computer(config.postgres_host):
+                raise ValueError(
+                    "The Zirp login and database are prepared on the Site Server itself. Run this wizard there, "
+                    "or enter the details of an existing login."
+                )
+            app_password = self.pg_password.text()
+            if app_password and not app_password.isascii():
+                raise ValueError("Use only ASCII characters in the Zirp login password.")
+            adapter = self._selected_adapter() if hasattr(self, "lan_adapter") else None
+            result = provision(
+                config,
+                admin_username=self.pg_admin_user.text().strip(),
+                admin_password=self.pg_admin_password.text(),
+                app_password=app_password,
+                lan_subnet=adapter.subnet if adapter is not None else "",
+            )
+        except Exception as exc:
+            # psycopg messages do not contain the password; never echo inputs.
+            self.pg_provision_status.setText(f"Not done: {str(exc)[:400]}")
+            self.pg_provision_status.setStyleSheet("color:#a33a2b")
+            return False
+        finally:
+            self.pg_admin_password.clear()
+        if result.generated_password:
+            self.pg_password.setText(result.generated_password)
+            QMessageBox.information(
+                self,
+                "Zirp database login created",
+                f"Login: {config.postgres_username}\nPassword: {result.generated_password}\n\n"
+                "Store this password in the site's password manager now. Edge Nodes need it to join this "
+                "database. On this computer it is saved encrypted when you finish setup; it is not shown again.",
+            )
+        self.pg_provision_status.setText(result.report())
+        self.pg_provision_status.setStyleSheet("")
+        self._test_database()
         return True

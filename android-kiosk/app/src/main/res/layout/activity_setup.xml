@@ -61,6 +61,13 @@
             <CheckBox android:id="@+id/showPhotos" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/show_photos" />
         </LinearLayout>
 
+        <!-- One tap: this kiosk's own hardware. -->
+        <LinearLayout style="@style/SetupCard">
+            <TextView style="@style/SetupHeading" android:text="@string/kiosk_hardware_title" />
+            <TextView style="@style/SetupLabel" android:text="@string/kiosk_hardware_hint" />
+            <Button android:id="@+id/useKioskHardware" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/use_kiosk_hardware" />
+        </LinearLayout>
+
         <!-- 3. Note reader -->
         <LinearLayout style="@style/SetupCard">
             <TextView style="@style/SetupHeading" android:text="@string/reader_title" />
@@ -108,11 +115,14 @@
             <TextView style="@style/SetupHeading" android:text="@string/scanner_title" />
             <Spinner android:id="@+id/scannerType" android:layout_width="match_parent" android:layout_height="wrap_content" android:entries="@array/scanner_types" />
             <LinearLayout android:id="@+id/scannerFields" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
-                <TextView style="@style/SetupLabel" android:text="@string/scanner_port" />
+                <TextView android:id="@+id/scannerPortLabel" style="@style/SetupLabel" android:text="@string/scanner_port" />
                 <EditText android:id="@+id/scannerPort" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="textNoSuggestions" />
-                <TextView style="@style/SetupLabel" android:text="@string/scanner_baud" />
-                <EditText android:id="@+id/scannerBaud" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="number" />
+                <LinearLayout android:id="@+id/scannerBaudRow" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                    <TextView style="@style/SetupLabel" android:text="@string/scanner_baud" />
+                    <EditText android:id="@+id/scannerBaud" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="number" />
+                </LinearLayout>
             </LinearLayout>
+            <Button android:id="@+id/hardwareCheck" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/hardware_check" />
             <TextView style="@style/SetupLabel" android:text="@string/camera_facing" />
             <RadioGroup android:id="@+id/cameraFacing" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
                 <RadioButton android:id="@+id/cameraFront" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/camera_front" />

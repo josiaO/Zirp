@@ -24,16 +24,30 @@ class _SetupNavigationMixin:
     def initializePage(self, page_id):
         super().initializePage(page_id)
         if page_id == self.requirements_id:
-            self.requirement_status.setText("64-bit Python runtime: PASS\nNetwork adapter: PASS\nLocal API port 8760: checked when service starts\nSite Server connection: required on the next page\nPostgreSQL: shared Site Server database\nHVX/MediaMTX/FastALPR: conditional on configured hardware")
+            # Report what was measured. Anything verified later says so.
+            from app.install_checks import format_checks, local_requirements
+
+            self.requirement_checks = local_requirements(
+                api_port=int(settings.api_port),
+                data_dir=settings.data_dir,
+                edge_node=self.node_radio.isChecked(),
+            )
+            self.requirement_status.setText(format_checks(self.requirement_checks))
+        elif page_id == self.network_id and not getattr(self, "adapters", None):
+            self._load_adapters()
+        elif page_id == self.database_id and not self.node_radio.isChecked() and not getattr(self, "pg_installations", None):
+            self._detect_postgres()
         elif page_id == self.review_id:
-            role = "Operator Workstation" if self.client_radio.isChecked() else "Processing Node" if self.node_radio.isChecked() else "Site Server"
+            role = self.client_radio.text() if self.client_radio.isChecked() else self.node_radio.text() if self.node_radio.isChecked() else self.server_radio.text()
             if self.client_radio.isChecked():
                 self.summary.setText(f"Role: {role}\nServer: {self.server_url.text().strip()}\n\nThe server identity will be paired after a successful connection test. No local database or server service will be started.")
             elif self.node_radio.isChecked():
                 self.summary.setText(f"Role: {role}\nDatabase: PostgreSQL\nAPI binding: 0.0.0.0:{int(settings.api_port)}\n\nThe node starts with no camera ownership. After login, assign this PC to its gate in Live Gates. Camera and recognition access is derived from that persisted gate assignment.")
             else:
-                engine = "PostgreSQL" if self.postgres_radio.isChecked() else "SQLite (testing/evaluation)"
-                self.summary.setText(f"Role: {role}\nSite: {self.site_name.text().strip() or settings.site_name}\nTimezone: {self.site_timezone.currentText().strip()}\nDatabase: {engine}\nAPI binding: 0.0.0.0:{int(settings.api_port)}\n\nApply will initialize/migrate the database and create the administrator transactionally.")
+                engine = "PostgreSQL" if self.postgres_radio.isChecked() else "SQLite (development / demo / evaluation only, not a production site)"
+                adapter = self._selected_adapter()
+                lan = f"{adapter.name} ({adapter.ipv4})" if adapter is not None else "not selected"
+                self.summary.setText(f"Role: {role}\nSite: {self.site_name.text().strip() or settings.site_name} ({self.site_code.text().strip().upper() or 'code kept'}), {self.site_country.currentText()}\nCurrency: {self.site_currency.currentText().strip().upper()}  Timezone: {self.site_timezone.currentText().strip()}\nDatabase: {engine}\nSite LAN adapter: {lan}\nAPI binding: 0.0.0.0:{int(settings.api_port)}\n\nApply backs up an existing database before upgrading it, initializes/migrates the schema and creates the administrator transactionally.")
 
     def _validate_node_credentials(self) -> bool:
         if not self.node_radio.isChecked():
@@ -66,7 +80,7 @@ class _SetupNavigationMixin:
             return self.database_id
         if self.node_radio.isChecked() and self.currentId() == self.database_id:
             return self.review_id
-        if self.client_radio.isChecked() and self.currentId() in {self.requirements_id, self.network_id, self.database_id, self.admin_id}:
+        if self.client_radio.isChecked() and self.currentId() in {self.requirements_id, self.network_id, self.site_page_id, self.database_id, self.admin_id}:
             return self.review_id
         return super().nextId()
 
@@ -96,9 +110,9 @@ class _SetupNavigationMixin:
         try:
             if self.node_radio.isChecked() and not self._test_connection():
                 if not self._validate_node_credentials():
-                    QMessageBox.warning(self, "Processing Node account not ready", self.node_credentials_status.text())
+                    QMessageBox.warning(self, "Edge Node account not ready", self.node_credentials_status.text())
                 else:
-                    QMessageBox.warning(self, "Site Server unavailable", "Connect to the existing Site Server before configuring this Processing Node.")
+                    QMessageBox.warning(self, "Site Server unavailable", "Connect to the existing Site Server before configuring this Processing / Edge Node.")
                 return
             if not self._validate_database_page():
                 QMessageBox.warning(self, "Database not ready", self.db_status.text())
@@ -110,8 +124,8 @@ class _SetupNavigationMixin:
             if not self.node_radio.isChecked() and not self._validate_admin_page():
                 QMessageBox.warning(self, "Administrator not ready", self.admin_status.text())
                 return
-            if not self.node_radio.isChecked() and not self._validate_timezone():
-                QMessageBox.warning(self, "Timezone not valid", self.timezone_status.text())
+            if not self.node_radio.isChecked() and not self._validate_site_page():
+                QMessageBox.warning(self, "Site details not valid", self.site_status.text())
                 return
             candidate = {
                 "role": EDGE_NODE if self.node_radio.isChecked() else SITE_SERVER,
@@ -121,10 +135,44 @@ class _SetupNavigationMixin:
                 "site_name": (self.server_identity.get("site_name") or self.site_name.text().strip() or settings.site_name) if self.node_radio.isChecked() else self.site_name.text().strip() or settings.site_name,
                 "database": db_config,
             }
+            if not self.node_radio.isChecked():
+                adapter = self._selected_adapter()
+                candidate["lan_interface"] = adapter.name if adapter is not None else self.current.lan_interface
+                candidate["lan_address"] = adapter.ipv4 if adapter is not None else self.current.lan_address
             if self.node_radio.isChecked():
                 candidate["paired_site_id"] = str(self.server_identity.get("site_id") or self.server_identity.get("server_id") or "")
                 candidate["paired_server_id"] = str(self.server_identity.get("server_installation_id") or self.server_identity.get("installation_id") or "")
                 candidate["node_username"] = self.node_username.text().strip()
+            if not self.node_radio.isChecked():
+                # Read-only: would Apply replace a stored site identity?
+                try:
+                    replaced = self._site_identity_conflicts(db_config)
+                except Exception as exc:  # the save step re-checks
+                    log.warning("Could not read the stored site identity: %s", str(exc)[:200])
+                    replaced = []
+                if replaced and not self.site_identity_authorized.isChecked():
+                    self.site_identity_authorized.setVisible(True)
+                    QMessageBox.warning(
+                        self, "Site identity would change",
+                        "This database already belongs to a site. Applying would change:\n  "
+                        + "\n  ".join(replaced)
+                        + "\n\nNothing was changed. Go back to the Site page and either restore these values or tick "
+                        "the authorization box.",
+                    )
+                    return
+            if not self.node_radio.isChecked():
+                # An existing database that Apply will upgrade is backed up
+                # first. No backup, no upgrade: setup stops with nothing changed.
+                # A failed backup changes nothing, so it must not mark a
+                # working deployment RECOVERY_REQUIRED like later failures do.
+                try:
+                    backup = self._backup_before_upgrade(db_config)
+                except Exception as exc:
+                    log.warning("Pre-setup database backup failed: %s", str(exc)[:300])
+                    QMessageBox.critical(self, "Backup failed", str(exc))
+                    return
+                if backup:
+                    self.db_result["backup"] = str(backup)
             # Publish the selected database before any schema/admin work so a
             # crash can be resumed as recovery-required, but can never start
             # the API against an implicit database selected by app.db import.
@@ -142,7 +190,9 @@ class _SetupNavigationMixin:
                 created_admin = False
             else:
                 created_admin = self._create_admin(db_config)
-                self._save_site_timezone(db_config)
+                policy = self._save_site_timezone(db_config)
+                if isinstance(policy, dict) and policy.get("name"):
+                    candidate["site_name"] = str(policy["name"])
                 if not created_admin:
                     self.admin_status.setText(
                         "An administrator already exists in this database; existing users and passwords were preserved."
@@ -193,6 +243,39 @@ class _SetupNavigationMixin:
             QMessageBox.critical(self, "Setup failed", str(exc))
             return
         super().accept()
+
+    def _backup_before_upgrade(self, db_config: DatabaseConfig):
+        """Back up a database that holds data and is about to be migrated.
+
+        Returns the backup path, or None when there is nothing to protect
+        (empty database, or schema already current). Raises when a needed
+        backup could not be written.
+        """
+        from sqlalchemy import inspect
+
+        from app.database_config import database_url
+        from app.postgres_assistant import backup_before_migration
+
+        migration = (self.db_result or {}).get("migration") or {}
+        if migration.get("up_to_date"):
+            return None
+        engine = _wizard_engine(database_url(db_config, password=(self.pg_password.text() or None) if not db_config.is_sqlite else None))
+        try:
+            # The SQLite preflight's own scratch table is not site data.
+            if not [t for t in inspect(engine).get_table_names() if not t.startswith("_smartpark")]:
+                return None
+            try:
+                path = backup_before_migration(engine, settings.data_dir / "backups" / "pre-setup")
+            except Exception as exc:
+                raise RuntimeError(
+                    "The existing database must be backed up before it is upgraded, and the backup failed, so "
+                    f"nothing was changed. {exc}\nOn a PostgreSQL site, check that pg_dump from the PostgreSQL "
+                    "installation is present (or set SMARTPARK_PG_DUMP to its path) and run setup again."
+                ) from exc
+            log.info("Pre-setup database backup written to %s", path)
+            return path
+        finally:
+            engine.dispose()
 
     @staticmethod
     def _default_node_username() -> str:

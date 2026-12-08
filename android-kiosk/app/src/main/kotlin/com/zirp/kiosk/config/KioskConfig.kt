@@ -29,7 +29,10 @@ enum class PrinterType {
     FILE,
     /** ESC/POS over a board UART (/dev/tty…, root) or a USB serial adapter (usb:VVVV[:PPPP]). */
     SERIAL,
-    /** A USB printer (USB printer class): most USB thermal printers. Address: blank, or VVVV[:PPPP]. */
+    /**
+     * A USB printer: printer class, a printer with its own USB interface, or one behind a USB
+     * serial chip (then at [KioskConfig.printerBaud]). Address: blank (find it), or VVVV[:PPPP].
+     */
     USB,
     /** A network printer, raw TCP (port 9100 unless given). Address: host[:port]. */
     NETWORK,
@@ -38,6 +41,11 @@ enum class PrinterType {
 enum class ScannerType {
     /** A USB or built-in scanner that types like a keyboard (HID). */
     KEYBOARD,
+    /**
+     * A USB scanner the app reads itself (HID-POS, the scanner's own protocol, or keyboard
+     * reports): what the original kiosk app does with its VGuang head. Port: blank or VVVV:PPPP.
+     */
+    USB,
     /** A scanner in serial mode: usb, usb:VVVV[:PPPP] or /dev/tty…. */
     SERIAL,
     /** The kiosk's own camera reads the QR. */
@@ -71,7 +79,7 @@ data class KioskConfig(
     val receiptHeader: String = "",
     val receiptFooter: String = "",
     val scanner: ScannerType = ScannerType.KEYBOARD,
-    /** Serial scanner: "usb" or a /dev/tty path. */
+    /** Serial scanner: "usb", usb:VVVV[:PPPP] or a /dev/tty path. USB scanner: blank or VVVV[:PPPP]. */
     val scannerPort: String = "",
     val scannerBaud: Int = 9600,
     /** Camera used for the QR and for help photos: "front" or "back". */
@@ -117,6 +125,23 @@ data class KioskConfig(
         ).joinToString(", ")
 
     fun lines(text: String): List<String> = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+    /**
+     * The payment kiosk's own hardware in one step, as the original kiosk app drives it:
+     * the ITL note reader on its USB (FTDI) cable, the receipt printer on USB (found by its
+     * make, half cut, 58 mm paper) and the VGuang QR head read directly over USB. Ports are
+     * left blank so each device is found by itself. Server, texts and voice are untouched.
+     */
+    fun withKioskHardware(): KioskConfig = copy(
+        validator = if (usage == UsageMode.CASH) ValidatorType.ESSP else validator,
+        validatorPort = "usb",
+        printer = PrinterType.USB,
+        printerPort = "",
+        paperWidth = 32,
+        printerCut = "PARTIAL",
+        scanner = ScannerType.USB,
+        scannerPort = "",
+    )
 }
 
 /**

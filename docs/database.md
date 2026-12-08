@@ -5,30 +5,108 @@ visits, payments, barrier commands, cameras, users and settings. Every PC on
 the site talks to that one database over the LAN, and nothing important lives
 only on a lane PC.
 
-SQLite is supported for development and single-PC demos. Don't use it for a
-real site.
+| Role | Database |
+|---|---|
+| Site Server, Site Server (software only) | PostgreSQL on this PC (selected by default) |
+| Processing / Edge Node | The Site Server's PostgreSQL database over the LAN |
+| Operator Workstation, Windows Payment Kiosk | None: they talk to the Site Server's API |
+
+SQLite is only for development, demos and evaluation on one PC. The setup
+wizard offers it on a Site Server as an explicit choice, explains what you
+give up (no other computer can join, no Edge Nodes, no move to PostgreSQL
+without a manual migration) and asks you to confirm. It is never chosen for
+you when PostgreSQL is missing or unreachable: the wizard tells you what to
+fix instead. An Edge Node cannot use SQLite at all; if its saved settings ever
+name SQLite, Zirp refuses to start its services and reopens the setup wizard.
+
+An existing installation keeps the database it was set up with. Reconfiguring
+or updating never switches the engine.
 
 ## Setting up PostgreSQL
 
-Zirp doesn't install PostgreSQL. Install it on the Site Server first (we run
-PostgreSQL 18 from the official Windows installer), then create a database and
-a login for Zirp:
+Zirp doesn't install PostgreSQL. Install it on the Site Server first, from the
+official Windows installer on postgresql.org, as a Windows service, and keep
+the `postgres` superuser password it asks for.
+
+| PostgreSQL | Status |
+|---|---|
+| 18 | Tested with Zirp on site |
+| 14 to 17 | Accepted; the wizard warns that it is not field-tested |
+| 13 or older | Refused: upgrade PostgreSQL first |
+
+Then open Zirp. On the **Database** page of the setup wizard (Site Server):
+
+1. **Detect PostgreSQL** lists the PostgreSQL installations on this PC, their
+   version, Windows service state, port and `listen_addresses`. It runs by
+   itself when the page opens.
+2. Enter the database name and the Zirp login name (lowercase, for example
+   `zirp`), and the **administrator** login (`postgres`) and its password.
+3. **Create Zirp login and database** connects once as the administrator and:
+   - creates the login without superuser, database-creation or role-creation
+     rights, unless it already exists;
+   - creates the database owned by that login, and stops other logins
+     connecting to it, unless it already exists;
+   - on PostgreSQL 14 only, grants the login `CREATE` on schema `public`.
+
+   An existing login keeps its password and an existing database keeps its
+   owner and permissions: nothing is dropped, reset or altered. If you leave
+   the Zirp password empty, a random one is generated and shown **once**:
+   store it in the site's password manager, because Edge Nodes need it. The
+   administrator password is used for that one connection and is not saved
+   or logged.
+4. **Test Database** checks the connection, the version, the privileges and
+   the schema state, and says what Apply will do.
+
+You can also prepare PostgreSQL by hand and only fill in the fields:
 
 ```sql
-CREATE ROLE smartpark LOGIN PASSWORD 'choose-a-strong-password';
-CREATE DATABASE smartpark OWNER smartpark;
+CREATE ROLE zirp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD 'choose-a-strong-password';
+CREATE DATABASE zirp OWNER zirp;
+REVOKE CONNECT, TEMPORARY ON DATABASE zirp FROM PUBLIC;
 ```
 
-Edge Nodes and workstations connect over the LAN, so allow the Site Server's
-subnet in `pg_hba.conf`, for example:
+The wizard refuses the `postgres` login for Zirp itself, and warns when the
+login you enter is a superuser.
 
-```
-host  smartpark  smartpark  192.168.1.0/24  scram-sha-256
-```
+### Letting Edge Nodes connect
 
-Then run the Zirp setup wizard (it opens on first start). It asks for host,
-port, database and user, tests the connection, and stores the password
-encrypted with Windows DPAPI, never in a plain settings file.
+Edge Nodes use the Site Server's database over the LAN. Zirp never edits
+`postgresql.conf`, `pg_hba.conf` or the firewall's on/off state; after
+creating the login, the wizard reads the server's live settings and says what
+is missing. On the Site Server:
+
+- `postgresql.conf`: `listen_addresses` must include the Site Server's LAN
+  address (or `'*'`). Restart the PostgreSQL service after changing it.
+- `pg_hba.conf`: allow only the site subnet, never `0.0.0.0/0`:
+
+  ```
+  host  zirp  zirp  <site-subnet>/24  scram-sha-256
+  ```
+
+  then reload (`SELECT pg_reload_conf();`).
+- Windows Firewall: allow inbound TCP 5432 from the site subnet only.
+
+When an Edge Node can't connect, its wizard tells you which of these it is:
+
+| What the wizard says | Cause |
+|---|---|
+| No answer (timed out) | Site Server off, wrong address, firewall or routing |
+| Answered but nothing accepts connections | PostgreSQL stopped, or `listen_addresses` is local only |
+| `pg_hba.conf` has no rule | Add the `host` line above for this node's address or subnet |
+| Login rejected | Wrong password for the Zirp login |
+| Database does not exist | Wrong database name, or it was never created on the Site Server |
+
+### Existing databases
+
+Pointing the wizard at a database that already holds Zirp data keeps that
+data. If its schema is older than this version, **Apply first writes a full
+backup** to `C:\ProgramData\SmartParkEdgeackups\pre-setup` (with `pg_dump`
+from the PostgreSQL installation) and only then upgrades it. If the backup
+can't be written, setup stops and nothing changes, including the saved
+configuration.
+
+The wizard stores the Zirp password encrypted with Windows DPAPI, never in a
+plain settings file.
 
 ## Schema updates (migrations)
 

@@ -15,17 +15,27 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-def test_fresh_site_server_defaults_to_sqlite_without_external_database(qapp):
+def test_fresh_site_server_defaults_to_postgresql(qapp):
     wizard = SetupWizard(DeploymentConfig())
 
-    assert wizard.sqlite_radio.isChecked()
-    assert not wizard.postgres_radio.isChecked()
+    assert wizard.postgres_radio.isChecked()
+    assert not wizard.sqlite_radio.isChecked()
+    assert wizard._database_config().engine == "POSTGRESQL"
+    # No password and no stored secret: refused before any connection attempt.
     assert wizard._validate_database_page() is False
-    assert "sqlite" in wizard.db_status.text().lower()
+    assert "password" in wizard.db_status.text().lower()
+
+
+def test_sqlite_needs_an_explicit_choice_and_acknowledgement(qapp):
+    wizard = SetupWizard(DeploymentConfig())
+
+    wizard.sqlite_radio.setChecked(True)
+    assert wizard._validate_database_page() is False
+    assert "development, demo or evaluation" in wizard.db_status.text().lower()
 
     wizard.sqlite_warning.setChecked(True)
-    # The default is now the self-contained path; actual preflight is covered
-    # separately because this test's process may not own the real data folder.
+    # Actual SQLite preflight is covered separately because this test's
+    # process may not own the real data folder.
     assert wizard._database_config().is_sqlite
 
 

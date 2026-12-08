@@ -37,7 +37,8 @@ from app.desktop.presentation import configure_table, label_for, page_viewport, 
 from app.desktop.shell import DesktopShell
 
 from app.desktop.common import (Worker, run_task, show_status, _stop_thread, action_label, available_screen, fit_window_to_screen,
-                     is_technician, deployment_kind, source_label, money_label, method_label)
+                     is_technician, deployment_kind, source_label, money_label, method_label,
+                     worker_running, wait_worker)
 
 from app.branding import PRODUCT_NAME, PRODUCT_TAGLINE
 

@@ -31,6 +31,9 @@ import com.zirp.kiosk.hal.vendor.essp.EsspCrypto
 import com.zirp.kiosk.hal.vendor.printer.EscPosPrinter
 import com.zirp.kiosk.hal.vendor.printer.PrinterOptions
 import com.zirp.kiosk.hal.vendor.scanner.SerialQrScanner
+import com.zirp.kiosk.hal.vendor.scanner.UsbQrScanner
+import com.zirp.kiosk.hal.vendor.serial.UsbAccess
+import com.zirp.kiosk.hal.vendor.serial.UsbIds
 import com.zirp.kiosk.hal.vendor.serial.LineSettings
 import com.zirp.kiosk.hal.vendor.serial.NetworkTransport
 import com.zirp.kiosk.hal.vendor.serial.RootSerialPort
@@ -117,7 +120,7 @@ class KioskRuntime(
     val api: KioskApi,
     /** Non-null with the simulated note reader: the screen shows buttons that play the driver. */
     val simulated: SimulatedValidator?,
-    /** A serial scanner, if configured; keyboard and camera scanners are read by the activity instead. */
+    /** A serial or USB scanner, if configured; keyboard and camera scanners are read by the activity instead. */
     val scanner: QrScanner?,
     private val closeables: List<AutoCloseable>,
 ) : AutoCloseable {
@@ -132,9 +135,7 @@ class KioskRuntime(
             val api = HttpKioskApi(config.serverUrl, config.deviceId, credential, HttpKioskApi.clientFor(config.serverUrl, config.serverPin))
             val opened = mutableListOf<AutoCloseable>()
             try {
-                val scanner = if (config.scanner != ScannerType.SERIAL || config.scannerPort.isBlank()) null else {
-                    SerialQrScanner(Hardware.openPort(context, config.scannerPort, LineSettings(config.scannerBaud), forValidator = false), log).also { opened += it }
-                }
+                val scanner = Hardware.openScanner(context, config)?.also { opened += it }
                 var simulated: SimulatedValidator? = null
                 val validator: CashValidator = when {
                     config.usage == UsageMode.CHECK_ONLY || config.validator == ValidatorType.NONE -> NoNoteReader
@@ -160,7 +161,6 @@ class KioskRuntime(
 /** Opens the devices setup names. Also used by setup's Test print. */
 object Hardware {
     private val log: (String) -> Unit = { Log.i(TAG, it) }
-    private const val FTDI_VENDOR_ID = 0x0403
 
     fun printerOptions(config: KioskConfig) = PrinterOptions(
         width = config.paperWidth.coerceIn(16, 64),
@@ -178,18 +178,98 @@ object Hardware {
         return when (config.printer) {
             PrinterType.NONE -> NoPrinter
             PrinterType.FILE -> SimulatedPrinter(File(context.filesDir, "printed-receipts.txt"))
+            // Both open on first print (a printer switched on after the kiosk still works) and find
+            // the speed the printer really listens at, whatever setup says.
             PrinterType.SERIAL -> {
                 require(address.isNotEmpty()) { "Printer port is empty: a /dev/tty path or usb:VVVV:PPPP" }
-                EscPosPrinter(openPort(context, address, LineSettings(config.printerBaud), forValidator = false), log, options)
+                EscPosPrinter(LazyTransport { withBaud(openPort(context, address, LineSettings(config.printerBaud), forValidator = false), config) }, log, options)
             }
             PrinterType.NETWORK -> EscPosPrinter(NetworkTransport.parse(address), log, options)
-            // Opened on first print, so a printer switched on after the kiosk still works.
-            PrinterType.USB -> EscPosPrinter(LazyTransport {
-                val ids = address.removePrefix("usb:").split(':').filter { it.isNotBlank() }.map { it.toInt(16) }
-                UsbPrinterTransport.open(context, ids.getOrNull(0), ids.getOrNull(1))
-            }, log, options)
+            PrinterType.USB -> {
+                val ids = UsbIds.parse(address)
+                EscPosPrinter(LazyTransport { openUsbPrinter(context, config, ids) }, log, options)
+            }
         }
     }
+
+    /**
+     * A named USB printer, or, with the port blank, the first USB device that answers a printer
+     * status request (so a scanner's serial chip is never taken for the printer). When none
+     * answers, the best guess as before: printers that never reply still print.
+     */
+    private fun openUsbPrinter(context: Context, config: KioskConfig, ids: UsbIds): SerialTransport {
+        val settings = LineSettings(config.printerBaud)
+        if (!ids.auto) return withBaud(UsbPrinterTransport.open(context, ids, settings, log, avoid = scannerIds(config)), config)
+        val devices = UsbPrinterTransport.candidates(context, avoid = scannerIds(config))
+        if (devices.isEmpty()) throw java.io.IOException("no USB printer found. Is it on and plugged in? List USB devices shows what Android sees")
+        var fallback: SerialTransport? = null
+        var fallbackName = ""
+        var failure: Exception? = null
+        for (device in devices) {
+            val t = try {
+                UsbPrinterTransport.open(context, device, settings, log)
+            } catch (e: Exception) {
+                failure = failure ?: e
+                continue
+            }
+            val baud = runCatching { EscPosPrinter.findBaud(t, config.printerBaud, log) }.getOrNull()
+            if (baud != null) {
+                fallback?.close()
+                printerAnswer = answer(baud, config) + " (${UsbAccess.short(device)})"
+                return t
+            }
+            if (fallback == null) { fallback = t; fallbackName = UsbAccess.short(device) } else t.close()
+        }
+        fallback ?: throw (failure ?: java.io.IOException("no USB printer could be opened"))
+        printerAnswer = "no USB device answered like a printer; printing to $fallbackName, the best guess. " +
+            "If nothing prints, type the printer's VVVV:PPPP from List USB devices"
+        return fallback
+    }
+
+    private fun answer(found: Int?, config: KioskConfig) = when (found) {
+        null -> "the printer did not answer a status request (a printer without status replies, or not the printer's port)"
+        config.printerBaud -> "the printer answered at $found baud"
+        else -> "the printer answered at $found baud, not ${config.printerBaud}: set Baud to $found in setup"
+    }
+
+    /** What the last printer opened answered: shown by setup's Test print. */
+    @Volatile var printerAnswer: String = ""
+        private set
+
+    /** Finds the printer's real speed on a port that has one (the found speed is used until the port closes). */
+    private fun withBaud(transport: SerialTransport, config: KioskConfig): SerialTransport {
+        val found = runCatching { EscPosPrinter.findBaud(transport, config.printerBaud, log) }.getOrNull()
+        printerAnswer = answer(found, config)
+        return transport
+    }
+
+    /**
+     * The serial or USB scanner setup names, or null when the screen reads it (keyboard,
+     * camera) or there is none. Never throws: the scanner opens when it can, so a missing
+     * scanner does not stop the kiosk taking cash.
+     */
+    fun openScanner(context: Context, config: KioskConfig, raw: ((ByteArray, Int) -> Unit)? = null): AutoCloseableScanner? = when (config.scanner) {
+        ScannerType.SERIAL -> if (config.scannerPort.isBlank()) null else {
+            val settings = LineSettings(config.scannerBaud)
+            SerialQrScanner({ openPort(context, config.scannerPort, settings, forValidator = false) }, log, raw, baud = config.scannerBaud).let(::AutoCloseableScanner)
+        }
+        ScannerType.USB -> UsbQrScanner(
+            context, UsbIds.parse(config.scannerPort), avoid = printerIds(config), log = log, raw = raw, baud = config.scannerBaud,
+            avoidDevice = { usbPrinterDevice(context, config) },
+        ).let(::AutoCloseableScanner)
+        else -> null
+    }
+
+    /** The device a USB printer set to "find it" would use, so the scanner never takes it. */
+    private fun usbPrinterDevice(context: Context, config: KioskConfig): String? =
+        if (config.printer != PrinterType.USB) null
+        else runCatching { UsbPrinterTransport.find(context, UsbIds.parse(config.printerPort)).deviceName }.getOrNull()
+
+    private fun printerIds(config: KioskConfig) =
+        if (config.printer == PrinterType.USB) runCatching { UsbIds.parse(config.printerPort) }.getOrNull()?.takeIf { !it.auto } else null
+
+    private fun scannerIds(config: KioskConfig) =
+        if (config.scanner == ScannerType.USB) runCatching { UsbIds.parse(config.scannerPort) }.getOrNull()?.takeIf { !it.auto } else null
 
     /**
      * "usb" (the note reader: its FTDI chip; a scanner: any other USB serial device),
@@ -198,12 +278,25 @@ object Hardware {
     fun openPort(context: Context, port: String, settings: LineSettings, forValidator: Boolean): SerialTransport {
         val spec = port.trim()
         if (!spec.startsWith("usb", ignoreCase = true)) return RootSerialPort(spec, settings, log)
-        val ids = spec.split(':').drop(1).filter { it.isNotBlank() }.map { it.toInt(16) }
+        val ids = UsbIds.parse(spec)
         return when {
-            ids.isNotEmpty() -> UsbSerialTransport.open(context, settings, vendorId = ids[0], productId = ids.getOrNull(1))
-            forValidator -> UsbSerialTransport.open(context, settings, vendorId = FTDI_VENDOR_ID)
-            else -> UsbSerialTransport.open(context, settings, excludeVendorId = FTDI_VENDOR_ID)
+            !ids.auto -> UsbSerialTransport.open(context, settings, vendorId = ids.vendorId, productId = ids.productId)
+            forValidator -> UsbSerialTransport.open(context, settings, vendorId = UsbAccess.FTDI_VENDOR_ID)
+            else -> UsbSerialTransport.open(context, settings, excludeVendorId = UsbAccess.FTDI_VENDOR_ID)
         }
+    }
+}
+
+/** A scanner the runtime owns and closes; [state] says what it is doing, for setup and the hardware check. */
+class AutoCloseableScanner(private val inner: QrScanner) : QrScanner by inner, AutoCloseable {
+    val state: String get() = when (inner) {
+        is UsbQrScanner -> inner.state
+        is SerialQrScanner -> inner.state
+        else -> "running"
+    }
+
+    override fun close() {
+        (inner as? java.io.Closeable)?.close()
     }
 }
 
@@ -227,6 +320,7 @@ private class LazyTransport(private val open: () -> SerialTransport) : SerialTra
 
     override fun read(buffer: ByteArray, timeoutMillis: Int): Int = runCatching { get().read(buffer, timeoutMillis) }.getOrDefault(0)
     override fun drain() { runCatching { get().drain() } }
+    override fun setBaud(baud: Int): Boolean = runCatching { get().setBaud(baud) }.getOrDefault(false)
 
     @Synchronized
     override fun close() {

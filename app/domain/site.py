@@ -10,6 +10,10 @@ DEFAULT_SITE_ID = 1
 DEFAULT_SITE_POLICY: dict[str, Any] = {
     "site_id": DEFAULT_SITE_ID,
     "name": "Parking Site",
+    # Short code unique among the operator's sites, and the ISO country of
+    # operation. Empty until set in the setup wizard or Settings.
+    "site_code": "",
+    "country": "",
     "timezone": "UTC",
     "locale": "en",
     "language": "en",

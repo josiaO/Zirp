@@ -6,11 +6,11 @@ MediaMTX and the web portal. You don't need Python, Node or Git on the site PC,
 and you don't need internet during installation. It installs the compiled program, not its source code.
 
 **Download:** grab the latest installer from the
-[Releases page](https://github.com/josiaO/ParkSystem/releases). Each release
+[Releases page](https://github.com/josiaO/Zirp/releases). Each release
 also has a `.sha256` file so you can check the download is intact:
 
 ```powershell
-Get-FileHash .\Zirp-Setup-1.0.0-rc4.exe -Algorithm SHA256
+Get-FileHash .\Zirp-Setup-<version>.exe -Algorithm SHA256
 ```
 
 The hash should match the one in the `.sha256` file and in the release notes.
@@ -25,9 +25,9 @@ The hash should match the one in the `.sha256` file and in the release notes.
 |---|---|
 | Windows 10 (1809 or later) or Windows 11, 64-bit | The installer refuses older systems. |
 | An administrator account | Zirp installs per machine and registers Windows services. |
-| PostgreSQL on the Site Server | The site database (we run PostgreSQL 18). Zirp doesn't install PostgreSQL for you; see [database.md](database.md). |
+| PostgreSQL on the Site Server | The site database (tested: PostgreSQL 18). Zirp doesn't install PostgreSQL, but its setup wizard finds it and creates the Zirp login and database; see [database.md](database.md). |
 | 2 GB free disk at least | Photos and database backups grow over time; plan for more. |
-| A fixed LAN IP for the Site Server | Every other PC, camera and kiosk talks to it. |
+| A fixed LAN IP for the Site Server | Every other PC, camera and kiosk talks to it. Use a static address or a DHCP reservation; see [Network](#network). |
 
 Everything runs on the local network. Internet is only needed for mobile-money
 payments (ClickPesa) and optional cloud backups, and even without it gates,
@@ -35,15 +35,29 @@ kiosks, cash and exits keep working.
 
 ## Pick a role
 
-The installer asks what this computer does on the site:
+The installer asks what this computer does on the site. The same names are
+used in the installer, the setup wizard and these guides:
 
-| Role in the installer | What it runs | Use it for |
-|---|---|---|
-| **Site Server with cameras and gates** | Site Service, media, recognition, camera SDK host, portal | A small site where one PC does everything |
-| **Site Server only** | Site Service, portal | The central server when lanes have their own Edge Nodes |
-| **Edge Node** | Site Service, media, recognition, camera SDK host | A lane PC wired to cameras and barriers |
-| **Operator Workstation** | Desktop app only | Cashier and supervisor desks |
-| **Payment Kiosk** | Full-screen kiosk app | The driver-facing pay station |
+| Role | What it runs | Database | Use it for |
+|---|---|---|---|
+| **Site Server** | Site Service, portal, backups, plus media, recognition and camera SDK host | Hosts the site's PostgreSQL database | A small site where one PC does everything |
+| **Site Server (software only)** | Site Service, portal, backups | Hosts the site's PostgreSQL database | The central server when lanes have their own Edge Nodes |
+| **Processing / Edge Node** | Site Service, media, recognition, camera SDK host for its gate | Uses the Site Server's PostgreSQL database; none of its own | A lane PC wired to cameras and barriers |
+| **Operator Workstation** | Desktop app only | None on this PC | Cashier and supervisor desks |
+| **Windows Payment Kiosk** | Full-screen kiosk screen | None on this PC | A driver-facing pay station that runs Windows |
+
+The setup wizard shows Site Server for both Site Server roles (the installer
+already decided whether cameras run on it) and one entry for Operator
+Workstations and Windows Payment Kiosks, which connect to the Site Server the
+same way.
+
+The **Android cash kiosk** is a different product: an Android app for the
+cash kiosk device, built from `android-kiosk/` and installed on that device.
+The Windows installer does not install it. See [kiosk-install.md](kiosk-install.md).
+
+A Site Server or Edge Node never silently falls back to a local SQLite file.
+SQLite exists only as an explicit development, demo or evaluation choice on a
+single Site Server; see [database.md](database.md).
 
 For a kiosk, the installer asks which Windows account runs it. Use a dedicated
 standard (non-admin) account that signs in automatically. Zirp starts full
@@ -53,16 +67,80 @@ For roles with cameras, you also choose how the 32-bit camera SDK host runs:
 as a Windows service (works with nobody signed in) or when a user signs in. Use
 the service option only once the camera model has been tested that way on site.
 
+## Network
+
+The setup wizard lists this PC's network adapters with their address, subnet,
+gateway and whether DHCP assigned the address, and asks which one is on the
+site LAN. It refuses disconnected, loopback and self-assigned (169.254.x.x)
+adapters, and warns about DHCP addresses, virtual or VPN adapters and public
+addresses. It never changes adapter, address, gateway or DNS settings; no
+site address is built into Zirp.
+
+Ports between the computers:
+
+| On | Port | Used by |
+|---|---|---|
+| Site Server | TCP 8760 | Every Zirp computer (API) |
+| Site Server | TCP 5432 | Edge Nodes (PostgreSQL), site subnet only |
+| Site Server | TCP 3000 | Web portal in a browser |
+| Site Server, Edge Node with cameras | TCP 8889, UDP/TCP 8189 | Live video to workstations |
+| Edge Node | TCP 8760 | The Site Server (node API) |
+
+The installer adds Windows Firewall rules for Zirp's own ports, open to the
+local subnet only. PostgreSQL's rule is yours to add, also limited to the site
+subnet ([database.md](database.md)).
+
 ## First install
 
 1. Run the installer as administrator.
 2. Pick the role (see above) and click through.
-3. The installer copies the files, registers the services and waits until
-   Zirp answers its health check. The first start creates the database
-   tables, so give it a minute or two.
+3. The installer copies the files and registers the services. On a first
+   installation the services stay stopped until setup is finished (there is
+   no database connection yet); on an update it waits until Zirp answers its
+   health check and switches back if it doesn't.
 4. Open **Zirp** from the Start menu. On a fresh site the setup wizard walks
-   you through the database connection, the server network address and the
-   first administrator account.
+   you through the site LAN adapter, the site details (name, site code,
+   country, currency, timezone), the database connection and the first
+   administrator account.
+
+If setup is interrupted (power cut, window closed), open Zirp again: the
+wizard says the previous setup did not finish and resumes safely. Existing
+site data and administrators are never deleted, and a database that already
+holds data is backed up to `backups\pre-setup` before it is upgraded.
+
+Changing the name, site code, country or currency of a site that already has
+them needs the **I am authorized to change this site's identity** box; without
+it setup stops before writing anything.
+
+## Deployment report: is it really working?
+
+After every successful installation or update, and whenever you run
+
+```powershell
+& "C:\Program Files\Zirpin\zirpctl.ps1" report
+```
+
+Zirp writes `C:\ProgramData\SmartParkEdge\logs\install\deployment-report-latest.md`
+(and a `.json` copy, plus a dated pair). It checks only what applies to this
+computer's role and gives one overall result:
+
+| Result | Meaning |
+|---|---|
+| Installation Failed | Program files or services are missing, or the last installation was interrupted. Run the installer again or roll back. |
+| Configuration Incomplete | Installed, but setup is not finished or something it needs does not answer (database, Site Server, a stopped service). Each failed check says what to do. |
+| Installation Successful | Installed, configured and connected, but not yet **proven** in daily operation. |
+| Operationally Verified | Also proven by recorded operation: on a Site Server every gate is in production with barrier commands accepted in the last 7 days and every camera has read plates; on an Operator Workstation the paired Site Server answers and is the right one. |
+
+Hardware is listed per device as Not configured, Configured, Connected,
+Tested, Operational or Error, from what Zirp has recorded (camera contact
+and plate reads, verified barrier control, accepted barrier commands). A
+device is never "Operational" just because it is set up. Receipt printers,
+QR scanners, RFID readers and cash devices are checked on the kiosk or
+workstation they are attached to; a Windows Payment Kiosk therefore stops at
+Installation Successful. Mobile money shows Simulated, Incomplete,
+Configured or Live enabled; only a real payment and its callback prove it.
+
+The report never contains passwords, API keys or other credentials.
 
 ## Updating or repairing
 
@@ -88,7 +166,7 @@ Your settings, database, photos and payment keys live in
 ### Silent install for IT
 
 ```powershell
-.\Zirp-Setup-1.0.0-rc4.exe /VERYSILENT /ROLE=OPERATOR
+.\Zirp-Setup-<version>.exe /VERYSILENT /ROLE=OPERATOR
 ```
 
 Add `/RECONFIGURE=1` to show the role pages again on an update.
@@ -115,7 +193,10 @@ C:\ProgramData\SmartParkEdge\
     config\zirp.env         site settings (ClickPesa keys, camera options, ...)
     config\portal.env       portal settings
     backups\pre-upgrade\    database dump taken before every update
+    backups\pre-setup\      database dump taken before setup upgrades an existing database
+    deployment.json         this computer's role and database connection
     logs\                   service logs, install logs
+    logs\install\           zirpctl logs, history.jsonl, deployment reports
 ```
 
 ## Rolling back
@@ -134,7 +215,35 @@ before the update (this throws away visits and payments recorded since):
 & "C:\Program Files\Zirp\bin\zirpctl.ps1" rollback -RestoreDatabase
 ```
 
+If an installation was interrupted part-way (the deployment report and
+`zirpctl status` say so), running the same installer again repairs it, and a
+healthy rollback also clears the warning.
+
 More `zirpctl` commands are in [operations.md](operations.md).
+
+## Troubleshooting installation
+
+Start with the deployment report (`zirpctl report`, see above): every failed
+check names the cause and the fix. The files behind it:
+
+| File | What it holds |
+|---|---|
+| `logs\install\last-error.txt` | The error the installer showed |
+| `logs\install\zirpctl-<time>-<command>.log` | Everything one zirpctl run did |
+| `logs\install\history.jsonl` | Activations, failures, rollbacks, interrupted installs |
+| `logs\install\deployment-report-latest.md` | The latest deployment report |
+| `logs\services\<service>*.log` | Why a service stopped |
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| Installer says the activation failed and it switched back | The new version did not pass its health check | Read the Site Service error in the message and `logs\services`; the previous version is running, nothing was lost. |
+| "An earlier activation ... did not finish" | Power cut or the installer was closed mid-way | Run the same installer again; it repairs the activation. |
+| Wizard: PostgreSQL not found | PostgreSQL is not installed on this PC, or its service is stopped | Install PostgreSQL (18 tested) or start `postgresql-x64-<version>`; see [database.md](database.md). |
+| Wizard: password authentication failed / no pg_hba entry | Wrong login, or PostgreSQL does not allow this computer | The wizard's "What to do" text says which; [database.md](database.md) has the failure table. |
+| Edge Node: Site Server not reachable / timed out | Firewall on the Site Server, wrong address, or the Site Server is off | Check the [port table](#network) and that the Site Server has a fixed address. |
+| Wizard refuses the network adapter | Disconnected, self-assigned (169.254.x.x) or loopback | Connect the LAN cable or fix the address, then Refresh. |
+| Report: "Site LAN address ... is no longer on this computer" | DHCP gave the Site Server a new address | Create a DHCP reservation or set a static address; rerun setup. |
+| Report: Installation Successful, not Operationally Verified | Hardware not proven yet | Expected until gates are in production, cameras have read plates and barriers have been opened by Zirp. The report lists each device's state. |
 
 ## Uninstalling
 

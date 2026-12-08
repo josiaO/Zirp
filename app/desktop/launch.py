@@ -90,6 +90,7 @@ def _apply_installed_role() -> None:
     if not isinstance(data, dict):
         return
     for key, env in (("deployment_role", "SMARTPARK_ROLE_LOCKED"), ("station", "SMARTPARK_STATION"),
+                     ("installer_role", "SMARTPARK_INSTALLER_ROLE"),
                      ("deployment_profile", "SMARTPARK_DEPLOYMENT_PROFILE")):
         value = str(data.get(key) or "").strip()
         if value and not os.environ.get(env):
