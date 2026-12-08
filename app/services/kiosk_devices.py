@@ -136,6 +136,70 @@ def device_for_pairing(db: Session, device_pk: int) -> tuple[KioskDevice | None,
     return row, credential
 
 
+DELETED = "DELETED"
+
+
+def _references(db: Session, table_name: str, key: int, skip: set[str]) -> int:
+    """Rows in other tables that point at ``table_name.id == key`` (foreign keys only)."""
+    from sqlalchemy import func
+
+    from app.db import Base
+
+    count = 0
+    for table in Base.metadata.sorted_tables:
+        if table.name in skip:
+            continue
+        for fk in table.foreign_keys:
+            if fk.column.table.name == table_name and fk.column.name == "id":
+                count += db.scalar(select(func.count()).select_from(table).where(fk.parent == key)) or 0
+    return count
+
+
+def open_cash_operations(db: Session, row: KioskDevice) -> int:
+    """Cash payments this kiosk started that are not finished: money may be in the machine."""
+    from app.services.kiosk_cash import PENDING, PROVIDER_ID, RECOVERY_REQUIRED
+    from app.models import PaymentIntent
+
+    intents = db.scalars(select(PaymentIntent).where(
+        PaymentIntent.provider_id == PROVIDER_ID, PaymentIntent.status.in_((PENDING, RECOVERY_REQUIRED)))).all()
+    return sum(1 for i in intents if (i.extra or {}).get("device_id") == row.device_id)
+
+
+def delete_device(db: Session, row: KioskDevice) -> str:
+    """Remove a kiosk for good. Returns "deleted" or "hidden".
+
+    Refused while the kiosk has an unfinished cash payment (resolve it in
+    Kiosk exceptions first). The device is revoked first, so it is signed out
+    and its credential stops working either way. When nothing else refers to
+    it, the device and its service account are removed. When money records do
+    (cash box counts, payments it took), those must stay for the accounts:
+    the device is kept as DELETED, without its credential, and no longer
+    listed.
+    """
+    open_ops = open_cash_operations(db, row)
+    if open_ops:
+        raise HTTPException(409, f"This kiosk has {open_ops} unfinished cash payment(s). "
+                                 "Resolve them under Kiosk exceptions, then delete it.")
+    revoke_device(db, row)
+    user = db.get(User, row.user_id)
+    in_use = _references(db, "kiosk_devices", row.id, skip={"kiosk_devices"})
+    if user is not None:
+        in_use += _references(db, "users", user.id, skip={"user_roles", "auth_sessions", "kiosk_devices", "users"})
+    if in_use:
+        row.status = DELETED
+        row.credential_hash = ""
+        db.commit()
+        return "hidden"
+    db.delete(row)
+    db.flush()
+    if user is not None:
+        db.execute(delete(UserRole).where(UserRole.user_id == user.id))
+        db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+        db.delete(user)
+    db.commit()
+    return "deleted"
+
+
 def revoke_device(db: Session, row: KioskDevice) -> KioskDevice:
     row.status = "REVOKED"
     row.revoked_at = row.revoked_at or datetime.now(timezone.utc)

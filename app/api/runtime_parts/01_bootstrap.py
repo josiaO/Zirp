@@ -994,7 +994,10 @@ def list_kiosk_devices(db: Session = Depends(get_db), _: User = Depends(require(
     from app.models import KioskDevice
     from app.services.kiosk_devices import device_dict
 
-    return [device_dict(row) for row in db.scalars(select(KioskDevice).order_by(KioskDevice.id)).all()]
+    from app.services.kiosk_devices import DELETED
+
+    rows = db.scalars(select(KioskDevice).where(KioskDevice.status != DELETED).order_by(KioskDevice.id)).all()
+    return [device_dict(row) for row in rows]
 
 
 @app.post("/kiosk-devices")
@@ -1037,6 +1040,22 @@ def revoke_kiosk_device(device_pk: int, db: Session = Depends(get_db), actor: Us
     write_audit(db, actor, "kiosk_device.revoke", "kiosk_device", str(row.id), row.name)
     db.commit()
     return device_dict(row)
+
+
+@app.delete("/kiosk-devices/{device_pk}")
+def delete_kiosk_device(device_pk: int, db: Session = Depends(get_db), actor: User = Depends(require("users.manage"))):
+    """Delete a kiosk (revoking it first). Money records it left stay; see ``delete_device``."""
+    from app.models import KioskDevice
+    from app.services.kiosk_devices import DELETED, delete_device
+
+    row = db.get(KioskDevice, device_pk)
+    if row is None or row.status == DELETED:
+        raise HTTPException(404, "Kiosk device not found")
+    name, device_id = row.name, row.device_id
+    outcome = delete_device(db, row)
+    write_audit(db, actor, "kiosk_device.delete", "kiosk_device", str(device_pk), f"{name} ({device_id}): {outcome}")
+    db.commit()
+    return {"id": device_pk, "device_id": device_id, "outcome": outcome}
 
 
 @app.post("/auth/logout")

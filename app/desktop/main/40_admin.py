@@ -114,16 +114,18 @@ class KioskDevicesBox(QGroupBox):
         super().__init__("Kiosk devices")
         l=QVBoxLayout(self)
         note=QLabel("A kiosk PC signs in with its own device credential and stays signed in through a shift. "
-                    "Revoke a lost or replaced kiosk here; it is signed out at once.")
+                    "Revoke a lost or replaced kiosk here; it is signed out at once. "
+                    "Delete removes a kiosk from this list for good.")
         note.setWordWrap(True); note.setObjectName("muted"); l.addWidget(note)
         self.table=QTableWidget(0,7); self.table.setHorizontalHeaderLabels(["Device id","Name","Kind","Status","Last seen","App version","Created"])
         configure_table(self.table); l.addWidget(self.table)
         row=QHBoxLayout()
         add=QPushButton("Enrol kiosk…"); add.clicked.connect(self.create_device)
         revoke=QPushButton("Revoke"); revoke.clicked.connect(self.revoke_device)
+        delete=QPushButton("Delete"); delete.clicked.connect(self.delete_device)
         refresh=QPushButton("Refresh"); refresh.clicked.connect(self.refresh)
-        self.add_btn=add; self.revoke_btn=revoke; self.refresh_btn=refresh
-        row.addWidget(add); row.addWidget(revoke); row.addWidget(refresh); row.addStretch(); l.addLayout(row)
+        self.add_btn=add; self.revoke_btn=revoke; self.delete_btn=delete; self.refresh_btn=refresh
+        row.addWidget(add); row.addWidget(revoke); row.addWidget(delete); row.addWidget(refresh); row.addStretch(); l.addLayout(row)
         self.rows=[]
         # Pairing: a cash kiosk asks from its setup screen; it is approved here. No code to copy.
         self.pair_hint=QLabel("To add a cash kiosk: on the kiosk, long-press the top bar, type this PC's address and "
@@ -291,3 +293,17 @@ class KioskDevicesBox(QGroupBox):
         did=device['id']
         run_task(self, lambda: api.post(f"/kiosk-devices/{did}/revoke"), lambda _r: self.refresh(),
                  buttons=self.revoke_btn, busy_text="Revoking…", title="Revoke kiosk")
+
+    def delete_device(self):
+        row=self.table.currentRow()
+        if row<0 or row>=len(self.rows):
+            QMessageBox.information(self, "Delete kiosk", "Select a kiosk first."); return
+        device=self.rows[row]
+        if QMessageBox.question(self, "Delete kiosk",
+                                f"Delete {device.get('name')} ({device.get('device_id')})?\n\n"
+                                "It is signed out at once and removed from this list. To use it again, pair it again. "
+                                "Cash it already took stays in the reports.") != QMessageBox.Yes:
+            return
+        did=device['id']
+        run_task(self, lambda: api.delete(f"/kiosk-devices/{did}"), lambda _r: self.refresh(),
+                 buttons=self.delete_btn, busy_text="Deleting…", title="Delete kiosk")
