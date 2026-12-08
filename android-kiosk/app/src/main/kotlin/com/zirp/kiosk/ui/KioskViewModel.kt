@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.zirp.kiosk.AutoCloseableScanner
 import com.zirp.kiosk.BuildConfig
 import com.zirp.kiosk.KioskRuntime
 import com.zirp.kiosk.R
@@ -149,11 +150,19 @@ class KioskViewModel(app: Application) : AndroidViewModel(app) {
                 val r = startup.recovery
                 Log.i(TAG, "started as ${startup.device.deviceId}: $r")
                 container.audio.apply(rt.config)
-                _status.value = "${startup.device.deviceId} · ${rt.config.hardwareSummary}" +
+                baseStatus = "${startup.device.deviceId} · ${rt.config.hardwareSummary}" +
                     if (r.pending > 0 || r.uncertain > 0) " · backlog ${r.pending}, uncertain ${r.uncertain}" else ""
+                showStatus(rt)
                 _screen.value = Screen.Idle
                 backgroundJob = viewModelScope.launch {
                     rt.scanner?.let { s -> launch { s.scans.collect { identify(it) } } }
+                    // A scanner that is not reading says why on the status line, instead of silence.
+                    if (rt.scanner != null) launch {
+                        while (isActive) {
+                            delay(2_000)
+                            showStatus(rt)
+                        }
+                    }
                     backgroundLoop(rt)
                 }
                 return
@@ -166,6 +175,13 @@ class KioskViewModel(app: Application) : AndroidViewModel(app) {
                 delay(5_000)
             }
         }
+    }
+
+    private var baseStatus = ""
+
+    private fun showStatus(rt: KioskRuntime) {
+        val scanner = (rt.scanner as? AutoCloseableScanner)?.state?.takeIf { !it.startsWith("reading") }
+        _status.value = if (scanner == null) baseStatus else "$baseStatus · scanner: $scanner"
     }
 
     /** Heartbeat and backlog retry every 30 s (architecture doc). */
@@ -194,8 +210,9 @@ class KioskViewModel(app: Application) : AndroidViewModel(app) {
                 Log.w(TAG, "heartbeat failed", e)
                 parts += "offline"
             }
-            _status.value = (listOf(rt.controller.device?.deviceId ?: "?", "validator ${rt.controller.validator.status.name.lowercase()}") + parts)
+            baseStatus = (listOf(rt.controller.device?.deviceId ?: "?", "validator ${rt.controller.validator.status.name.lowercase()}") + parts)
                 .joinToString(" · ")
+            showStatus(rt)
         }
     }
 

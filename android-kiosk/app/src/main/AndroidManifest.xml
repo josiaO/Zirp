@@ -38,7 +38,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Plugging in the validator's USB interface opens the kiosk and lets Android remember the permission. -->
+            <!-- Plugging in the note reader, printer or scanner opens the kiosk and lets Android remember the permission ("Use by default"). -->
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
@@ -55,6 +55,11 @@
 
         <activity
             android:name=".ui.VoiceActivity"
+            android:exported="false"
+            android:theme="@style/Theme.ZirpKiosk.Setup" />
+
+        <activity
+            android:name=".ui.HardwareCheckActivity"
             android:exported="false"
             android:theme="@style/Theme.ZirpKiosk.Setup" />
 

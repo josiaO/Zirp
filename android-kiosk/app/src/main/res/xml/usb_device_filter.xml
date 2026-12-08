@@ -4,4 +4,15 @@
     <usb-device vendor-id="1027" />
     <!-- Any USB printer (class 7): plugging the receipt printer in opens the kiosk and remembers the permission. -->
     <usb-device class="7" />
+    <!-- The kiosk's receipt printers, by vendor, as the original kiosk app finds them (0x0FE6, 0x4B43 Caysn). -->
+    <usb-device vendor-id="4070" />
+    <usb-device vendor-id="19267" />
+    <!-- USB serial chips (CH34x, CP21xx, PL2303) and CDC devices: serial printers and scanners in serial mode. -->
+    <usb-device vendor-id="6790" />
+    <usb-device vendor-id="4292" />
+    <usb-device vendor-id="1659" />
+    <usb-device class="2" />
+    <!-- Scanners read directly: HID-POS and vendor-specific heads (VGuang and others). -->
+    <usb-device class="3" />
+    <usb-device class="255" />
 </resources>

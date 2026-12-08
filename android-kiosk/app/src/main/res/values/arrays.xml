@@ -25,6 +25,7 @@
     </string-array>
     <string-array name="scanner_types" translatable="false">
         <item>USB or built-in scanner that types (keyboard mode)</item>
+        <item>USB scanner read directly (HID-POS, VGuang and other heads)</item>
         <item>Scanner in serial mode</item>
         <item>The kiosk\'s own camera</item>
         <item>No scanner (drivers type the plate)</item>

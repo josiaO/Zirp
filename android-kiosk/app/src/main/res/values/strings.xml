@@ -150,6 +150,8 @@
     <string translatable="false" name="validator_key">eSSP fixed key (16 hex digits; blank = plain SSP)</string>
     <string translatable="false" name="scanner_port">Scanner port: usb, usb:VVVV:PPPP, or a /dev/tty… board port</string>
     <string translatable="false" name="scanner_baud">QR scanner baud</string>
+    <string translatable="false" name="scanner_port_usb">USB scanner: blank to find it, or VVVV:PPPP (List USB devices shows the ids). Never type the touch screen id here</string>
+    <string translatable="false" name="hardware_check">Hardware check: USB devices, ports and a live scanner test</string>
     <string translatable="false" name="new_pin">New setup PIN (6–12 digits; required the first time)</string>
     <string translatable="false" name="enter_pin">Setup PIN</string>
     <string translatable="false" name="usage_title">2. What this kiosk does</string>
@@ -159,10 +161,13 @@
     <string translatable="false" name="welcome_label">Start screen text (blank = "Scan the QR code on your ticket" in the driver\'s language)</string>
     <string translatable="false" name="allow_plate">Drivers may type their number plate</string>
     <string translatable="false" name="show_photos">Show the entry photo so drivers check it is their car</string>
+    <string translatable="false" name="kiosk_hardware_title">Hardware in one step</string>
+    <string translatable="false" name="kiosk_hardware_hint">For the payment kiosk itself: note reader, receipt printer and QR scanner, all on USB. Fills in the three sections below; press Save after. Android may ask once for each device: tick \"Use by default\" and press OK.</string>
+    <string translatable="false" name="use_kiosk_hardware">Use this kiosk\'s hardware</string>
     <string translatable="false" name="reader_title">3. Note reader</string>
     <string translatable="false" name="printer_title">4. Receipt printer</string>
     <string translatable="false" name="printer_port_serial">Port: a /dev/tty… board port (root), or usb:VVVV:PPPP for a USB-serial cable (List USB devices shows the ids)</string>
-    <string translatable="false" name="printer_port_usb">USB printer: blank for the first USB printer, or VVVV:PPPP (List USB devices shows the ids)</string>
+    <string translatable="false" name="printer_port_usb">USB printer: blank to find it, or VVVV:PPPP (List USB devices shows the ids). If it is a USB-serial printer, set its baud below</string>
     <string translatable="false" name="printer_port_network">Printer address: 192.168.1.50, or 192.168.1.50:9100</string>
     <string translatable="false" name="paper_width">Paper</string>
     <string translatable="false" name="printer_cut">Cutter</string>

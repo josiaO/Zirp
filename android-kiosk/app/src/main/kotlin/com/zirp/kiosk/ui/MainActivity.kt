@@ -37,6 +37,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val vm: KioskViewModel by viewModels()
     private val scanner = KeyEventQrScanner()
+    private val flushScan = Runnable { scanner.flushIfIdle() }
     private val camera by lazy { KioskCamera(this, this) }
     /** "scan", "photo" or "" : what the camera is bound for now. */
     private var cameraMode = ""
@@ -103,7 +104,15 @@ class MainActivity : AppCompatActivity() {
 
     /** A HID barcode scanner types into the activity; route its keys away from any text field. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (vm.screen.value is Screen.Idle && vm.config.scanner == ScannerType.KEYBOARD && scanner.onKeyEvent(event)) return true
+        // Also with a USB or serial scanner set: a head left in keyboard mode still reads.
+        if (vm.screen.value is Screen.Idle && vm.config.scanner in KEY_SCANNERS &&
+            scanner.onKeyEvent(event, acceptVirtual = !binding.plateInput.hasFocus())
+        ) {
+            // A scanner set to send no Enter: the code ends when the fast typing stops.
+            binding.root.removeCallbacks(flushScan)
+            binding.root.postDelayed(flushScan, KeyEventQrScanner.IDLE_MILLIS + 20)
+            return true
+        }
         return super.dispatchKeyEvent(event)
     }
 
@@ -511,3 +520,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
+
+/** Scanner types whose head may type like a keyboard: their keys are read as a scan. */
+private val KEY_SCANNERS = setOf(ScannerType.KEYBOARD, ScannerType.USB, ScannerType.SERIAL)

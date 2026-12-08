@@ -89,6 +89,14 @@ between, with whatever printer and scanner the site has.
 You can also change the start screen text, let drivers type their plate or
 not, and show or hide the entry photo.
 
+**Hardware in one step.** On the payment kiosk itself, press **Use this
+kiosk's hardware**. It sets the note reader (eSSP on its USB cable), the
+receipt printer (USB, found by its make, half cut, 58 mm paper) and the QR
+scanner (read directly over USB), all with the ports blank so each is found by
+itself. Press **Save**, then **Hardware check** to see each one answer.
+Android asks once for each device: tick *Use by default* and press **OK**.
+The sections below are for other hardware, or to change one setting.
+
 **3. Note reader**
 
 | Choice | Fields |
@@ -104,10 +112,11 @@ not, and show or hide the entry photo.
 | No printer | — (the receipt is shown on screen) |
 | To a file | — (testing; `adb shell run-as com.zirp.kiosk cat files/printed-receipts.txt`) |
 | Serial | A `/dev/ttyS…` board port, or `usb:VVVV:PPPP` for a USB-serial cable; set the baud (usually `9600`) |
-| USB printer | Blank for the first USB printer, or `VVVV:PPPP` |
+| USB printer | Blank to find it, or `VVVV:PPPP`. Works with USB printer-class printers, printers with their own USB interface, and printers behind a USB-serial chip (CH34x, CP21xx, PL2303): for those, set the baud too (usually `9600`, some `115200`) |
 | Network printer | Its address, e.g. `192.168.1.50` (port 9100 is added) |
 
-**List USB devices** shows the ids of everything plugged in. Then choose the
+**List USB devices** shows every USB device Android sees, with its id and
+what it looks like (printer, serial chip, keyboard, HID, vendor-specific). Then choose the
 paper (58 mm = 32 characters, 80 mm = 42 or 48), the cutter (full, partial
 or none), blank lines before the cut, and your own lines above and below
 every receipt (a welcome, a phone number). **Test print** prints a sample
@@ -117,10 +126,37 @@ with what is on the form, before you save.
 
 | Choice | Notes |
 | --- | --- |
-| Keyboard mode | A USB or built-in scanner that types the code (most scanners) |
+| Keyboard mode | A USB or built-in scanner that types the code (most scanners). Works with or without an Enter after the code |
+| USB scanner read directly | The app reads the scanner over USB itself, whatever mode it is in (HID-POS, keyboard, or its own protocol, like the VGuang heads in many kiosks). Port: blank to find it, or `VVVV:PPPP` |
 | Serial mode | Port `usb`, `usb:VVVV:PPPP` or a `/dev/tty…` port, and its baud |
 | The kiosk's own camera | The start screen shows the camera; the driver holds the ticket's QR up to it. Pick front or back camera |
 | No scanner | Drivers type the plate |
+
+A scanner cable with a network-style (RJ45) plug is usually not Ethernet:
+many kiosk scanners carry USB or RS-232 on that plug. If it reaches the board
+as USB it shows in **List USB devices**; if it is RS-232 it is a board port
+(`/dev/ttyS…`, needs a rooted board) in serial mode.
+
+**Hardware check** (under section 5) shows everything at once: USB devices
+with their interfaces, input devices, the board's serial ports, root and
+kiosk-lock state. Its *Keyboard test* and *Direct test* show what the scanner
+sends when you scan, and which choice to make. The report is saved on the
+kiosk: `adb pull /sdcard/Android/data/com.zirp.kiosk/files/hardware-check.txt`.
+
+When you do not know where a device is plugged in, let the kiosk find it:
+
+- **Find scanner** listens on every port at once (the board's serial ports,
+  each USB serial chip, a USB scanner) and tries the common speeds. Scan a QR
+  two or three times: a `CODE from …` line names the port to set. A scan that
+  arrives as noise is the wrong speed; the next one is tried by itself.
+- **Find printer** asks every port for a printer status at 9600, 115200,
+  19200, 38400, 57600 and 4800 baud, and prints a line on the port that
+  answers, with the type, port and baud to set. The note reader's port is
+  skipped.
+
+Serial printers and scanners also find their speed by themselves in use: a
+printer is asked for its status when it opens, and a scanner moves on to the
+next speed after a scan that came as noise.
 
 **6. Voice and sounds**, **7. Help button**: see below.
 
@@ -209,11 +245,18 @@ the launcher. The icon and a logo for stickers and documents are in
 | *Too many kiosks are waiting* | Approve or reject the waiting ones on the PC |
 | Main screen says *Not configured* | Long-press the top bar and Connect |
 | Notes are rejected or the reader is not found | Validator port and key; see the log with `adb logcat -s ZirpKiosk` |
-| *Receipt not printed* | Printer type, port and baud (Test print in setup); the driver can ask the attendant to reprint |
+| *Receipt not printed* | Printer type, port and baud (Test print in setup shows the reason); the driver can ask the attendant to reprint |
+| Test print says *no USB printer found* | The printer is off, or not on a USB host port: it must appear in **List USB devices**. If it does, type its `VVVV:PPPP` in the port field |
+| Test print says *waiting for permission* | Press OK on Android's dialog (tick *Use by default*) and press Test print again. No dialog: leave the kiosk lock in setup first, then try again |
+| Test print says *sent* but nothing comes out | Wrong port or baud. **Hardware check → Find printer** asks every port and prints a line on the right one. A blank USB port now takes only a device that answers like a printer, never the scanner's serial chip |
+| Paper sensor says *paper out* or *no reply* with paper in | *No reply* is normal for printers without status replies. Since 0.2.2 noise on the line is no longer read as paper out; if it still says so, check the paper roll sits on the sensor |
+| Scanning does nothing, the scanner beeps | The status line at the bottom of the kiosk screen says what the scanner is doing. **Hardware check → Find scanner** and scan two or three times: the `CODE from …` line gives the port. An RS-232 / RJ45 scanner is serial: set *serial* with that port (or *USB scanner* for a USB serial chip) |
+| A short code scans but a receipt's QR does not | Long codes come from the scanner in several USB reports. Since this version the app joins them; update the kiosk app |
 | The kiosk is silent | Voice and sounds on in setup, the volume, and a text-to-speech voice for that language (setup shows it) |
 | Help calls do not ring on the PC | Zirp on the PC is older than the kiosk, or the person signed in cannot see alerts |
 | Camera scanner or help photo shows nothing | Camera allowed (setup section 7), and the right camera (front/back) in section 5 |
 | A kiosk is lost or replaced | Users → Kiosk devices → select it → **Revoke**. It is signed out at once |
+| A kiosk is gone for good, or was a test | Users → Kiosk devices → select it → **Delete**. It is signed out and leaves the list. Cash it took stays in the reports. A kiosk with a payment still open cannot be deleted: resolve it under Kiosk exceptions first |
 
 **Kiosk lock** (only on a freshly reset board with no accounts): make the
 app device owner once so it pins itself on screen and starts on boot:

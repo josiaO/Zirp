@@ -5,6 +5,7 @@ import com.zirp.kiosk.hal.PrinterStatus
 import com.zirp.kiosk.hal.ReceiptDoc
 import com.zirp.kiosk.hal.ReceiptKind
 import com.zirp.kiosk.hal.ReceiptPrinter
+import com.zirp.kiosk.hal.vendor.serial.LineSettings
 import com.zirp.kiosk.hal.vendor.serial.SerialTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,15 +49,14 @@ class EscPosPrinter(
         }
     }
 
-    /** DLE EOT 4 (paper sensors). Printers that do not answer report UNKNOWN, not OFFLINE. */
+    /**
+     * DLE EOT 4 (paper sensors). Only a real status byte counts: noise from a wrong baud
+     * or another device on the port reads UNKNOWN, never PAPER_OUT.
+     */
     override suspend fun status(): PrinterStatus = withContext(Dispatchers.IO) {
         if (!options.askStatus) return@withContext PrinterStatus.UNKNOWN
         try {
-            transport.drain()
-            transport.write(byteArrayOf(0x10, 0x04, 0x04))
-            val reply = ByteArray(1)
-            if (transport.read(reply, 300) < 1) return@withContext PrinterStatus.UNKNOWN
-            val bits = reply[0].toInt() and 0xFF
+            val bits = askStatus(transport, 4) ?: return@withContext PrinterStatus.UNKNOWN
             when {
                 bits and 0x60 != 0 -> PrinterStatus.PAPER_OUT
                 bits and 0x0C != 0 -> PrinterStatus.PAPER_LOW
@@ -70,6 +70,48 @@ class EscPosPrinter(
     override fun close() = transport.close()
 
     companion object {
+        /**
+         * An ESC/POS real-time status byte (DLE EOT 1 to 4): bits 1 and 4 always set, bits 0 and 7
+         * always clear. Anything else is not the printer answering.
+         */
+        fun isStatusByte(b: Int): Boolean = (b and 0x93) == 0x12
+
+        /** Sends DLE EOT [n] and returns the printer's status byte, or null when nothing that looks like one comes back. */
+        fun askStatus(transport: SerialTransport, n: Int, waitMillis: Long = 400): Int? {
+            transport.drain()
+            transport.write(byteArrayOf(0x10, 0x04, n.toByte()))
+            val buffer = ByteArray(64)
+            var found: Int? = null
+            val deadline = System.currentTimeMillis() + waitMillis
+            while (System.currentTimeMillis() < deadline) {
+                val got = transport.read(buffer, 50)
+                for (i in 0 until got) (buffer[i].toInt() and 0xFF).takeIf(::isStatusByte)?.let { found = it }
+                if (got == 0 && found != null) break
+            }
+            return found
+        }
+
+        /**
+         * Finds the speed a serial printer listens at: asks for its status at [configured] first,
+         * then at the other common speeds. Leaves the port at the speed that answered and returns
+         * it, or puts it back to [configured] and returns null when nothing answered (a printer
+         * without status replies, or the wrong port).
+         */
+        fun findBaud(transport: SerialTransport, configured: Int, log: (String) -> Unit = {}): Int? {
+            if (askStatus(transport, 1) != null) return configured
+            for (baud in LineSettings.COMMON_BAUDS - configured) {
+                if (!runCatching { transport.setBaud(baud) }.getOrDefault(false)) return null      // no baud to change (USB printer class)
+                Thread.sleep(30)
+                if (askStatus(transport, 1) != null) {
+                    log("printer answers at $baud baud (setup says $configured): using $baud")
+                    return baud
+                }
+            }
+            runCatching { transport.setBaud(configured) }
+            log("printer did not answer a status request at any common baud")
+            return null
+        }
+
         private val CENTER = byteArrayOf(0x1B, 0x61, 1)
         private val LEFT = byteArrayOf(0x1B, 0x61, 0)
         private val BOLD_ON = byteArrayOf(0x1B, 0x45, 1)

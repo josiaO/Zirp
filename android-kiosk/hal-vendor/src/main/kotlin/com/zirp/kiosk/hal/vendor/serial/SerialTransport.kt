@@ -11,6 +11,9 @@ interface SerialTransport : Closeable {
 
     /** Drop whatever is waiting, before sending a new command. */
     fun drain()
+
+    /** Changes the line speed of an open port. False when this transport has no baud (USB printer class, network). */
+    fun setBaud(baud: Int): Boolean = false
 }
 
 data class LineSettings(val baud: Int, val dataBits: Int = 8, val stopBits: Int = 1, val parity: Parity = Parity.NONE) {
@@ -19,5 +22,8 @@ data class LineSettings(val baud: Int, val dataBits: Int = 8, val stopBits: Int 
     companion object {
         /** ITL validators: what the ITL library in the existing app configures. */
         val ESSP = LineSettings(baud = 9600, dataBits = 8, stopBits = 2)
+
+        /** The speeds printers and scanners ship with, most common first. */
+        val COMMON_BAUDS = listOf(9600, 115200, 19200, 38400, 57600, 4800)
     }
 }

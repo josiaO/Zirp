@@ -103,7 +103,7 @@ diagnostic file (no money data is derived from logs).
 | Rule | a "PAID" receipt is printed only from a server response that says the session is settled. Credit slips and "balance due" slips are printed from the kiosk journal and say clearly they are not proof of payment |
 | Errors | paper out / fault → payment still stands; screen shows the code to read out; reprint later via `POST /kiosk/v1/cash-operations/{id}/receipt` |
 | Testing | `SimulatedPrinter` writes to a file |
-| Transports | chosen in setup per kiosk: none, file, serial (board port or USB-serial), USB printer class (bulk endpoints, `UsbPrinterTransport`), network (raw TCP 9100, `NetworkTransport`). `EscPosPrinter` renders for the paper width (32/42/48 columns), cut (full/partial/none), feed lines and the site's header/footer lines; non-ASCII is transliterated |
+| Transports | chosen in setup per kiosk: none, file, serial (board port or USB-serial), USB printer (printer class or vendor bulk endpoints; a printer behind a USB-serial chip is opened as serial at the configured baud; `UsbPrinterTransport`), network (raw TCP 9100, `NetworkTransport`). `EscPosPrinter` renders for the paper width (32/42/48 columns), cut (full/partial/none), feed lines and the site's header/footer lines; non-ASCII is transliterated |
 
 ### QrScanner
 
@@ -141,7 +141,7 @@ Each kiosk is configured in setup, not in the build:
 | Usage | `CASH` (note reader takes payment) or `CHECK_ONLY` (shows the fee; "pay elsewhere" text) |
 | Note reader | none, simulated, ITL eSSP |
 | Printer | none, file, serial, USB, network |
-| Scanner | keyboard, serial, camera, none |
+| Scanner | keyboard, USB direct (`UsbQrScanner`: HID-POS, keyboard reports or a vendor bulk protocol, decoded by `UsbScanDecoder`; never takes a touch screen or mouse), serial, camera, none |
 | Driver screen | start text, plate entry on/off, entry photo on/off, default language |
 
 A check-only kiosk and a kiosk with no reader never open a cash operation.

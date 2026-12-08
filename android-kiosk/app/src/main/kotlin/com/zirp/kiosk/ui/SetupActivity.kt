@@ -34,12 +34,14 @@ import com.zirp.kiosk.config.ValidatorType
 import com.zirp.kiosk.container
 import com.zirp.kiosk.databinding.ActivitySetupBinding
 import com.zirp.kiosk.hal.PrintResult
+import com.zirp.kiosk.hal.PrinterStatus
 import com.zirp.kiosk.hal.ReceiptDoc
 import com.zirp.kiosk.hal.ReceiptKind
 import com.zirp.kiosk.hal.vendor.essp.EsspCashValidator
 import com.zirp.kiosk.hal.vendor.essp.EsspCrypto
+import com.zirp.kiosk.hal.vendor.serial.UsbAccess
+import com.zirp.kiosk.hal.vendor.serial.UsbIds
 import com.zirp.kiosk.hal.vendor.serial.UsbPrinterTransport
-import com.zirp.kiosk.hal.vendor.serial.UsbSerialTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -70,7 +72,7 @@ class SetupActivity : AppCompatActivity() {
     private val printers = listOf(PrinterType.NONE, PrinterType.FILE, PrinterType.SERIAL, PrinterType.USB, PrinterType.NETWORK)
     private val widths = listOf(32, 42, 48)
     private val cuts = listOf("FULL", "PARTIAL", "NONE")
-    private val scanners = listOf(ScannerType.KEYBOARD, ScannerType.SERIAL, ScannerType.CAMERA, ScannerType.NONE)
+    private val scanners = listOf(ScannerType.KEYBOARD, ScannerType.USB, ScannerType.SERIAL, ScannerType.CAMERA, ScannerType.NONE)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,6 +91,17 @@ class SetupActivity : AppCompatActivity() {
         binding.test.setOnClickListener { testConnection() }
         binding.testPrint.setOnClickListener { testPrint() }
         binding.listUsb.setOnClickListener { listUsb() }
+        binding.useKioskHardware.setOnClickListener {
+            // fill() clears the typed credential and new PIN; keep what was typed.
+            val credential = binding.credential.text.toString()
+            val pin = binding.newPin.text.toString()
+            fill(read().withKioskHardware())
+            binding.credential.setText(credential)
+            binding.newPin.setText(pin)
+            binding.result.text = "Note reader, printer and QR scanner set for this kiosk (USB, found automatically). " +
+                "Press Save, then Hardware check to see each one answer."
+        }
+        binding.hardwareCheck.setOnClickListener { startActivity(Intent(this, HardwareCheckActivity::class.java)) }
         binding.testVoice.setOnClickListener { testVoice() }
         binding.voicePrompts.setOnClickListener { startActivity(Intent(this, VoiceActivity::class.java)) }
         binding.allowPermissions.setOnClickListener {
@@ -249,13 +262,16 @@ class SetupActivity : AppCompatActivity() {
         binding.validatorType.isEnabled = cash
         binding.esspFields.visibility = if (cash && c.validator == ValidatorType.ESSP) View.VISIBLE else View.GONE
         binding.printerFields.visibility = if (c.printer == PrinterType.NONE || c.printer == PrinterType.FILE) View.GONE else View.VISIBLE
-        binding.printerBaudRow.visibility = if (c.printer == PrinterType.SERIAL) View.VISIBLE else View.GONE
+        // A USB printer may be a serial chip inside: then the baud matters too.
+        binding.printerBaudRow.visibility = if (c.printer == PrinterType.SERIAL || c.printer == PrinterType.USB) View.VISIBLE else View.GONE
         binding.printerPortLabel.setText(when (c.printer) {
             PrinterType.USB -> R.string.printer_port_usb
             PrinterType.NETWORK -> R.string.printer_port_network
             else -> R.string.printer_port_serial
         })
-        binding.scannerFields.visibility = if (c.scanner == ScannerType.SERIAL) View.VISIBLE else View.GONE
+        binding.scannerFields.visibility = if (c.scanner == ScannerType.SERIAL || c.scanner == ScannerType.USB) View.VISIBLE else View.GONE
+        binding.scannerBaudRow.visibility = if (c.scanner == ScannerType.SERIAL) View.VISIBLE else View.GONE
+        binding.scannerPortLabel.setText(if (c.scanner == ScannerType.USB) R.string.scanner_port_usb else R.string.scanner_port)
     }
 
     private fun showStatus() {
@@ -378,6 +394,10 @@ class SetupActivity : AppCompatActivity() {
         c.printer == PrinterType.SERIAL && c.printerPort.isBlank() -> "Type the printer port (a /dev/tty… path or usb:VVVV:PPPP)"
         c.printer == PrinterType.NETWORK && c.printerPort.isBlank() -> "Type the printer's network address, for example 192.168.1.50"
         c.scanner == ScannerType.SERIAL && c.scannerPort.isBlank() -> "Type the scanner port (usb, or a /dev/tty… path)"
+        c.printer == PrinterType.USB && runCatching { UsbIds.parse(c.printerPort) }.isFailure -> "USB printer: leave it blank, or type its id as VVVV:PPPP (List USB devices shows it)"
+        c.scanner == ScannerType.USB && runCatching { UsbIds.parse(c.scannerPort) }.isFailure -> "USB scanner: leave it blank, or type its id as VVVV:PPPP (List USB devices shows it)"
+        (c.printer == PrinterType.SERIAL || c.scanner == ScannerType.SERIAL) && listOf(c.printerPort, c.scannerPort).any { usbSpecBad(it) } ->
+            "A usb port must look like usb, usb:VVVV or usb:VVVV:PPPP"
         c.serverPin.isNotEmpty() && runCatching { PinnedTls.normalize(c.serverPin) }.isFailure -> "Certificate pin must look like sha256/<44 base64 characters>"
         c.serverPin.isNotEmpty() && !c.serverUrl.startsWith("https://") -> "A certificate pin needs an https:// server URL"
         forSave && binding.newPin.text.isNotEmpty() && !SetupPin.isAcceptable(binding.newPin.text.toString()) -> "Setup PIN must be 6 to 12 digits"
@@ -451,8 +471,18 @@ class SetupActivity : AppCompatActivity() {
                             "1234567890".repeat(7).take(c.paperWidth), "", "Not a payment receipt.",
                         )
                         when (val r = printer.print(ReceiptDoc(ReceiptKind.OTHER, lines))) {
-                            PrintResult.Printed -> "Sent to the printer. Status: ${runCatching { printer.status().name.lowercase() }.getOrDefault("unknown")}.\n" +
-                                "The row of digits should fill one line exactly; if it wraps or is short, change Paper."
+                            PrintResult.Printed -> {
+                                val status = runCatching { printer.status() }.getOrDefault(PrinterStatus.UNKNOWN)
+                                val sensor = if (status == PrinterStatus.UNKNOWN) {
+                                    "no reply (normal for printers without status; if nothing printed, the port or baud is wrong)"
+                                } else {
+                                    status.name.lowercase().replace('_', ' ')
+                                }
+                                "Sent to the printer: ${Hardware.printerAnswer.ifBlank { "no status check for this printer" }}.\n" +
+                                    "Paper sensor: $sensor.\n" +
+                                    "The row of digits should fill one line exactly; if it wraps or is short, change Paper.\n" +
+                                    "Nothing printed? Hardware check, Find printer, asks every port."
+                            }
                             is PrintResult.Failed -> "Printing failed: ${r.reason}"
                         }
                     } finally {
@@ -469,15 +499,19 @@ class SetupActivity : AppCompatActivity() {
     }
 
     private fun listUsb() {
-        val serial = runCatching { UsbSerialTransport.list(this) }.getOrElse { listOf("error: ${it.message}") }
+        val all = runCatching { UsbAccess.describe(this) }.getOrElse { listOf("error: ${it.message}") }
         val printersFound = runCatching { UsbPrinterTransport.list(this) }.getOrElse { listOf("error: ${it.message}") }
         problem(buildString {
-            append("USB serial devices (note reader, serial printer or scanner):\n")
-            append(if (serial.isEmpty()) "  none\n" else serial.joinToString("\n", postfix = "\n") { "  $it" })
-            append("USB printers:\n")
-            append(if (printersFound.isEmpty()) "  none" else printersFound.joinToString("\n") { "  $it" })
+            append("USB devices Android sees (type the VVVV:PPPP of the one you want in the port field):\n")
+            append(if (all.isEmpty()) "  none: check the cables, and that the board's USB host port is used\n" else all.joinToString("\n", postfix = "\n") { "  $it" })
+            append("\nLikely printer (blank port uses the first): ")
+            append(if (printersFound.isEmpty()) "none found" else printersFound.joinToString("; "))
+            append("\n\nHardware check shows more, and what the scanner sends.")
         })
     }
+
+    private fun usbSpecBad(spec: String) =
+        spec.trim().startsWith("usb", ignoreCase = true) && runCatching { UsbIds.parse(spec) }.isFailure
 
     private fun testVoice() {
         val c = read()
