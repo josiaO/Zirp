@@ -199,25 +199,126 @@ function Test-Vc2005X86Installed {
     return [bool](Get-ChildItem (Join-Path $env:windir "WinSxS") -Directory -Filter "x86_microsoft.vc80.crt_1fc8b3b9a1e18e3b_*" -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
 
-function Install-Prerequisites([string]$VersionDir) {
+function Invoke-RuntimeProbe([string]$Exe, [string[]]$Arguments) {
+    <# Run a bundled interpreter with only Windows' own folders on PATH, so a
+       runtime DLL left by some other program cannot make the check pass.
+       Returns "" when it worked, otherwise what failed. #>
+    if (-not (Test-Path $Exe)) { return "" }
+    $oldPath = $env:PATH; $oldPythonPath = $env:PYTHONPATH
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $env:PATH = "$env:windir\system32;$env:windir"
+        $env:PYTHONPATH = ""
+        $out = & $Exe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } catch {
+        $out = $_.Exception.Message; $code = 1
+    } finally {
+        $env:PATH = $oldPath; $env:PYTHONPATH = $oldPythonPath
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($code -eq 0) { return "" }
+    $text = (($out | ForEach-Object { "$_" }) -join " ").Trim()
+    if (-not $text) { $text = "exit $code" }
+    return $text.Substring(0, [Math]::Min(400, $text.Length))
+}
+
+function Test-VcX64Works([string]$VersionDir) {
+    # Plate recognition (onnxruntime) loads msvcp140.dll from Windows; PySide6
+    # carries its own copy, so the desktop opening proves nothing.
+    $py = Join-Path $VersionDir "python64\python.exe"
+    if (-not (Test-Path (Join-Path $VersionDir "python64\Lib\site-packages\onnxruntime"))) {
+        return Invoke-RuntimeProbe $py @("-c", "import ctypes; ctypes.WinDLL('msvcp140.dll')")
+    }
+    return Invoke-RuntimeProbe $py @("-c", "import onnxruntime")
+}
+
+function Test-CameraSdkLoads([string]$VersionDir) {
+    # Loads the vendor DLLs in the 32-bit host interpreter: needs VC++ 2005 x86.
+    $py32 = Join-Path $VersionDir "python32\python.exe"
+    $probe = Join-Path $VersionDir "tools\hvx_sdk_host\check_runtime.py"
+    $vendor = Join-Path $VersionDir "vendor"
+    if (-not (Test-Path $py32) -or -not (Test-Path $probe) -or -not (Test-Path (Join-Path $vendor "NetSDK.dll"))) { return "" }
+    return Invoke-RuntimeProbe $py32 @($probe, "--vendor-dir", $vendor)
+}
+
+function Install-VcX64([string]$Installer) {
+    Write-Host "Installing the Microsoft VC++ x64 runtime..."
+    $p = Start-Process -FilePath $Installer -ArgumentList "/install", "/quiet", "/norestart" -Wait -PassThru
+    Add-History "prerequisite" @{ name = "vc_redist.x64"; exit = $p.ExitCode }
+    if ($p.ExitCode -notin @(0, 1638, 3010)) { throw "The Microsoft VC++ x64 runtime could not be installed (exit $($p.ExitCode)). Install vc_redist.x64.exe from Microsoft and run setup again." }
+    if ($p.ExitCode -eq 3010) { $Warnings.Add("Windows asks for a restart to finish the VC++ runtime update. Restart this PC when convenient.") }
+}
+
+function Install-Vc2005X86([string]$Installer) {
+    Write-Host "Installing the Microsoft VC++ 2005 x86 runtime (camera SDK)..."
+    # The package is an IExpress cabinet whose own command is "msiexec /i
+    # vcredist.msi" without a quiet flag, so its switches cannot make it
+    # silent. Extract the MSI and run it quietly, with a log.
+    $tmp = Join-Path $env:TEMP ("zirp-vc2005-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    try {
+        $x = Start-Process -FilePath $Installer -ArgumentList "/C", "/T:$tmp", "/Q" -Wait -PassThru
+        $msi = Join-Path $tmp "vcredist.msi"
+        if ($x.ExitCode -ne 0 -or -not (Test-Path $msi)) {
+            Add-History "prerequisite" @{ name = "vc_redist.x86 (2005)"; exit = $x.ExitCode; step = "extract" }
+            return $(if ($x.ExitCode) { $x.ExitCode } else { 2 })
+        }
+        $log = Join-Path $InstallLogDir "vc2005-x86-msi.log"
+        $p = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$msi`"", "/qn", "/norestart", "/l*v", "`"$log`"" -Wait -PassThru
+        Add-History "prerequisite" @{ name = "vc_redist.x86 (2005)"; exit = $p.ExitCode; log = $log }
+        return $p.ExitCode
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Install-Prerequisites([string]$VersionDir, [string]$R) {
+    <# Installs the Microsoft runtimes, then proves each one by loading the
+       code that needs it. A registry entry or an installer exit code alone is
+       not taken as proof: a runtime that is "installed" but does not load is
+       installed again, and still failing is reported. #>
+    $info = Get-RoleInfo $R
+    if (-not $info.Services) {
+        Write-Host "Role $R runs no local services: no runtimes needed beyond those bundled with Zirp."
+        return
+    }
     $vc64 = Join-Path $VersionDir "vendor\vc_redist.x64.exe"
     if (Test-Path $vc64) {
-        if (Test-VcX64Installed $vc64) { Write-Host "VC++ x64 runtime: already installed" }
-        else {
-            Write-Host "Installing the Microsoft VC++ x64 runtime..."
-            $p = Start-Process -FilePath $vc64 -ArgumentList "/install", "/quiet", "/norestart" -Wait -PassThru
-            if ($p.ExitCode -notin @(0, 1638, 3010)) { throw "The Microsoft VC++ x64 runtime could not be installed (exit $($p.ExitCode)). Install vc_redist.x64.exe from Microsoft and run setup again." }
-            if ($p.ExitCode -eq 3010) { $Warnings.Add("Windows asks for a restart to finish the VC++ runtime update. Restart this PC when convenient.") }
+        $installed = $false
+        if (Test-VcX64Installed $vc64) { Write-Host "VC++ x64 runtime: registered as installed" }
+        else { Install-VcX64 $vc64; $installed = $true }
+        $why = Test-VcX64Works $VersionDir
+        if ($why -and -not $installed) {
+            Write-Warning "VC++ x64 runtime is registered but does not load ($why). Installing it again."
+            Install-VcX64 $vc64
+            $why = Test-VcX64Works $VersionDir
         }
+        if ($why) {
+            throw "The Microsoft VC++ x64 runtime does not work on this PC, so plate recognition cannot start: $why. Install vc_redist.x64.exe from Microsoft, restart Windows if asked, and run setup again."
+        }
+        Write-Host "VC++ x64 runtime: verified (plate recognition libraries load)."
     }
     $vc86 = Join-Path $VersionDir "vendor\vc_redist.x86.exe"
-    if (Test-Path $vc86) {
-        # Visual C++ 2005 SP1 x86, required by the camera vendor's 32-bit SDK.
-        if (Test-Vc2005X86Installed) { Write-Host "VC++ 2005 x86 runtime: already installed" }
+    if ($info.Cameras -and (Test-Path $vc86)) {
+        # Visual C++ 2005 x86, required by the camera vendor's 32-bit SDK.
+        $installed = $false
+        if (Test-Vc2005X86Installed) { Write-Host "VC++ 2005 x86 runtime: registered as installed" }
         else {
-            Write-Host "Installing the Microsoft VC++ 2005 x86 runtime (camera SDK)..."
-            $p = Start-Process -FilePath $vc86 -ArgumentList "/q" -Wait -PassThru
-            if ($p.ExitCode -notin @(0, 1638, 3010)) { $Warnings.Add("The VC++ 2005 x86 runtime returned code $($p.ExitCode): cameras that use the vendor SDK may not connect.") }
+            $code = Install-Vc2005X86 $vc86; $installed = $true
+            if ($code -notin @(0, 1638, 3010)) { Write-Warning "The VC++ 2005 x86 runtime installer returned code $code." }
+        }
+        $why = Test-CameraSdkLoads $VersionDir
+        if ($why -and -not $installed) {
+            Write-Warning "Camera SDK does not load ($why). Installing the VC++ 2005 x86 runtime again."
+            [void](Install-Vc2005X86 $vc86)
+            $why = Test-CameraSdkLoads $VersionDir
+        }
+        if ($why) {
+            $Warnings.Add("The camera vendor SDK does not load on this PC, so cameras that use it will not connect: $why. Install the Microsoft Visual C++ 2005 SP1 x86 redistributable and run setup again (other IP cameras are not affected).")
+        } else {
+            Write-Host "VC++ 2005 x86 runtime: verified (camera SDK DLLs load)."
         }
     }
 }
@@ -661,7 +762,8 @@ function Write-LauncherConfig([string]$R) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $body = [ordered]@{ installer_role = $R; deployment_role = $info.Deployment; station = $info.Station
                         deployment_profile = "PRODUCTION" }
-    Set-Content -Path (Join-Path $dir "role.json") -Value ($body | ConvertTo-Json) -Encoding UTF8
+    # No byte-order mark: Set-Content -Encoding UTF8 adds one in Windows PowerShell 5.1.
+    Write-TextFile (Join-Path $dir "role.json") ($body | ConvertTo-Json)
 }
 
 function Register-KioskTask([string]$User) {
@@ -727,10 +829,17 @@ function Invoke-Activate {
                                                   started = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json)
 
     New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
-    Move-LegacyRegistrations
-    $pre = Invoke-Preflight $newDir $R
-    $revisionBefore = if ($pre) { [string]$pre.schema_revision } else { "" }
-    Install-Prerequisites $newDir
+    try {
+        Move-LegacyRegistrations
+        $pre = Invoke-Preflight $newDir $R
+        $revisionBefore = if ($pre) { [string]$pre.schema_revision } else { "" }
+        Install-Prerequisites $newDir $R
+    } catch {
+        # Stopped on purpose before the switch: recorded, not "interrupted".
+        Add-History "activate-stopped" @{ version = $Version; error = $_.Exception.Message }
+        Remove-Item $ActivationMarker -Force -ErrorAction SilentlyContinue
+        throw
+    }
 
     $backup = ""
     if ($info.Services -and (Test-Path (Join-Path $DataDir "deployment.json"))) {

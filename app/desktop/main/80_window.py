@@ -324,12 +324,12 @@ class MainWindow(DesktopShell):
         self.finish_shell(refresh_action, help_action)
 
     def _reconfigure_deployment(self):
-        from app.deployment import load_deployment_config
+        from app.deployment import installer_role_lock, load_deployment_config
         from app.desktop.api import configure_base_url
         from app.desktop.setup import SetupWizard
 
         current = load_deployment_config()
-        wizard = SetupWizard(current, parent=self, role_locked=current.role)
+        wizard = SetupWizard(current, parent=self, role_locked=installer_role_lock() or current.role)
         if wizard.exec() != QDialog.DialogCode.Accepted:
             return
         updated = load_deployment_config()

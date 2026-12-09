@@ -81,12 +81,32 @@ def main():
     font.setPointSize(10)
     app.setFont(font)
     apply_appearance(app, "Light")
-    from app.deployment import OPERATOR_CLIENT, ensure_legacy_config_saved, load_deployment_config
+    from app.deployment import (OPERATOR_CLIENT, ensure_legacy_config_saved, installer_role_conflict,
+                                installer_role_lock, load_deployment_config)
     from app.desktop.api import configure_base_url, configure_desktop_base_url
     config = ensure_legacy_config_saved()
+    role_lock = installer_role_lock() or None
+    conflict = installer_role_conflict(config)
+    if conflict:
+        prompt = QMessageBox(None)
+        prompt.setIcon(QMessageBox.Icon.Warning)
+        prompt.setWindowTitle(f"{PRODUCT_NAME} role does not match the installation")
+        prompt.setText("The saved configuration is for a different role.")
+        prompt.setInformativeText(conflict)
+        setup = prompt.addButton("Run setup", QMessageBox.ButtonRole.AcceptRole)
+        prompt.addButton("Exit", QMessageBox.ButtonRole.RejectRole)
+        prompt.exec()
+        if prompt.clickedButton() is not setup:
+            return 1
+        from app.desktop.setup import SetupWizard
+        wizard = SetupWizard(config, role_locked=role_lock)
+        if wizard.exec() != QDialog.DialogCode.Accepted:
+            return 1
+        config = load_deployment_config()
+        if installer_role_conflict(config):
+            return 1
     if not config.configured:
         from app.desktop.setup import SetupWizard
-        role_lock = str(os.environ.get("SMARTPARK_ROLE_LOCKED") or "").upper() or None
         wizard = SetupWizard(config, role_locked=role_lock)
         if wizard.exec() != QDialog.DialogCode.Accepted:
             return 0
@@ -113,7 +133,8 @@ def main():
                     return 1
                 from app.desktop.setup import SetupWizard
 
-                wizard = SetupWizard(config, role_locked=config.role)
+                # Repair keeps the role the installer set up, not whatever was saved.
+                wizard = SetupWizard(config, role_locked=role_lock or config.role)
                 if wizard.exec() != QDialog.DialogCode.Accepted:
                     return 1
                 from app.deployment import load_deployment_config
@@ -152,7 +173,7 @@ def main():
                 if prompt.clickedButton() is change:
                     from app.desktop.setup import SetupWizard
 
-                    wizard = SetupWizard(config)
+                    wizard = SetupWizard(config, role_locked=role_lock)
                     if wizard.exec() == QDialog.DialogCode.Accepted:
                         config = load_deployment_config()
                         configure_base_url()

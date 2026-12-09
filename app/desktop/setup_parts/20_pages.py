@@ -338,6 +338,15 @@ class _SetupPagesMixin:
         self.server_radio.setChecked(self.current.role == SITE_SERVER)
         self.node_radio.setChecked(self.current.role == EDGE_NODE)
         self.client_radio.setChecked(self.current.role == OPERATOR_CLIENT)
+        # Each button sits in its own group box, so Qt's per-parent exclusivity
+        # does not apply: without this group, locking to one role left another
+        # one checked as well.
+        from PySide6.QtWidgets import QButtonGroup
+
+        self.role_group = QButtonGroup(page)
+        self.role_group.setExclusive(True)
+        for radio in (self.server_radio, self.node_radio, self.client_radio):
+            self.role_group.addButton(radio)
         for radio, description in (
             (self.server_radio, role_profile("COMBINED").responsibility
              + " The installer decided whether cameras run here (Site Server or Site Server (software only))."),

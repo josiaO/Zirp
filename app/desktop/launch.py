@@ -80,11 +80,15 @@ def _apply_installed_role() -> None:
 
     Shortcuts start pythonw directly, so the installer's choice is read here.
     Explicit environment variables still win.
+
+    Windows PowerShell 5.1 writes UTF-8 files with a byte-order mark; read
+    with utf-8-sig so such a file is not silently ignored (it was, and the
+    wizard then offered Site Server on a PC installed as an Edge Node).
     """
     import json
 
     try:
-        data = json.loads(installed_role_path().read_text(encoding="utf-8"))
+        data = json.loads(installed_role_path().read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return
     if not isinstance(data, dict):
