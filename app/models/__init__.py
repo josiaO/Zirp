@@ -15,3 +15,4 @@ from .parking import *  # noqa: F401,F403
 from .access_capture import *  # noqa: F401,F403
 from .alerts import *  # noqa: F401,F403
 from .vehicle_groups import *  # noqa: F401,F403
+from .subscriptions import *  # noqa: F401,F403

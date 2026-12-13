@@ -869,6 +869,10 @@ class Vehicles(QWidget):
         groups=QPushButton("Linked cars && companies…"); groups.clicked.connect(self.open_groups)
         groups.setToolTip("Group a private owner's cars (one inside at a time) or a company's fleet")
         visitors=QPushButton("Visitor passes…"); visitors.clicked.connect(self.open_visitors)
+        plans=QPushButton("Subscription plans…"); plans.clicked.connect(self.open_plans)
+        plans.setToolTip("VIP, VVIP, Season: prices per car, lengths and discounts")
+        applications=QPushButton("Applications…"); applications.clicked.connect(self.open_applications)
+        applications.setToolTip("Review VIP / VVIP / Season applications from the portal")
         visitors.setVisible(api.can("visitors.manage") or manage)
         self.refresh_btn=refresh; self.add_btn=add; self.bulk_btn=bulk; self.edit_btn=edit
         self.status=QLabel(""); self.status.setWordWrap(True)
@@ -877,7 +881,14 @@ class Vehicles(QWidget):
         self.bulk_toggle.toggled.connect(self.bulk_box.setVisible)
         bulk_l.addWidget(bulk, 0, Qt.AlignmentFlag.AlignLeft)
         row.addWidget(add); row.addWidget(self.bulk_toggle); row.addWidget(edit); row.addWidget(delete); row.addWidget(delete_many); row.addWidget(refresh)
-        row.addStretch(); row.addWidget(groups); row.addWidget(visitors); l.addLayout(row)
+        row.addStretch(); l.addLayout(row)
+        # Accounts and subscriptions on their own row: on one line with the
+        # plate buttons they needed ~2,200 px and fell off normal screens.
+        self.applications_btn=applications
+        accounts=QHBoxLayout()
+        accounts_label=QLabel("Accounts & subscriptions:"); accounts_label.setObjectName("muted")
+        accounts.addWidget(accounts_label); accounts.addWidget(groups); accounts.addWidget(visitors)
+        accounts.addWidget(plans); accounts.addWidget(applications); accounts.addStretch(); l.addLayout(accounts)
         l.addWidget(self.bulk_box)
         l.addWidget(self.table, 1)
         l.addWidget(self.status)
@@ -891,6 +902,14 @@ class Vehicles(QWidget):
         self.status.setText("Loading registered vehicles…")
         run_task(self, lambda: api.get("/vehicles"), self._fill, buttons=self.refresh_btn, busy_text="Refreshing…",
                  on_error=lambda message, _e: self.status.setText(message))
+        self.refresh_applications()
+    def refresh_applications(self):
+        """Show how many portal applications wait for review on the Applications button."""
+        def show(rows):
+            pending=len(rows or [])
+            self.applications_btn.setText(f"Applications ({pending} new)…" if pending else "Applications…")
+        run_task(self, lambda: api.get("/subscription-applications?status=SUBMITTED"), show,
+                 on_error=lambda _message, _e: None)
     def _fill(self, rows):
         self.rows=rows or []
         self.status.setText(f"{len(self.rows)} registered vehicles." if self.rows else "No registered vehicles yet.")
@@ -920,6 +939,12 @@ class Vehicles(QWidget):
     def open_groups(self):
         from app.desktop.linked_vehicles import GroupsDialog
         GroupsDialog(self).exec(); self.refresh()
+    def open_plans(self):
+        from app.desktop.subscriptions_ui import PlansDialog
+        PlansDialog(self).exec()
+    def open_applications(self):
+        from app.desktop.subscriptions_ui import ApplicationsDialog
+        ApplicationsDialog(self).exec(); self.refresh()
     def open_visitors(self):
         from app.desktop.linked_vehicles import VisitorsDialog
         VisitorsDialog(self).exec()

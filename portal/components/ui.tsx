@@ -23,6 +23,9 @@ const TONES: Record<string, string> = {
   MOCK: "bg-amber-100 text-amber-800",
   LIVE: "bg-emerald-100 text-emerald-800",
   SIMULATED: "bg-amber-100 text-amber-800",
+  SUBMITTED: "bg-amber-100 text-amber-800",
+  APPROVED: "bg-emerald-100 text-emerald-800",
+  DECLINED: "bg-slate-200 text-slate-600",
 };
 
 export function Badge({ value }: { value: string | null | undefined }) {

@@ -518,6 +518,15 @@ async def delivery_loop() -> None:
             raise
         except Exception as exc:
             log.warning("ALERT delivery pass failed: %s", exc)
+        try:
+            # Staff notifications (applications, plan changes) and applicant SMS.
+            from app.services import staff_notifications
+
+            await asyncio.to_thread(staff_notifications.deliver_due_once)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("NOTIFY delivery pass failed: %s", exc)
         await asyncio.sleep(max(1.0, float(settings.alerts_poll_seconds or 5.0)))
 
 

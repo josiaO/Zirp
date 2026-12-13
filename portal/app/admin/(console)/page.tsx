@@ -11,11 +11,23 @@ export default async function Overview() {
     api<PaymentsHealth>("/payments/health", { auth: true }).catch(() => null),
     api<Transaction[]>("/payments", { auth: true }).catch(() => [] as Transaction[]),
   ]);
+  const waiting = await api<unknown[]>("/subscription-applications?status=SUBMITTED", { auth: true })
+    .then((rows) => rows.length).catch(() => 0);
   const provider = health?.active_mobile_provider || "—";
   const mode = health?.providers?.[provider]?.mode || (provider === "simulated" ? "SIMULATED" : "—");
   return (
     <>
       <PageTitle title="Overview" subtitle={`Today · ${dash.timezone}`} />
+      {waiting > 0 && (
+        <Link href="/admin/applications" className="rise mb-5 flex items-center gap-4 rounded-2xl border border-gold/40 bg-gold-50 p-4 transition hover:shadow-md">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gold text-lg font-extrabold text-white">{waiting}</span>
+          <span className="flex-1">
+            <span className="block font-extrabold">{waiting === 1 ? "New monthly parking application" : "New monthly parking applications"}</span>
+            <span className="block text-sm text-slate-600">VIP, VVIP or Season requests are waiting for your review.</span>
+          </span>
+          <span className="font-semibold text-brand-600">Review →</span>
+        </Link>
+      )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Revenue today" value={dash.revenue_today_label || money(dash.revenue_today, dash.currency)} tone="good" />
         <Stat label="Vehicles inside" value={dash.vehicles_inside} hint={`${dash.subscribers_inside} subscribers`} />

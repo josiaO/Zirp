@@ -29,6 +29,8 @@ class VehicleGroup(Base):
         UniqueConstraint("site_id", "name", name="uq_vehicle_groups_site_name"),
         CheckConstraint("kind <> 'PRIVATE' OR max_active_sessions = 1", name="ck_vehicle_groups_private_single"),
         CheckConstraint("max_active_sessions >= 0", name="ck_vehicle_groups_limit_nonnegative"),
+        Index("uq_vehicle_groups_portal_token", "portal_token", unique=True,
+              sqlite_where=text("portal_token != ''"), postgresql_where=text("portal_token != ''")),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     site_id: Mapped[int] = mapped_column(
@@ -44,6 +46,16 @@ class VehicleGroup(Base):
     exit_release: Mapped[str] = mapped_column(String(24), nullable=False, default="EXIT_LANE", server_default="EXIT_LANE")
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     notes: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # MANUAL: staff set each car's validity dates (default). SUBSCRIPTION: the
+    # cars are let in under a plan only while a paid subscription covers today
+    # (app/domain/subscriptions.py).
+    billing: Mapped[str] = mapped_column(String(20), nullable=False, default="MANUAL", server_default="MANUAL")
+    # Secret link for the customer's online payment page (portal /m/<token>).
+    # '' = no link. Regenerating it revokes the old link.
+    portal_token: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    # The plan the mall approved this account for. Paying for another plan is
+    # allowed, and the mall is notified (app/services/subscriptions.py).
+    approved_plan_id: Mapped[int | None] = mapped_column(ForeignKey("subscription_plans.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
     updated_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
 

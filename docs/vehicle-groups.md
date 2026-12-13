@@ -10,7 +10,7 @@ cars can be inside at the same time.
 
 The second car of a private owner is refused at the entry while the first is
 inside. Guards see who a car belongs to, e.g. *Company: ACME Logistics Ltd*
-or *Private: J. Obeid*, in the Vehicles table, the refusal message and the
+or *Private: A. Owner*, in the Vehicles table, the refusal message and the
 exit lookup.
 
 **Visitor passes** let a host admit a guest's plate for a time window and a

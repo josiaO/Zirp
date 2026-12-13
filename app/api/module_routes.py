@@ -47,6 +47,8 @@ def modules_for_route(path: str) -> tuple[str, ...]:
                  "vehicles": "parking.subscribers", "access-plans": "parking.subscribers",
                  "vehicle-groups": "parking.subscribers", "visitor-passes": "parking.subscribers",
                  "exits": "parking.sessions",
+                 "subscription-plans": "parking.subscribers", "subscription-applications": "parking.subscribers",
+                 "staff-notifications": "parking.subscribers",
                  "alpr": "recognition.alpr", "recognition": "recognition.alpr",
                  "captures": "recognition.alpr", "reports": "reports", "ai": "recognition.alpr",
                  "media": "media.streaming", "printers": "parking.sessions",

@@ -44,6 +44,8 @@ class GroupIn(BaseModel):
     exit_release: str = vg.RELEASE_EXIT_LANE
     enabled: bool = True
     notes: str = ""
+    billing: str = "MANUAL"
+    approved_plan_id: int | None = None
     vehicle_ids: list[int] | None = None
 
 
@@ -57,6 +59,8 @@ class GroupPatch(BaseModel):
     exit_release: str | None = None
     enabled: bool | None = None
     notes: str | None = None
+    billing: str | None = None
+    approved_plan_id: int | None = None
 
 
 class MembersIn(BaseModel):

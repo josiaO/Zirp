@@ -105,6 +105,23 @@ def public_route_category(path: str, method: str | None = None) -> str | None:
         return "payment-status"
     if path in PUBLIC_PROVIDER_WEBHOOKS and (not verb or verb == "POST"):
         return "provider-webhook"
+    # Subscriptions: applying, the applicant's status page, and the account
+    # payment page. Every lookup takes a secret token from a link, never a plate.
+    if path == "/api/public/subscription-plans" and (not verb or verb in {"GET", "HEAD"}):
+        return "subscription-plans"
+    if path == "/api/public/subscription-applications" and (not verb or verb == "POST"):
+        return "subscription-apply"
+    if path == "/api/public/subscription-links" and (not verb or verb == "POST"):
+        return "subscription-links"
+    if len(parts) == 4 and parts[:3] == ["api", "public", "subscription-applications"] and (not verb or verb in {"GET", "HEAD"}):
+        return "subscription-status"
+    if len(parts) == 4 and parts[:3] == ["api", "public", "subscriptions"] and (not verb or verb in {"GET", "HEAD"}):
+        return "subscription-account"
+    if len(parts) == 5 and parts[:3] == ["api", "public", "subscriptions"]:
+        if parts[4] == "quote" and (not verb or verb in {"GET", "HEAD"}):
+            return "subscription-quote"
+        if parts[4] == "pay" and (not verb or verb == "POST"):
+            return "subscription-pay"
     if path in PUBLIC_EXACT_PATHS and (not verb or verb in {"GET", "HEAD"}):
         return "health"
     # Manual-open alert photo: the handler accepts only an unexpired HMAC
@@ -169,6 +186,13 @@ def describe() -> dict:
             "GET /p/{token}/qr.png",
             "POST /api/public/payment-intents",
             "GET /api/public/payment-status/{token}",
+            "GET /api/public/subscription-plans",
+            "POST /api/public/subscription-applications",
+            "GET /api/public/subscription-applications/{token}",
+            "POST /api/public/subscription-links",
+            "GET /api/public/subscriptions/{token}",
+            "GET /api/public/subscriptions/{token}/quote",
+            "POST /api/public/subscriptions/{token}/pay",
             "POST /api/webhooks/flutterwave",
             "POST /api/webhooks/clickpesa",
             "GET /health",
@@ -178,6 +202,13 @@ def describe() -> dict:
 
 PUBLIC_RATE_LIMITS: dict[str, tuple[int, float]] = {
     "payment-intent": (10, 60.0),
+    "subscription-apply": (10, 600.0),
+    "subscription-links": (3, 600.0),
+    "subscription-pay": (10, 60.0),
+    "subscription-quote": (120, 60.0),
+    "subscription-account": (60, 60.0),
+    "subscription-status": (60, 60.0),
+    "subscription-plans": (60, 60.0),
     "provider-webhook": (120, 60.0),
     "payment-status": (120, 60.0),
     "alert-photo": (30, 60.0),

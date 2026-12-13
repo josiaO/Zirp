@@ -80,6 +80,22 @@ def _operator_name(user: User | None) -> str:
     return str(user.full_name or user.username or f"user {user.id}")[:120]
 
 
+def effective_limit(db: Session, group: VehicleGroup) -> int:
+    """Cars of the group allowed inside at once (0 = no limit to enforce).
+
+    MANUAL billing: the group's own policy (PRIVATE 1, FLEET as configured).
+    SUBSCRIPTION billing: what was paid for - the active subscription's car
+    count. Without a paid period the cars are not subscribers at all (they
+    pay per visit, app/services/access.py), so there is nothing to hold.
+    """
+    if getattr(group, "billing", "MANUAL") == "SUBSCRIPTION":
+        from app.services.subscriptions import paid_seats
+
+        return paid_seats(db, group)
+    policy = policy_of(group)
+    return policy.max_active_sessions if policy.enforced else 0
+
+
 def policy_of(group: VehicleGroup) -> vg.GroupPolicy:
     return vg.normalize_policy(group.kind, group.max_active_sessions, group.exit_release)
 
@@ -178,8 +194,8 @@ def claim_for_session(
     group = db.get(VehicleGroup, int(group_id))
     if group is None or not group.enabled:
         return None
-    policy = policy_of(group)
-    if not policy.enforced:
+    limit = effective_limit(db, group)
+    if limit <= 0:
         return None
     if _postgres(db):
         # Serialize claims for this group across lanes, processes and nodes.
@@ -196,7 +212,7 @@ def claim_for_session(
             db.flush()
             held.remove(occ)
     used = {occ.slot for occ in held}
-    free = next((slot for slot in range(1, policy.max_active_sessions + 1) if slot not in used), None)
+    free = next((slot for slot in range(1, limit + 1) if slot not in used), None)
     if free is None:
         raise vg.GroupOccupied(group_dict(group), [occupancy_dict(db, occ) for occ in held])
     occ = VehicleGroupOccupancy(
@@ -219,11 +235,11 @@ def blockers_for(db: Session, group_id: int) -> tuple[dict, list[dict]] | None:
     group = db.get(VehicleGroup, int(group_id))
     if group is None or not group.enabled:
         return None
-    policy = policy_of(group)
-    if not policy.enforced:
+    limit = effective_limit(db, group)
+    if limit <= 0:
         return None
     held = held_occupancies(db, group.id)
-    if len(held) < policy.max_active_sessions:
+    if len(held) < limit:
         return None
     return group_dict(group), [occupancy_dict(db, occ) for occ in held]
 
@@ -566,6 +582,9 @@ def group_dict(group: VehicleGroup, db: Session | None = None) -> dict[str, Any]
         "exit_release": group.exit_release,
         "enabled": bool(group.enabled),
         "notes": group.notes or "",
+        "billing": getattr(group, "billing", "MANUAL") or "MANUAL",
+        "approved_plan_id": getattr(group, "approved_plan_id", None),
+        "has_payment_link": bool(getattr(group, "portal_token", "")),
     }
     if db is not None:
         members = list(db.scalars(
@@ -575,8 +594,13 @@ def group_dict(group: VehicleGroup, db: Session | None = None) -> dict[str, Any]
         out["members"] = [{"id": v.id, "plate": v.plate, "owner_name": v.owner_name or "", "enabled": bool(v.enabled)}
                           for v in members]
         out["inside"] = [occupancy_dict(db, occ) for occ in held]
-        limit = int(group.max_active_sessions or 0)
+        limit = effective_limit(db, group)
         out["locked"] = bool(limit and len(held) >= limit)
+        out["effective_limit"] = limit
+        if out["billing"] == "SUBSCRIPTION":
+            from app.services.subscriptions import account_summary
+
+            out["subscription"] = account_summary(db, group)
     return out
 
 
@@ -609,6 +633,15 @@ def save_group(db: Session, data: dict[str, Any], *, group: VehicleGroup | None 
         current.notes = str(data["notes"] or "")
     if "enabled" in data:
         current.enabled = bool(data["enabled"])
+    if "billing" in data:
+        from app.domain.subscriptions import BILLING_MODES
+
+        billing = str(data["billing"] or "MANUAL").upper()
+        if billing not in BILLING_MODES:
+            raise ValueError(f"Billing must be one of {', '.join(BILLING_MODES)}")
+        current.billing = billing
+    if "approved_plan_id" in data:
+        current.approved_plan_id = int(data["approved_plan_id"]) if data["approved_plan_id"] else None
     current.updated_at = utcnow()
     if group is None:
         db.add(current)
