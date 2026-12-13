@@ -22,7 +22,7 @@ class SerialQrScanner(
     /** Every chunk as it arrives, for the hardware check. */
     private val raw: ((ByteArray, Int) -> Unit)? = null,
     /** The speed setup names; 0 when the transport has none to change. */
-    private val baud: Int = 0,
+    baud: Int = 0,
 ) : QrScanner, Closeable {
     constructor(transport: SerialTransport, log: (String) -> Unit = {}) : this({ transport }, log)
 
@@ -33,6 +33,9 @@ class SerialQrScanner(
 
     @Volatile var state: String = "starting"
         private set
+
+    private val configured = baud
+    private val hunt = BaudHunt(baud)
 
     @Volatile private var running = true
     @Volatile private var transport: SerialTransport? = null
@@ -46,9 +49,10 @@ class SerialQrScanner(
         state = text
     }
 
-    private val hunt = BaudHunt(baud)
+    /** The speed listened at now: after a clean scan, the scanner's real speed. */
+    val baud: Int get() = hunt.baud
 
-    private fun listening() = if (baud > 0) "reading at ${hunt.baud} baud${if (hunt.settled) "" else ": scan a code"}" else "reading"
+    private fun listening() = if (configured > 0) "reading at ${hunt.baud} baud${if (hunt.settled) "" else ": scan a code"}" else "reading"
 
     private fun readLoop() {
         val buffer = ByteArray(256)
@@ -57,7 +61,7 @@ class SerialQrScanner(
             val t = transport ?: try {
                 open().also {
                     transport = it
-                    if (baud > 0 && hunt.baud != baud) runCatching { it.setBaud(hunt.baud) }
+                    if (configured > 0 && hunt.baud != configured) runCatching { it.setBaud(hunt.baud) }
                     setState(listening())
                 }
             } catch (e: Exception) {

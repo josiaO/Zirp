@@ -53,8 +53,13 @@ class UsbQrScanner(
     @Volatile var state: String = "starting"
         private set
 
+    private val hunt = BaudHunt(baud)
+
     @Volatile private var running = true
-    private var open: Opened? = null
+    @Volatile private var open: Opened? = null
+
+    /** The device being read, once one is open. */
+    val device: UsbDevice? get() = open?.device
 
     private val thread = Thread({ loop() }, "usb-qr-scanner").apply {
         isDaemon = true
@@ -74,7 +79,6 @@ class UsbQrScanner(
             serial?.read(buffer, 100) ?: connection!!.bulkTransfer(endpoint!!, buffer, buffer.size, 100)
     }
 
-    private val hunt = BaudHunt(baud)
 
     private fun setState(text: String) {
         if (text != state) log("USB scanner: $text")

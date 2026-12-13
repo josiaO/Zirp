@@ -147,12 +147,19 @@ When you do not know where a device is plugged in, let the kiosk find it:
 
 - **Find scanner** listens on every port at once (the board's serial ports,
   each USB serial chip, a USB scanner) and tries the common speeds. Scan a QR
-  two or three times: a `CODE from …` line names the port to set. A scan that
+  two or three times. The first port a code comes from is **saved in setup**
+  (type, port and speed): go back to the kiosk screen and scan. A scan that
   arrives as noise is the wrong speed; the next one is tried by itself.
 - **Find printer** asks every port for a printer status at 9600, 115200,
   19200, 38400, 57600 and 4800 baud, and prints a line on the port that
-  answers, with the type, port and baud to set. The note reader's port is
-  skipped.
+  answers, and **saves it in setup**. The note reader's port is skipped.
+
+Kiosks often have several identical USB serial cables (scanner, card reader,
+barrier). They share one id, so setup names one by the USB socket it is
+plugged into: `usb:067b:23a3@1-1.3` (List USB devices shows each device's name
+in brackets). Keep each cable in its socket. If setup names only the id and
+the board has several, the kiosk listens on all of them, keeps the one the
+first scan comes from and saves its socket and speed by itself.
 
 Serial printers and scanners also find their speed by themselves in use: a
 printer is asked for its status when it opens, and a scanner moves on to the
@@ -250,7 +257,7 @@ the launcher. The icon and a logo for stickers and documents are in
 | Test print says *waiting for permission* | Press OK on Android's dialog (tick *Use by default*) and press Test print again. No dialog: leave the kiosk lock in setup first, then try again |
 | Test print says *sent* but nothing comes out | Wrong port or baud. **Hardware check → Find printer** asks every port and prints a line on the right one. A blank USB port now takes only a device that answers like a printer, never the scanner's serial chip |
 | Paper sensor says *paper out* or *no reply* with paper in | *No reply* is normal for printers without status replies. Since 0.2.2 noise on the line is no longer read as paper out; if it still says so, check the paper roll sits on the sensor |
-| Scanning does nothing, the scanner beeps | The status line at the bottom of the kiosk screen says what the scanner is doing. **Hardware check → Find scanner** and scan two or three times: the `CODE from …` line gives the port. An RS-232 / RJ45 scanner is serial: set *serial* with that port (or *USB scanner* for a USB serial chip) |
+| Scanning does nothing, the scanner beeps | The status line at the bottom of the kiosk screen says what the scanner is doing. **Hardware check → Find scanner** and scan two or three times: it saves the port the code came from. With several identical USB serial cables, the port needs its `@socket`; Find scanner adds it |
 | A short code scans but a receipt's QR does not | Long codes come from the scanner in several USB reports. Since this version the app joins them; update the kiosk app |
 | The kiosk is silent | Voice and sounds on in setup, the volume, and a text-to-speech voice for that language (setup shows it) |
 | Help calls do not ring on the PC | Zirp on the PC is older than the kiosk, or the person signed in cannot see alerts |

@@ -19,6 +19,7 @@ import com.zirp.kiosk.AutoCloseableScanner
 import com.zirp.kiosk.Hardware
 import com.zirp.kiosk.R
 import com.zirp.kiosk.TAG
+import com.zirp.kiosk.config.PrinterType
 import com.zirp.kiosk.config.ScannerType
 import com.zirp.kiosk.container
 import com.zirp.kiosk.hal.vendor.printer.EscPosPrinter
@@ -56,8 +57,10 @@ class HardwareCheckActivity : AppCompatActivity() {
     private lateinit var directButton: Button
     private lateinit var findScannerButton: Button
     private lateinit var findPrinterButton: Button
-    /** Find scanner: one listener per port, by port name. */
-    private var finders: List<Pair<String, AutoCloseableScanner>> = emptyList()
+    /** Find scanner: one listener per port; [use] is the setup it would mean (type, port), [baud] the speed found. */
+    private class Listener(val name: String, val scanner: AutoCloseableScanner, val use: () -> Pair<ScannerType, String>?, val baud: () -> Int)
+    private var finders: List<Listener> = emptyList()
+    private var scannerSaved = false
     private var findJobs: List<Job> = emptyList()
     private var printerSearch: Job? = null
     private val lines = ArrayDeque<String>()
@@ -200,6 +203,9 @@ class HardwareCheckActivity : AppCompatActivity() {
 
     private fun boardPorts(): List<File> = File("/dev").listFiles { f -> SERIAL.matches(f.name) }?.sortedBy { it.name }.orEmpty()
 
+    /** The board's own UARTs. ttyUSB / ttyACM are the kernel's names for USB serial chips, which are searched as USB devices (stable). */
+    private fun uartPorts(skip: String) = boardPorts().filter { !it.name.startsWith("ttyUSB") && !it.name.startsWith("ttyACM") && it.path != skip }
+
     // --- find scanner: listen everywhere --------------------------------------------------
 
     private fun toggleFindScanner() {
@@ -208,31 +214,57 @@ class HardwareCheckActivity : AppCompatActivity() {
         container.reload()
         val config = container.configStore.load()
         val baud = config.scannerBaud
-        val skip = config.validatorPort.trim()
-        val list = mutableListOf<Pair<String, AutoCloseableScanner>>()
-        for (f in boardPorts()) {
+        val list = mutableListOf<Listener>()
+        for (f in uartPorts(config.validatorPort.trim())) {
             val path = f.path
-            if (path == skip) continue
-            list += path to AutoCloseableScanner(SerialQrScanner({ RootSerialPort(path, LineSettings(baud)) }, {}, { b, n -> raw(b, n, path) }, baud))
+            val s = SerialQrScanner({ RootSerialPort(path, LineSettings(baud)) }, {}, { b, n -> raw(b, n, path) }, baud)
+            list += Listener(path, AutoCloseableScanner(s), { ScannerType.SERIAL to path }, { s.baud })
         }
         val serialChips = runCatching { UsbAccess.manager(this).deviceList.values.filter(UsbAccess::isSerial) }.getOrDefault(emptyList())
         for (device in serialChips) {
-            if (device.vendorId == UsbAccess.FTDI_VENDOR_ID) continue        // the note reader
-            val name = "USB serial ${UsbAccess.short(device)}"
-            list += name to AutoCloseableScanner(SerialQrScanner({ UsbSerialTransport.open(this, device, LineSettings(baud)) }, {}, { b, n -> raw(b, n, name) }, baud))
+            if (device.vendorId == UsbAccess.FTDI_VENDOR_ID || UsbAccess.isPrinter(device)) continue   // the note reader, the printer
+            val name = UsbAccess.spec(device)
+            val s = SerialQrScanner({ UsbSerialTransport.open(this, device, LineSettings(baud)) }, {}, { b, n -> raw(b, n, name) }, baud)
+            list += Listener(name, AutoCloseableScanner(s), { ScannerType.SERIAL to UsbAccess.setting(this, device) }, { s.baud })
         }
-        list += "USB scanner" to AutoCloseableScanner(UsbQrScanner(this, UsbIds(null, null), log = {}, raw = { b, n -> raw(b, n, "USB scanner") }, skipSerial = true))
+        val usb = UsbQrScanner(this, UsbIds(null, null), log = {}, raw = { b, n -> raw(b, n, "USB scanner") }, skipSerial = true)
+        list += Listener("USB scanner", AutoCloseableScanner(usb), { usb.device?.let { ScannerType.USB to UsbAccess.setting(this, it) } }, { baud })
         finders = list
-        findJobs = list.map { (name, scanner) -> lifecycleScope.launch { scanner.scans.collect { add("CODE from $name: $it  <- set the scanner to this port") } } }
+        scannerSaved = false
+        findJobs = list.map { l ->
+            lifecycleScope.launch {
+                l.scanner.scans.collect { code ->
+                    add("CODE from ${l.name}${if (l.use()?.first == ScannerType.SERIAL) " at ${l.baud()} baud" else ""}: $code")
+                    if (!scannerSaved) {
+                        scannerSaved = true
+                        useScanner(l)
+                    }
+                }
+            }
+        }
         findScannerButton.text = "Stop finding"
-        add("find scanner: listening on ${list.joinToString { it.first }}. Scan a QR code, two or three times.")
+        add("find scanner: listening on ${list.joinToString { it.name }}. Scan a QR code, two or three times.")
         tickState()
+    }
+
+    /** Saves the port a code came from as the kiosk's scanner: nothing to type. */
+    private fun useScanner(l: Listener) {
+        val (type, port) = l.use() ?: return add("could not tell which device ${l.name} is: set it in setup")
+        val store = container.configStore
+        val before = store.load()
+        val baud = if (type == ScannerType.SERIAL) l.baud() else before.scannerBaud
+        store.save(before.copy(scanner = type, scannerPort = port, scannerBaud = baud), null)
+        add("SAVED in setup: scanner ${type.name.lowercase()}, port $port" + (if (type == ScannerType.SERIAL) ", $baud baud" else "") +
+            " (was ${before.scanner.name.lowercase()} '${before.scannerPort}'). Go back to the kiosk screen and scan.")
+        state.text = "Scanner found and saved: $port"
+        // Let go of every port, so the kiosk can open the scanner.
+        state.post { stopFind(); state.text = "Scanner found and saved: $port" }
     }
 
     private fun stopFind() {
         findJobs.forEach { it.cancel() }
         findJobs = emptyList()
-        finders.forEach { runCatching { it.second.close() } }
+        finders.forEach { runCatching { it.scanner.close() } }
         finders = emptyList()
         if (::findScannerButton.isInitialized) findScannerButton.text = "Find scanner"
         if (::state.isInitialized && !listeningKeys && reader == null) state.text = ""
@@ -240,39 +272,46 @@ class HardwareCheckActivity : AppCompatActivity() {
 
     // --- find printer: ask everywhere -----------------------------------------------------
 
+    /** A port that answered like a printer, and the setup that means. */
+    private class PrinterFound(val type: PrinterType, val port: String, val baud: Int?, val text: String)
+
     private fun findPrinter() {
         if (printerSearch?.isActive == true) return
         stopDirect()
         stopFind()
         container.reload()
         val config = container.configStore.load()
-        val skip = config.validatorPort.trim()
         add("find printer: asking every port at ${LineSettings.COMMON_BAUDS.joinToString()} baud (the note reader's port is skipped)")
         findPrinterButton.isEnabled = false
         printerSearch = lifecycleScope.launch(Dispatchers.IO) {
-            val found = mutableListOf<String>()
-            for (f in boardPorts()) {
-                if (f.path == skip) continue
-                askPrinter(f.path, "Printer: serial, port ${f.path}", printAnyway = false, config.printerBaud) {
+            val found = mutableListOf<PrinterFound>()
+            for (f in uartPorts(config.validatorPort.trim())) {
+                askPrinter(f.path, PrinterType.SERIAL, f.path, printAnyway = false, config.printerBaud) {
                     RootSerialPort(f.path, LineSettings(config.printerBaud))
                 }?.let(found::add)
             }
             for (device in runCatching { UsbPrinterTransport.candidates(this@HardwareCheckActivity, null) }.getOrDefault(emptyList())) {
-                val ids = "%04x:%04x".format(device.vendorId, device.productId)
-                askPrinter("USB ${UsbAccess.short(device)}", "Printer: USB, port $ids", printAnyway = UsbAccess.isPrinter(device), config.printerBaud) {
+                askPrinter(UsbAccess.spec(device), PrinterType.USB, UsbAccess.setting(this@HardwareCheckActivity, device), printAnyway = UsbAccess.isPrinter(device), config.printerBaud) {
                     UsbPrinterTransport.open(this@HardwareCheckActivity, device, LineSettings(config.printerBaud))
                 }?.let(found::add)
             }
             runOnUiThread {
-                add(if (found.isEmpty()) "find printer: no port answered. Check the printer's power and cable; a printer without status replies " +
-                    "can still print: try Test print on each port." else "find printer: done. In setup: " + found.joinToString(" or "))
                 findPrinterButton.isEnabled = true
+                // A printer that answered beats one that only took the bytes.
+                val best = found.firstOrNull { it.baud != null } ?: found.firstOrNull()
+                    ?: return@runOnUiThread add("find printer: no port answered. Check the printer's power and cable.")
+                val store = container.configStore
+                val before = store.load()
+                store.save(before.copy(printer = best.type, printerPort = best.port, printerBaud = best.baud ?: before.printerBaud), null)
+                add("SAVED in setup: printer ${best.type.name.lowercase()}, port ${best.port}" + (best.baud?.let { ", $it baud" } ?: "") +
+                    " (was ${before.printer.name.lowercase()} '${before.printerPort}'). A line was printed on it." +
+                    if (found.size > 1) " Also answered: " + found.filter { it !== best }.joinToString { it.text } else "")
             }
         }
     }
 
     /** Asks one port for a printer status; on an answer (or a USB printer that never answers) prints a line there. */
-    private fun askPrinter(name: String, setting: String, printAnyway: Boolean, configured: Int, open: () -> SerialTransport): String? {
+    private fun askPrinter(name: String, type: PrinterType, port: String, printAnyway: Boolean, configured: Int, open: () -> SerialTransport): PrinterFound? {
         val t = try {
             open()
         } catch (e: Exception) {
@@ -285,10 +324,10 @@ class HardwareCheckActivity : AppCompatActivity() {
                 runOnUiThread { add("$name: no printer answer") }
                 return null
             }
-            val result = if (baud != null) "$setting, baud $baud" else "$setting (it does not answer status; check the paper came out)"
+            val text = "${type.name.lowercase()} $port" + (baud?.let { " at $it baud" } ?: " (no status replies)")
             runOnUiThread { add("$name: ${if (baud != null) "PRINTER answers at $baud baud" else "a USB printer"}: printing a line on it") }
-            t.write(byteArrayOf(0x1B, 0x40) + "Zirp hardware check\n$result\n\n\n\n\n".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x1D, 0x56, 0x42, 0))
-            return result
+            t.write(byteArrayOf(0x1B, 0x40) + "Zirp hardware check\nPrinter: $text\n\n\n\n\n".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x1D, 0x56, 0x42, 0))
+            return PrinterFound(type, port, baud, text)
         } catch (e: Exception) {
             runOnUiThread { add("$name: ${e.message}") }
             return null
@@ -321,7 +360,7 @@ class HardwareCheckActivity : AppCompatActivity() {
         val r = reader
         state.text = when {
             r != null -> "Reader: ${r.state}"
-            finders.isNotEmpty() -> finders.joinToString("\n") { (name, s) -> "$name: ${s.state}" }
+            finders.isNotEmpty() -> finders.joinToString("\n") { "${it.name}: ${it.scanner.state}" }
             else -> return
         }
         state.postDelayed({ tickState() }, 1000)
