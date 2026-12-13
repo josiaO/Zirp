@@ -658,3 +658,75 @@ def test_render_operator_workspaces(application, fixture_ui, tmp_path):
         assert window.grab().save(str(output / filename))
     assert set(fixture_ui[0].requests) <= {"/dashboard", "/backup", "/sessions"}
     window.close()
+
+
+def _sign_out_fixture(monkeypatch, accept):
+    from PySide6.QtWidgets import QDialog
+
+    class SessionApi(FixtureApi):
+        username = "operator1"
+        signed_in_as_device = False
+
+        def __init__(self):
+            super().__init__()
+            self.logged_out = 0
+
+        def logout(self):
+            self.logged_out += 1
+            self.username = ""
+
+    session = SessionApi()
+    for module in (main, desk, common, live_cameras, live_pane):
+        monkeypatch.setattr(module, "api", session)
+
+    class FakeLogin:
+        def __init__(self, kiosk_station=False):
+            assert kiosk_station is False
+
+        def exec(self):
+            if accept:
+                session.username = "admin"
+                return QDialog.DialogCode.Accepted
+            return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(main, "Login", FakeLogin)
+    return session
+
+
+def test_sign_out_rebuilds_the_window_for_the_next_account(application, fixture_ui, monkeypatch):
+    session = _sign_out_fixture(monkeypatch, accept=True)
+    window = main.MainWindow()
+    assert "operator1" in window.user_button.text()
+    menu = window.menuBar().actions()[0].menu()
+    assert any(action.text() == "Sign out / Switch user" for action in menu.actions())
+    quits = []
+    monkeypatch.setattr(application, "quit", lambda: quits.append(True))
+    window.show()
+    replacement = window.sign_out()
+    assert session.logged_out == 1
+    assert replacement is not None and replacement is not window
+    assert replacement.isVisible() and not window.isVisible()
+    assert "admin" in replacement.user_button.text()
+    assert application.quitOnLastWindowClosed()
+    assert not quits
+
+
+def test_cancelled_sign_in_after_sign_out_closes_the_app(application, fixture_ui, monkeypatch):
+    session = _sign_out_fixture(monkeypatch, accept=False)
+    window = main.MainWindow()
+    quits = []
+    monkeypatch.setattr(application, "quit", lambda: quits.append(True))
+    window.show()
+    assert window.sign_out() is None
+    assert session.logged_out == 1
+    assert not window.isVisible()
+    assert quits == [True]
+
+
+def test_enrolled_kiosk_has_no_sign_out(application, fixture_ui, monkeypatch):
+    session = _sign_out_fixture(monkeypatch, accept=True)
+    session.signed_in_as_device = True
+    window = main.MainWindow()
+    assert not hasattr(window, "user_button")
+    menu = window.menuBar().actions()[0].menu()
+    assert not any(action.text() == "Sign out / Switch user" for action in menu.actions())

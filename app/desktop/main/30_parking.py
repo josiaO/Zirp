@@ -786,12 +786,16 @@ class Payments(QWidget):
         self.total=QLabel(""); self.total.setStyleSheet("font-weight:700")
         self.status=QLabel(""); self.status.setWordWrap(True)
         row=QHBoxLayout(); row.addWidget(self.total); row.addWidget(self.status, 1); l.addLayout(row)
+        # Provider state and "check pending now" (was in the web portal only).
+        self.provider=ProviderHealthBox(); l.addWidget(self.provider)
         self._loaded=False
     def showEvent(self, event):
         super().showEvent(event)
         if not self._loaded:
             self._loaded=True
             self.refresh()
+            if hasattr(api, "base_url"):
+                self.provider.refresh()
     def refresh(self):
         self.status.setText("Loading payments…")
         from urllib.parse import urlencode
@@ -1007,6 +1011,9 @@ class Fees(QWidget):
         self.save_btn=save; self.reload_btn=reload_btn
         actions.addWidget(save); actions.addWidget(reload_btn); actions.addStretch(); l.addLayout(actions)
         self.out=QLabel(""); self.out.setWordWrap(True); l.addWidget(self.out)
+        if api.can("fees.view") or api.can("fees.manage"):
+            # Quote a stay against the saved tariff (was browser-console only).
+            self.quote=TariffQuoteBox(); l.addWidget(self.quote)
         l.addStretch()
         self._loaded=False
     def showEvent(self, event):

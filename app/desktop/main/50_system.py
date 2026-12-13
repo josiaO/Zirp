@@ -613,6 +613,7 @@ class SettingsPage(QWidget):
             self._build_recognition()
             self._build_payments()
             self._build_alerts()
+            self._build_admin_tools()
             self._build_developer()
 
     # ------------------------------------------------------------ helpers --
@@ -1033,8 +1034,16 @@ class SettingsPage(QWidget):
         self.dev_save=QPushButton("Save developer controls"); self.dev_save.clicked.connect(self.save_developer)
         row.addWidget(self.dev_save); row.addStretch(); v.addLayout(row)
         self.dev_status=self._status_label(); v.addWidget(self.dev_status)
+        # Record counts and deleting test captures/sessions (was browser-console only).
+        self.dev_data=DeveloperDataBox(); v.addWidget(self.dev_data)
         v.addStretch()
         self.tabs.addTab(self._scroll(page), "Developer")
+
+    # ------------------------------------------------- lanes and modules --
+    def _build_admin_tools(self):
+        # Edge Node lane assignment and module profile (were browser-console only).
+        self.admin_tools=AdminToolsPage(on_modules_saved=lambda: show_status(self, "Modules saved."))
+        self.tabs.addTab(self._scroll(self.admin_tools), "Lanes & modules")
 
     def _sync_appearance(self, combo, name):
         previous = combo.blockSignals(True)
@@ -1064,6 +1073,7 @@ class SettingsPage(QWidget):
                 self.load_recognition()
             if hasattr(self, "dev_save"):
                 self.load_developer()
+                self.dev_data.refresh()
             if hasattr(self, "cal_table"):
                 self.load_calibration()
 

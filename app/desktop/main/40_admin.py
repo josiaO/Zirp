@@ -60,8 +60,8 @@ class Users(QWidget):
     def _fill(self, rows):
         rows=rows or []
         self.status.setText("")
-        # Kiosk service accounts are managed under Kiosk devices below.
-        rows=[u for u in rows if not str(u.get("username") or "").startswith("kiosk-device:")]
+        # The server leaves kiosk service accounts out of /users; they are
+        # managed under Kiosk devices below.
         self.rows=rows
         self.table.setRowCount(len(rows))
         for r,u in enumerate(rows):

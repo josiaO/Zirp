@@ -189,15 +189,7 @@ def main():
         cpu_watch.start()          # logs what is busy when the desktop uses a lot of CPU
     except Exception:
         pass
-    if config.is_kiosk:
-        w.showFullScreen()   # driver-facing payment kiosk
-    elif w.restored_geometry:
-        w.show()
-    else:
-        w.showMaximized()
-    if w.nav.count():
-        w.nav.setCurrentRow(0)
-        w._show_page(0)
+    present_main_window(w, kiosk=config.is_kiosk)
     return app.exec()
 
 if __name__ == "__main__": raise SystemExit(main())

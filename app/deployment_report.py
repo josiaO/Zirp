@@ -190,7 +190,8 @@ def collect_hardware(db, *, now: datetime, node_id: str = "", edge_node: bool = 
         )
         devices.append(Device("ALPR camera", camera.name, state, detail))
     if not edge_node:
-        for kiosk in db.scalars(select(KioskDevice).order_by(KioskDevice.id)):
+        # A deleted kiosk is kept only for its money records; it is not a device.
+        for kiosk in db.scalars(select(KioskDevice).where(KioskDevice.status != "DELETED").order_by(KioskDevice.id)):
             seen = _aware(kiosk.last_seen_at)
             if kiosk.revoked_at is not None or str(kiosk.status).upper() != "ACTIVE":
                 devices.append(Device("Payment kiosk", kiosk.name or kiosk.device_id, HW_CONFIGURED, "revoked or inactive"))
@@ -561,7 +562,8 @@ def collect(*, probes: Probes | None = None, deployment=None, data_dir: Path | N
                     policy = site_policy(db)
                     site = {k: policy.get(k) for k in ("name", "site_code", "country", "currency", "timezone", "language", "plate_validation")}
                     if is_server:
-                        users = db.scalar(select(func.count(User.id))) or 0
+                        from app.services.users import SERVICE_ACCOUNT_PREFIX
+                        users = db.scalar(select(func.count(User.id)).where(~User.username.startswith(SERVICE_ACCOUNT_PREFIX))) or 0
                         add("configuration", "Administrator account", PASS if users else FAIL,
                             f"{users} user account(s)", "" if users else "Run setup again to create the administrator.")
                         add("configuration", "Site identity", PASS if policy.get("site_code") else WARN,

@@ -27,7 +27,7 @@ from app.security import create_session, hash_password, verify_password
 
 KIOSK_ROLE = "Kiosk Operator"
 CASH_DEVICE_ROLE = "Kiosk Cash Device"
-KIOSK_USERNAME_PREFIX = "kiosk-device:"
+from app.services.users import SERVICE_ACCOUNT_PREFIX as KIOSK_USERNAME_PREFIX  # noqa: E402  one name for both
 KIND_DESKTOP = "DESKTOP"
 KIND_ANDROID_CASH = "ANDROID_CASH"
 DEVICE_KINDS = {KIND_DESKTOP: KIOSK_ROLE, KIND_ANDROID_CASH: CASH_DEVICE_ROLE}

@@ -1,5 +1,23 @@
 from __future__ import annotations
 
+_OPEN_WINDOWS=[]   # keeps the current main window alive after a user switch
+
+
+def present_main_window(w, kiosk=False):
+    """Show a freshly built main window on its first page."""
+    if kiosk:
+        w.showFullScreen()   # driver-facing payment kiosk
+    elif w.restored_geometry:
+        w.show()
+    else:
+        w.showMaximized()
+    if w.nav.count():
+        w.nav.setCurrentRow(0)
+        w._show_page(0)
+    _OPEN_WINDOWS[:]=[w]
+    return w
+
+
 class MainWindow(DesktopShell):
     def __init__(self):
         super().__init__()
@@ -319,9 +337,45 @@ class MainWindow(DesktopShell):
             "Correct the saved Site Server, node, or database settings",
         ))
         menu.addSeparator()
+        if not getattr(api, "signed_in_as_device", False):
+            # An enrolled kiosk signs itself in again; only people switch accounts.
+            menu.addAction(add_act("Sign out / Switch user", "Ctrl+L", self.sign_out,
+                                   "Sign out and let someone else sign in. The lanes keep running."))
+            self.user_button=QToolButton()
+            self.user_button.setText(f"Signed in as {getattr(api, 'username', '') or '—'}  ·  Sign out")
+            self.user_button.setAccessibleName("Sign out or switch user")
+            self.user_button.setToolTip("Sign out and let someone else sign in (Ctrl+L). The lanes keep running.")
+            self.user_button.clicked.connect(self.sign_out)
+            self.statusBar().addPermanentWidget(self.user_button)
+        menu.addSeparator()
         help_action=add_act("Keyboard shortcuts", ["F1", "Ctrl+/"], self._shortcut_help)
         menu.addAction(help_action)
         self.finish_shell(refresh_action, help_action)
+
+    def sign_out(self):
+        """End this account's session and show the sign-in dialog again.
+
+        The window is rebuilt for whoever signs in next, so its pages follow
+        the new account's permissions (operator <-> admin). Gates, cameras
+        and recognition run in the Site Service, not in this window, so the
+        lanes are not interrupted. Cancelling the sign-in closes the app.
+        """
+        app=QApplication.instance()
+        quit_on_close=app.quitOnLastWindowClosed()
+        app.setQuitOnLastWindowClosed(False)   # no visible window while the dialog is up
+        try:
+            api.logout()
+            self.hide()
+            login=Login(kiosk_station=False)
+            if login.exec()!=QDialog.DialogCode.Accepted:
+                self.close()
+                app.quit()
+                return None
+            replacement=present_main_window(MainWindow(), kiosk=False)
+            self.close()
+            return replacement
+        finally:
+            app.setQuitOnLastWindowClosed(quit_on_close)
 
     def _reconfigure_deployment(self):
         from app.deployment import installer_role_lock, load_deployment_config

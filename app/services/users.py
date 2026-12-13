@@ -7,6 +7,25 @@ from sqlalchemy.orm import Session, selectinload
 from app.models import AuthSession, Role, User, UserRole, UserStatus
 from app.security import hash_password, user_permissions
 
+# Kiosk devices sign in through a service account named "kiosk-device:<id>".
+# Those accounts belong to the kiosk, not to a person: they are created,
+# revoked and deleted with the device under Kiosk devices. The server, not each
+# client, keeps them out of the people list, so every client (desktop, browser
+# console, portal) shows the same users after a kiosk is deleted.
+SERVICE_ACCOUNT_PREFIX = "kiosk-device:"
+SERVICE_ACCOUNT_MESSAGE = ("This is a kiosk's sign-in account. Manage it under Kiosk devices: "
+                           "deleting or revoking the kiosk takes care of its account.")
+
+
+def is_service_account(user: User | None) -> bool:
+    return user is not None and str(user.username or "").startswith(SERVICE_ACCOUNT_PREFIX)
+
+
+def require_person_account(user: User | None) -> None:
+    """Refuse a people-management action on a kiosk's service account."""
+    if is_service_account(user):
+        raise HTTPException(409, SERVICE_ACCOUNT_MESSAGE)
+
 
 def load_user(db: Session, user_id: int) -> User | None:
     return db.scalar(
@@ -16,14 +35,11 @@ def load_user(db: Session, user_id: int) -> User | None:
     )
 
 
-def load_users(db: Session) -> list[User]:
-    return list(
-        db.scalars(
-            select(User)
-            .options(selectinload(User.roles).selectinload(UserRole.role))
-            .order_by(User.id)
-        ).all()
-    )
+def load_users(db: Session, *, include_service_accounts: bool = False) -> list[User]:
+    query = select(User).options(selectinload(User.roles).selectinload(UserRole.role)).order_by(User.id)
+    if not include_service_accounts:
+        query = query.where(~User.username.startswith(SERVICE_ACCOUNT_PREFIX))
+    return list(db.scalars(query).all())
 
 
 def user_dict(user: User) -> dict:
@@ -81,6 +97,8 @@ def ensure_not_last_admin(db: Session, user: User, next_roles: list[str] | None 
 
 
 def create_user(db: Session, *, username: str, full_name: str, password: str, status: str, roles: list[str]) -> User:
+    if str(username or "").startswith(SERVICE_ACCOUNT_PREFIX):
+        raise HTTPException(400, f"Usernames starting with '{SERVICE_ACCOUNT_PREFIX}' are reserved for kiosk devices")
     if db.scalar(select(User).where(User.username == username)):
         raise HTTPException(409, "Username already exists")
     user = User(
@@ -100,6 +118,7 @@ def create_user(db: Session, *, username: str, full_name: str, password: str, st
 
 
 def update_user(db: Session, user: User, *, full_name: str | None, password: str | None, status: str | None, roles: list[str] | None) -> User:
+    require_person_account(user)
     ensure_not_last_admin(db, user, next_roles=roles)
     security_changed = bool(password) or status is not None or roles is not None
     if full_name is not None:
@@ -125,6 +144,7 @@ def update_user(db: Session, user: User, *, full_name: str | None, password: str
 def delete_user(db: Session, user: User, acting_user_id: int) -> None:
     if user.id == acting_user_id:
         raise HTTPException(409, "Cannot delete the signed-in account")
+    require_person_account(user)
     ensure_not_last_admin(db, user, deleting=True)
     db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
     db.delete(user)
