@@ -371,7 +371,9 @@ class ProviderHealthBox(QGroupBox):
         while self.form.rowCount():
             self.form.removeRow(0)
         for label, value in provider_summary(health):
-            text = QLabel(value); text.setWordWrap(True)
+            text = QLabel(value)
+            # Wrapping inside a form row lost the last word ("…no real"); only long notes wrap.
+            text.setWordWrap(len(value) > 90)
             self.form.addRow(label, text)
 
     def reconcile(self):

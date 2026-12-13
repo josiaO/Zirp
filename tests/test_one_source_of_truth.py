@@ -91,3 +91,30 @@ def test_desktop_logout_ends_the_server_session_and_forgets_it():
         client.token = "again"
         client.logout()  # unreachable server: still signed out here
     assert client.token == ""
+
+
+def test_setup_wizard_reads_the_saved_driver_language():
+    """The wizard showed English whatever was saved: it read a topology row with no language."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.db import Base
+    from app.services.modules import onboarding_status
+    from app.services.site_policy import save_site_policy
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as db:
+        save_site_policy(db, {"language": "sw", "timezone": "Africa/Dar_es_Salaam"})
+        assert onboarding_status(db)["site_policy"]["language"] == "sw"
+        save_site_policy(db, {"language": "en"})
+        assert onboarding_status(db)["site_policy"]["language"] == "en"
+
+
+def test_desktop_offers_only_translated_driver_languages():
+    from app.services.public_pay_i18n import PAY_PAGE_STRINGS
+
+    source = (ROOT / "app/desktop/main/00_context.py").read_text(encoding="utf-8")
+    assert 'DRIVER_LANGUAGES = (("en", "English"), ("sw", "Kiswahili"))' in source
+    assert {"en", "sw"} <= set(PAY_PAGE_STRINGS)

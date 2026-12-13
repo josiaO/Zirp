@@ -371,6 +371,13 @@ def require_module_permission(module_id: str, permission: str):
     return _dep
 
 
+def _site_policy_for_wizard(db: Session) -> dict[str, Any]:
+    from app.services.site_policy import site_policy
+
+    policy = site_policy(db)
+    return {k: policy.get(k) for k in ("name", "timezone", "currency", "language") if policy.get(k)}
+
+
 def onboarding_status(db: Session) -> dict[str, Any]:
     from sqlalchemy import select, func
     from app.models import Camera, Gate, User
@@ -413,6 +420,7 @@ def onboarding_status(db: Session) -> dict[str, Any]:
         ],
         "enabled_modules": sorted(active),
         "topology": topo,
+        "site_policy": _site_policy_for_wizard(db),
         "counts": {
             "cameras": int(camera_count),
             "gates": int(gate_count),

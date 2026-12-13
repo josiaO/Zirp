@@ -194,7 +194,7 @@ class VehicleDialog(QDialog):
     def __init__(self, vehicle=None, plans=None, groups=None):
         super().__init__(); self.setWindowTitle("Edit vehicle" if vehicle else "Register plate")
         form=QFormLayout(self)
-        self.plate=QLineEdit(); self.owner=QLineEdit(); self.plan=QComboBox(); self.enabled=QComboBox(); self.enabled.addItems(["Yes","No"]); self.notes=QLineEdit()
+        self.plate=QLineEdit(); self.owner=QLineEdit(); self.plan=QComboBox(); self.enabled=QComboBox(); self.enabled.addItem("Yes", True); self.enabled.addItem("No", False); self.notes=QLineEdit()
         # Linked vehicles: a private owner's cars (one inside at a time) or a company fleet.
         self.group=QComboBox(); self.group.addItem("— Not linked —", None)
         for g in groups or []: self.group.addItem(g.get("display_name") or g.get("name") or "", g.get("id"))
@@ -209,7 +209,7 @@ class VehicleDialog(QDialog):
             if idx>=0: self.plan.setCurrentIndex(idx)
             gidx=self.group.findData(vehicle.get("group_id"))
             if gidx>=0: self.group.setCurrentIndex(gidx)
-            self.enabled.setCurrentText("Yes" if vehicle.get("enabled") else "No")
+            self.enabled.setCurrentIndex(0 if vehicle.get("enabled") else 1)
             self.notes.setText(vehicle.get("notes") or "")
             start=_iso_date(str(vehicle.get("valid_from") or ""))
             finish=_iso_date(str(vehicle.get("valid_until") or ""), end=True)
@@ -233,7 +233,7 @@ class VehicleDialog(QDialog):
     def payload(self):
         return {
             "plate": self.plate.text().strip(), "owner_name": self.owner.text().strip(),
-            "plan_id": self.plan.currentData(), "enabled": self.enabled.currentText()=="Yes",
+            "plan_id": self.plan.currentData(), "enabled": bool(self.enabled.currentData()),
             "group_id": self.group.currentData(),
             "notes": self.notes.text().strip(),
             "valid_from": _iso_date(self.valid_from.date().toString("yyyy-MM-dd")) if self.use_from.isChecked() else None,
@@ -315,7 +315,17 @@ class Sessions(QWidget):
         list_side=QWidget(); list_l=QVBoxLayout(list_side); list_l.setContentsMargins(0, 0, 0, 0)
         list_l.addWidget(self.table, 1)
         split=QSplitter(Qt.Orientation.Horizontal); split.setChildrenCollapsible(False)
-        split.addWidget(list_side); split.addWidget(card)
+        if self.can_browse:
+            # The visit card (photos, details, four actions) is taller than a
+            # 720 px window: it scrolls on its own so its buttons stay reachable
+            # while the visit list keeps its place.
+            card_area=QScrollArea(); card_area.setWidgetResizable(True); card_area.setFrameShape(QFrame.Shape.NoFrame)
+            card_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            card_area.setMinimumWidth(card.minimumWidth() + 18); card_area.setMaximumWidth(card.maximumWidth() + 18)
+            card_area.setWidget(card)
+            split.addWidget(list_side); split.addWidget(card_area)
+        else:
+            split.addWidget(list_side); split.addWidget(card)
         split.setStretchFactor(0, 3); split.setStretchFactor(1, 1)
         l.addWidget(split, 1)
         list_side.setVisible(self.can_browse)
@@ -333,7 +343,8 @@ class Sessions(QWidget):
         confirm_exit=QPushButton("Confirm vehicle left…"); confirm_exit.clicked.connect(self.confirm_exit)
         confirm_exit.setVisible(api.can("exits.confirm")); self.confirm_exit_btn=confirm_exit
         confirm_exit.setToolTip("The camera missed an exit or the boom was opened by hand: confirm the car left, with a reason.")
-        waiting=QPushButton("Linked cars inside / exits waiting…"); waiting.clicked.connect(self.exits_waiting)
+        waiting=QPushButton("Exits waiting…"); waiting.clicked.connect(self.exits_waiting)
+        waiting.setToolTip("Linked cars inside and exits waiting to be confirmed")
         waiting.setVisible(api.can("exits.confirm"))
         row.addWidget(receipt); row.addWidget(admit); row.addWidget(confirm_exit); row.addWidget(waiting); row.addWidget(refresh); row.addStretch()
         list_l.addLayout(row) if self.can_browse else l.addLayout(row)
@@ -855,7 +866,7 @@ class Vehicles(QWidget):
         delete=QPushButton(action_label("Delete", "Del")); delete.clicked.connect(self.delete); delete.setVisible(manage); delete.setToolTip("Delete (Del)")
         delete_many=QPushButton(action_label("Delete selected", "Del")); delete_many.clicked.connect(self.delete_selected); delete_many.setVisible(manage); delete_many.setToolTip("Delete selected (Del)")
         refresh=QPushButton(action_label("Refresh", "F5")); refresh.clicked.connect(self.refresh); refresh.setToolTip("Refresh (F5)")
-        groups=QPushButton("Linked cars & companies…"); groups.clicked.connect(self.open_groups)
+        groups=QPushButton("Linked cars && companies…"); groups.clicked.connect(self.open_groups)
         groups.setToolTip("Group a private owner's cars (one inside at a time) or a company's fleet")
         visitors=QPushButton("Visitor passes…"); visitors.clicked.connect(self.open_visitors)
         visitors.setVisible(api.can("visitors.manage") or manage)

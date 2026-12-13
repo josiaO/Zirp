@@ -3,6 +3,19 @@ from __future__ import annotations
 _OPEN_WINDOWS=[]   # keeps the current main window alive after a user switch
 
 
+def apply_site_screen_language():
+    """After sign-in: use the site's driver language when this computer follows the site."""
+    site_language=None
+    if hasattr(api, "base_url"):
+        try:
+            site_language=(api.get("/settings/site", timeout=5) or {}).get("language")
+        except Exception:
+            site_language=None   # no permission or no answer: the last one seen stays
+    if site_language:
+        screen_language.remember_site_language(site_language)
+    screen_language.set_language(screen_language.resolve(site_language=site_language))
+
+
 def present_main_window(w, kiosk=False):
     """Show a freshly built main window on its first page."""
     if kiosk:
@@ -279,8 +292,12 @@ class MainWindow(DesktopShell):
                 fn()
         super().closeEvent(event)
     def add_page(self, name, factory):
-        self.nav.addItem(name)
-        self.nav.item(self.nav.count() - 1).setToolTip(name)
+        # The page bar shows the operator's language; the item keeps the
+        # English name, which page descriptions and links look up.
+        self.nav.addItem(screen_language.tr(name))
+        item=self.nav.item(self.nav.count() - 1)
+        item.setData(Qt.ItemDataRole.UserRole, name)
+        item.setToolTip(item.text())
         self.stack.addWidget(QWidget())
         self._makers.append(factory)
         self.pages.append(None)
@@ -351,7 +368,40 @@ class MainWindow(DesktopShell):
         help_action=add_act("Keyboard shortcuts", ["F1", "Ctrl+/"], self._shortcut_help)
         menu.addAction(help_action)
         self.finish_shell(refresh_action, help_action)
+        self._install_language_menu()
 
+    def _install_language_menu(self):
+        """View › Language: this computer's screen language, kept across restarts."""
+        if getattr(api, "signed_in_as_device", False):
+            return   # a kiosk follows the site's language
+        menu=self.view_menu.addMenu("Language")
+        group=QActionGroup(self); group.setExclusive(True)
+        chosen=screen_language.saved_choice()
+        self.language_actions={}
+        for choice, label in (("site", "Follow the site setting"),) + screen_language.LANGUAGES:
+            action=QAction(screen_language.tr(label), self); action.setCheckable(True)
+            action.setChecked(choice==chosen)
+            action.triggered.connect(lambda checked=False, value=choice: self.change_screen_language(value))
+            group.addAction(action); menu.addAction(action)
+            self.language_actions[choice]=action
+    def change_screen_language(self, choice):
+        """Save the choice and rebuild the window in that language; lanes keep running."""
+        if choice==screen_language.saved_choice() and screen_language.resolve(choice)==screen_language.current():
+            return None
+        screen_language.save_choice(choice)
+        screen_language.set_language(screen_language.resolve(choice))
+        app=QApplication.instance()
+        quit_on_close=app.quitOnLastWindowClosed()
+        app.setQuitOnLastWindowClosed(False)
+        try:
+            index=self.nav.currentRow()
+            replacement=present_main_window(MainWindow(), kiosk=False)
+            if 0 <= index < replacement.nav.count():
+                replacement.nav.setCurrentRow(index); replacement._show_page(index)
+            self.close()
+            return replacement
+        finally:
+            app.setQuitOnLastWindowClosed(quit_on_close)
     def sign_out(self):
         """End this account's session and show the sign-in dialog again.
 
@@ -371,6 +421,7 @@ class MainWindow(DesktopShell):
                 self.close()
                 app.quit()
                 return None
+            apply_site_screen_language()
             replacement=present_main_window(MainWindow(), kiosk=False)
             self.close()
             return replacement

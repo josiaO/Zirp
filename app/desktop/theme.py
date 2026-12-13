@@ -39,6 +39,7 @@ QLabel#pageTitle {{ font-weight:700; }}
 QPushButton {{ background:{colors.surface}; border:1px solid {colors.border}; border-radius:3px; padding:6px 10px; }}
 QPushButton:hover, QToolButton:hover {{ background:{colors.alternate}; }}
 QPushButton:pressed {{ background:{colors.border}; }}
+QPushButton:checked {{ background:{colors.accent}; color:{colors.selected_text}; border-color:{colors.accent}; font-weight:600; }}
 QPushButton[primary="true"], QPushButton:default {{ background:{colors.accent}; color:{colors.selected_text}; border-color:{colors.accent}; font-weight:600; }}
 QPushButton:disabled, QToolButton:disabled {{ color:{colors.muted}; background:{colors.alternate}; }}
 QPushButton:focus, QToolButton:focus, QCheckBox:focus, QSlider:focus, QListWidget:focus {{ border:2px solid {colors.focus}; }}

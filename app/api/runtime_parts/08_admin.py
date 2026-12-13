@@ -191,6 +191,25 @@ def dashboard_stats(db: Session = Depends(get_db), _: User = Depends(require_any
     return dashboard_cache.set("overview", body)
 
 
+@app.get("/dashboard/summary")
+def dashboard_summary_route(
+    period: str = "today",
+    db: Session = Depends(get_db),
+    _: User = Depends(require_any("dashboard.view", "cameras.view")),
+):
+    """Traffic, money and gate health for one period (today, yesterday, 7d, 30d)."""
+    from app.services.cache import dashboard_cache
+    from app.services.dashboard_summary import PERIODS, dashboard_summary
+
+    if period not in PERIODS:
+        raise HTTPException(422, f"period must be one of {', '.join(PERIODS)}")
+    cached = dashboard_cache.get(f"summary:{period}")
+    if cached is not None:
+        return cached
+    # Today moves every few seconds; a finished or long period can wait 30 s.
+    return dashboard_cache.set(f"summary:{period}", dashboard_summary(db, period), ttl=3.0 if period == "today" else 30.0)
+
+
 @app.get("/printers/status")
 async def printer_status(
     db: Session = Depends(get_db),

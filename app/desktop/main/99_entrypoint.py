@@ -81,6 +81,8 @@ def main():
     font.setPointSize(10)
     app.setFont(font)
     apply_appearance(app, "Light")
+    # Screen language: this computer's choice, or the site's (last seen) until signed in.
+    screen_language.install(app, screen_language.resolve())
     from app.deployment import (OPERATOR_CLIENT, ensure_legacy_config_saved, installer_role_conflict,
                                 installer_role_lock, load_deployment_config)
     from app.desktop.api import configure_base_url, configure_desktop_base_url
@@ -183,6 +185,7 @@ def main():
     config = _apply_installer_station(config)
     login=Login(kiosk_station=config.is_kiosk)
     if login.exec()!=QDialog.Accepted: return 0
+    apply_site_screen_language()
     w=MainWindow()
     try:
         from app.desktop import cpu_watch

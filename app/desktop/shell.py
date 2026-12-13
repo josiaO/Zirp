@@ -148,6 +148,7 @@ class DesktopShell(QMainWindow):
         close.triggered.connect(self.close)
         workspace_menu.addAction(close)
         view = self.menuBar().addMenu("&View")
+        self.view_menu = view
         self.focus_view = QAction("Focus live workspace", self)
         self.focus_view.setCheckable(True)
         self.focus_view.setShortcut(QKeySequence("F11"))
@@ -246,7 +247,8 @@ class DesktopShell(QMainWindow):
         current = self.stack.currentWidget()
         page = current.widget() if hasattr(current, "widget") else current
         self.page_header.setVisible(not self.focus_view.isChecked() and not bool(page and page.property("videoWorkspace")))
-        self.page_description.setText(PAGE_DESCRIPTIONS.get(item.text(), "Use the controls below to work with this page."))
+        english = item.data(Qt.ItemDataRole.UserRole) or item.text()
+        self.page_description.setText(PAGE_DESCRIPTIONS.get(english, "Use the controls below to work with this page."))
         self.workspace_status.setText(f"{item.text()}  ·  F1 for help")
         self.statusBar().showMessage("Ready")
 
