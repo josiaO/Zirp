@@ -175,6 +175,10 @@ class _SetupValidationMixin:
     def _database_role_changed(self):
         node = self.node_radio.isChecked()
         self.pg_assistant_box.setVisible(not node)
+        # An Edge Node joins the Site Server's PostgreSQL: installing PostgreSQL
+        # here is not its job, so the install text and download links are hidden.
+        self.postgres_description.setVisible(not node)
+        self.postgres_links.setVisible(not node)
         self.sqlite_radio.setVisible(not node)
         self.sqlite_description.setVisible(not node)
         self.sqlite_warning.setVisible(False if node else self.sqlite_radio.isChecked())
