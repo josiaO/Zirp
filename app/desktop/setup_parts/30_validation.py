@@ -204,7 +204,11 @@ class _SetupValidationMixin:
             self.postgres_radio.setEnabled(True)
             self.database_page.setTitle("Database")
             self.database_page.setSubTitle(SITE_DATABASE_SUBTITLE)
-            self.database_network_hint.setText("PostgreSQL runs on the Site Server. Processing / Edge Nodes require PostgreSQL LAN listening and Windows Firewall access on TCP 5432; 127.0.0.1 only works on this computer.")
+            self.database_network_hint.setText(
+                "PostgreSQL runs on the Site Server. Processing / Edge Nodes need PostgreSQL to listen on the LAN and "
+                "Windows Firewall access on TCP 5432; 127.0.0.1 only works on this computer. After setup, open "
+                "Start menu > Zirp > \"Allow Edge Nodes to reach the database\" to do all of this in one step."
+            )
         self._database_mode_changed(self.sqlite_radio.isChecked())
 
     def _create_admin(self, db_config: DatabaseConfig) -> bool:

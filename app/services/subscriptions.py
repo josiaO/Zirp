@@ -625,6 +625,28 @@ def approve_application(db: Session, app_row: SubscriptionApplication, *, user: 
     return {"group_id": group.id, "portal_token": group.portal_token, "link": link}
 
 
+_LINKS_GUARD = None
+
+
+def links_guard():
+    """One "send my links" text per number every 10 minutes, at most 3 an hour.
+
+    The per-address limit alone does not stop someone with many addresses
+    from texting one subscriber over and over.
+    """
+    global _LINKS_GUARD
+    if _LINKS_GUARD is None:
+        from app.services.payment_prompt_guard import PaymentPromptGuard
+
+        class _LinksGuard(PaymentPromptGuard):
+            phone_interval_seconds = 600.0
+            phone_max_per_hour = 3
+            session_max_per_hour = 10**9
+
+        _LINKS_GUARD = _LinksGuard()
+    return _LINKS_GUARD
+
+
 def send_account_links(db: Session, phone_raw: str, *, portal_base: str) -> int:
     """Public "I lost my link": text every link held by this phone number to it.
 
@@ -654,6 +676,13 @@ def send_account_links(db: Session, phone_raw: str, *, portal_base: str) -> int:
     for row in pending:
         lines.append(f"Application {row.reference}: {base}/a/{row.status_token}")
     if not lines:
+        return 0
+    from app.services.payment_prompt_guard import PaymentPromptCooldown
+
+    try:
+        links_guard().claim(phone, session_id=0)
+    except PaymentPromptCooldown:
+        # The caller gets the same answer either way; the owner is not texted again.
         return 0
     notes.notify(
         db, kind=notes.APPLICANT_MESSAGE, ref_type="account_links", ref_id=None, to_staff=False,

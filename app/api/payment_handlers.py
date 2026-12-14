@@ -558,7 +558,21 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
       setInterval(refresh, externalPay ? 3000 : 5000);
     </script>
     </main></body></html>"""
-    return HTMLResponse(html, headers=privacy_headers())
+    return HTMLResponse(html, headers={**privacy_headers(), **PAY_PAGE_SECURITY_HEADERS})
+
+
+# The built-in pay page loads nothing from other sites. Its script and styles
+# are inline (one self-contained file), so those two need 'unsafe-inline';
+# everything else is locked to this origin and the page cannot be framed.
+PAY_PAGE_SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+        "form-action 'self'; object-src 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+}
 
 
 def public_receipt_status(token: str, db: Session = Depends(get_db)):
@@ -609,7 +623,9 @@ async def public_receipt_pay(token: str, payload: PaymentConfirm = PaymentConfir
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     except Exception as exc:
-        raise HTTPException(502, str(exc))
+        # A public page: log the cause, never show internals to the phone.
+        log.exception("public receipt payment failed session_id=%s", row.id)
+        raise HTTPException(502, "The payment could not be completed. Please try again or pay at the kiosk.") from exc
     return JSONResponse(result, headers=privacy_headers())
 
 

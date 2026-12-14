@@ -568,12 +568,33 @@ class CalibrationWindow(QDialog):
         if payload["enabled"] and not payload["zone"]:
             if QMessageBox.question(self, "Capture calibration", "No capture zone is drawn, so the whole picture counts. Save anyway?") != QMessageBox.StandardButton.Yes:
                 return
+        drawn = bool(payload["zone"] or payload["trigger_line"] or payload["end_line"])
+        if drawn and not payload["enabled"]:
+            # A zone saved with the switch off is never applied, and it was
+            # easy to miss: the box sits above the limits, away from the drawing.
+            answer = QMessageBox.question(
+                self, "Capture calibration",
+                "The zone and lines you drew are not used until \"Use the capture zone and limits below\" is ticked.\n\n"
+                "Use them for this camera now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Yes,
+            )
+            if answer == QMessageBox.StandardButton.Cancel:
+                return
+            if answer == QMessageBox.StandardButton.Yes:
+                self.enabled.setChecked(True)
+                payload["enabled"] = True
         self.status.setText("Saving…")
 
         def done(data):
             self._show_config(data)
-            self.status.setText(f"Saved for this camera only (version {(data or {}).get('calibration', {}).get('version')}). "
-                                "Recognition uses it within a few seconds.")
+            saved = (data or {}).get("calibration", {}) or {}
+            if saved.get("enabled"):
+                self.status.setText(f"Saved for this camera only (version {saved.get('version')}). "
+                                    "Recognition uses it within a few seconds.")
+            else:
+                self.status.setText(f"Saved for this camera only (version {saved.get('version')}), switched off: "
+                                    "the whole picture is read. Live Gates shows the zone dashed and grey.")
         run_task(self, lambda: runtime_api().put(f"/cameras/{cid}/calibration", payload), done,
                  buttons=self.save_btn, busy_text="Saving…", on_error=lambda m, _e: self.status.setText(m))
 

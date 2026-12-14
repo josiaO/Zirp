@@ -24,6 +24,10 @@ def install_directory() -> Path:
     return Path(os.environ.get("SMARTPARK_HOME") or Path(__file__).resolve().parents[1]).resolve()
 
 
+# Stand-in path when zirp.env exists but this account may not read it.
+UNREADABLE_ENV_FILE_NAME = "zirp.env.not-readable-by-this-account"
+
+
 def env_file_location() -> Path:
     r"""Where the site's settings file lives.
 
@@ -36,9 +40,32 @@ def env_file_location() -> Path:
     if explicit:
         return Path(explicit).expanduser().resolve()
     machine = default_data_dir() / "config" / "zirp.env"
-    if machine.is_file():
+    readable = _readable_file(machine)
+    if readable:
         return machine
+    if readable is None:
+        # It exists but this Windows account may not read it: on a Site Server
+        # or an Edge Node zirpctl restricts config\ to SYSTEM and Administrators
+        # because zirp.env can hold payment keys. The desktop needs none of it
+        # (it talks to the Site Service), so it starts without the file rather
+        # than falling back to a stale <install>\.env or failing at import.
+        return default_data_dir() / UNREADABLE_ENV_FILE_NAME
     return install_directory() / ".env"
+
+
+def _readable_file(path: Path) -> bool | None:
+    """True: a readable file. False: no such file. None: there, but access is denied."""
+    try:
+        with open(path, "rb"):
+            return True
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        return None
+    except OSError:
+        # NotADirectoryError, a folder of that name, a share that is down:
+        # treat as absent, as is_file() did.
+        return False
 
 
 def default_node_id() -> str:

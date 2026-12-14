@@ -14,6 +14,7 @@ file by hand on the Site Server. The desktop now reads and changes it here:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -38,6 +39,25 @@ class PaymentSettingsUpdate(BaseModel):
     payments_live_provider_confirmed: bool | None = None
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _clean(key: str, value: Any) -> str:
+    """One line of text: a newline would start a second setting in ``.env``."""
+    text = str(value).strip()
+    if _CONTROL.search(text):
+        raise ValueError(f"{LABELS.get(key, key)} must be a single line of text.")
+    return text
+
+
+LABELS = {
+    "clickpesa_client_id": "Client ID",
+    "clickpesa_api_key": "API key",
+    "clickpesa_checksum_key": "Checksum key",
+    "clickpesa_base_url": "ClickPesa address",
+}
+
+
 def _mask(value: str) -> str:
     value = str(value or "")
     if len(value) <= 6:
@@ -45,11 +65,12 @@ def _mask(value: str) -> str:
     return value[:3] + "•" * (len(value) - 6) + value[-3:]
 
 
-def payment_settings_view() -> dict[str, Any]:
+def payment_settings_view(db: Session | None = None) -> dict[str, Any]:
     from app.infrastructure.payments import payment_provider_for
 
     provider = payment_provider_for("clickpesa")
     health = provider.health() if hasattr(provider, "health") else {}
+    webhook = _webhook_url(db)
     return {
         "payments_mobile_provider": str(settings.payments_mobile_provider or "simulated"),
         "mobile_providers": list(MOBILE_PROVIDERS),
@@ -66,7 +87,93 @@ def payment_settings_view() -> dict[str, Any]:
         # A value set in the Site Server's own process environment wins over
         # .env after a restart; the desktop warns about these.
         "overridden_by_environment": _environment_overrides(),
+        "webhook_url": webhook,
+        "checklist": setup_checklist(health, webhook),
     }
+
+
+def _webhook_url(db: Session | None = None) -> str:
+    """The address to paste into the ClickPesa dashboard as the payment callback."""
+    from app.services.receipts import resolve_public_base_url
+
+    try:
+        base = resolve_public_base_url(db)
+    except Exception:
+        base = (settings.public_base_url or "").strip().rstrip("/")
+    return f"{base}/api/webhooks/clickpesa" if base else ""
+
+
+def setup_checklist(health: dict[str, Any] | None = None, webhook: str = "") -> list[dict[str, Any]]:
+    """Plain-language steps for whoever sets up mobile money, each ``done`` or not.
+
+    Written for a site manager, not a developer: no setting names, one action each.
+    """
+    health = health or {}
+    mode = str(health.get("mode") or "")
+    steps = [
+        {
+            "step": "keys",
+            "done": bool((settings.clickpesa_client_id or "").strip() and (settings.clickpesa_api_key or "").strip()),
+            "text": "Copy the Client ID and API key from your ClickPesa dashboard (Settings → API keys) into the fields above.",
+        },
+        {
+            "step": "checksum",
+            "done": bool((settings.clickpesa_checksum_key or "").strip()),
+            "text": "Turn on 'Checksum' in the ClickPesa dashboard and copy its key into 'Checksum key'. "
+                    "Without it the site cannot trust ClickPesa's payment messages.",
+        },
+        {
+            "step": "public_address",
+            "done": bool(webhook),
+            "text": "Set the public pay-page address (Settings → Site → Public receipt URL) so drivers' phones and "
+                    "ClickPesa can reach this site.",
+        },
+        {
+            "step": "webhook",
+            "done": None,   # only the ClickPesa dashboard knows; shown as a reminder
+            "text": (f"In the ClickPesa dashboard set the payment callback (webhook) address to {webhook}"
+                     if webhook else "After setting the public address, give ClickPesa the callback address shown here."),
+        },
+        {
+            "step": "test",
+            "done": None,
+            "text": "Press 'Test connection'. It signs in to ClickPesa with the keys and moves no money.",
+        },
+        {
+            "step": "provider",
+            "done": str(settings.payments_mobile_provider or "").lower() == "clickpesa",
+            "text": "Choose 'ClickPesa' under Mobile money.",
+        },
+        {
+            "step": "live",
+            "done": mode in {"LIVE", "MOCK"},
+            "text": "When everything above is done, tick both 'real money' boxes and save. "
+                    "Then pay a small amount from your own phone to check it end to end.",
+        },
+    ]
+    return steps
+
+
+async def test_connection() -> dict[str, Any]:
+    """Sign in to ClickPesa with the saved keys. Moves no money, prompts no phone."""
+    from app.infrastructure.payments import payment_provider_for
+
+    provider = payment_provider_for("clickpesa")
+    if not provider.configured():
+        return {"ok": False, "message": "Enter the Client ID and API key first, then save."}
+    provider._token = ""
+    provider._token_at = 0.0
+    try:
+        await provider._bearer()
+    except Exception as exc:  # noqa: BLE001 - shown to the operator, secrets already scrubbed
+        code = getattr(exc, "code", "")
+        if code == "auth_failed":
+            message = "ClickPesa refused the keys. Check the Client ID and API key (no spaces) and that the app is active."
+        else:
+            message = "ClickPesa could not be reached. Check this computer's internet connection and the ClickPesa address."
+        return {"ok": False, "message": message, "detail": str(exc)[:200]}
+    target = "the ClickPesa test server" if provider.is_mock() else "ClickPesa"
+    return {"ok": True, "message": f"Connected to {target}. The keys are correct."}
 
 
 def _environment_overrides() -> list[str]:
@@ -85,7 +192,7 @@ def _env_value(value: Any) -> str:
     return str(value)
 
 
-def save_payment_settings(data: dict[str, Any], *, env_path=None) -> dict[str, Any]:
+def save_payment_settings(data: dict[str, Any], *, env_path=None, db: Session | None = None) -> dict[str, Any]:
     from app.env_tool import env_file_path, env_key, write_env
 
     updates: dict[str, Any] = {}
@@ -97,20 +204,26 @@ def save_payment_settings(data: dict[str, Any], *, env_path=None) -> dict[str, A
         updates["payments_mobile_provider"] = provider
     for key in ("clickpesa_client_id", "clickpesa_base_url"):
         if data.get(key) is not None:
-            updates[key] = str(data[key]).strip()
+            updates[key] = _clean(key, data[key])
     base_url = updates.get("clickpesa_base_url")
-    if base_url is not None and base_url and not base_url.startswith(("http://", "https://")):
-        raise ValueError("ClickPesa address must start with https://")
+    if base_url:
+        from app.infrastructure.payments.clickpesa import is_mock_host
+
+        if not base_url.startswith(("http://", "https://")):
+            raise ValueError("ClickPesa address must start with https://")
+        # The API key travels with every request: plain http only to a local test server.
+        if base_url.startswith("http://") and not is_mock_host(base_url):
+            raise ValueError("ClickPesa address must start with https:// (http:// is only for a local test server).")
     # Secrets: empty means "keep what is stored".
     for key in ("clickpesa_api_key", "clickpesa_checksum_key"):
         value = data.get(key)
         if value is not None and str(value).strip():
-            updates[key] = str(value).strip()
+            updates[key] = _clean(key, value)
     for key in ("clickpesa_live_enabled", "payments_live_provider_confirmed"):
         if data.get(key) is not None:
             updates[key] = bool(data[key])
     if not updates:
-        return payment_settings_view()
+        return payment_settings_view(db)
     write_env(env_file_path(env_path), {env_key(key): _env_value(value) for key, value in updates.items()})
     for key, value in updates.items():
         setattr(settings, key, value)
@@ -122,17 +235,20 @@ def save_payment_settings(data: dict[str, Any], *, env_path=None) -> dict[str, A
         if hasattr(provider_obj, "_token"):
             provider_obj._token = ""
             provider_obj._token_at = 0.0
+        if hasattr(provider_obj, "_http"):
+            # Rebuilt on next use with the new timeout and the new secrets to scrub from errors.
+            provider_obj._http = None
     except Exception:
         pass
-    return payment_settings_view()
+    return payment_settings_view(db)
 
 
 def register() -> APIRouter:
     router = APIRouter()
 
     @router.get("/settings/payments")
-    def get_payment_settings(_: User = Depends(require("settings.manage"))):
-        return payment_settings_view()
+    def get_payment_settings(db: Session = Depends(get_db), _: User = Depends(require("settings.manage"))):
+        return payment_settings_view(db)
 
     @router.patch("/settings/payments")
     def patch_payment_settings(
@@ -144,7 +260,7 @@ def register() -> APIRouter:
 
         data = payload.model_dump(exclude_unset=True)
         try:
-            saved = save_payment_settings(data)
+            saved = save_payment_settings(data, db=db)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         changed = sorted(k for k in data if k not in {"clickpesa_api_key", "clickpesa_checksum_key"} or str(data[k] or "").strip())
@@ -152,5 +268,9 @@ def register() -> APIRouter:
         write_audit(db, user, "settings.payments", "site", "payments", ", ".join(changed))
         db.commit()
         return saved
+
+    @router.post("/settings/payments/test")
+    async def test_payment_settings(_: User = Depends(require("settings.manage"))):
+        return await test_connection()
 
     return router

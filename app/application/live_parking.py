@@ -22,6 +22,7 @@ from app.infrastructure.hardware.receipt_printers import receipt_printer_for
 from app.models import Camera, Gate, VehicleCapture
 from app.services.simulation import parking_settings
 from app.services.lane_timing import timed_capture
+from app.services.decision_loop import runs_on_decision_loop
 
 
 def _confidence_class(value: float) -> str:
@@ -64,6 +65,7 @@ def event_from_capture(camera: Camera, row: VehicleCapture, *, source: str = "ca
     )
 
 
+@runs_on_decision_loop
 @timed_capture
 async def handle_live_entry(
     db: Session,
@@ -93,6 +95,7 @@ async def handle_live_entry(
     )
 
 
+@runs_on_decision_loop
 @timed_capture
 async def handle_live_exit(
     db: Session,
@@ -128,6 +131,7 @@ async def handle_live_exit(
 UNREAD_PLATE_PREFIX = "UNREAD"
 
 
+@runs_on_decision_loop
 async def handle_operator_entry(
     db: Session,
     *,

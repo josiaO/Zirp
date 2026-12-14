@@ -328,5 +328,37 @@ class MockClickPesaFlowTests(unittest.TestCase):
         self.assertEqual(mobile_payments.stats()["reversals"], 1)
 
 
+    # -- a second "Pay" press --------------------------------------------
+    def test_second_press_after_approval_does_not_prompt_again(self):
+        """Approved, confirmation lost: pressing Pay again finds it instead of charging twice."""
+        self.start()
+        self.mock.faults.drop_webhook = True
+        self.phone("approve")
+        self.age_intent(minutes=3)                                # past the reuse window
+        res = self.start(phone="0754000111")
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertTrue(res.json().get("already_paid"), res.json())
+        with self.Session() as db:
+            self.assertEqual(len(db.scalars(select(PaymentIntent)).all()), 1)   # no second prompt
+        txns, paid, intent = self.ledger()
+        self.assertEqual((len(txns), paid, intent.status), (1, 1500.0, "SUCCEEDED"))
+
+    def test_two_approved_prompts_flag_the_excess_for_a_refund(self):
+        self.start()
+        first = self.ref()
+        self.mock.faults.drop_webhook = True
+        self.age_intent(minutes=3)
+        self.start(phone="0754000111")                            # old one still pending: a new prompt
+        second = self.ref()
+        self.assertNotEqual(first, second)
+        self.mock.faults.drop_webhook = False
+        self.phone("approve", first)
+        self.phone("approve", second)
+        txns, paid, intent = self.ledger()
+        self.assertEqual((len(txns), paid), (2, 3000.0))          # the books show what was taken
+        self.assertEqual(intent.extra.get("overpaid"), "1500")
+        self.assertEqual(mobile_payments.stats()["overpaid"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

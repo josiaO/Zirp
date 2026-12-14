@@ -37,6 +37,20 @@ _owns_cache: dict[int, tuple[float, bool]] = {}
 
 WORKER_MODES = frozenset({"LOCAL_ONLY", "NATIVE_WITH_LOCAL_VERIFY"})
 
+def _read_configuration() -> tuple[bool, dict, list[dict]]:
+    """(recognition enabled, recognition scope, cameras to read) from the site database."""
+    from app.db import SessionLocal
+    from app.services.flags import flags
+
+    with SessionLocal() as db:
+        enabled = bool(flags(db).get("fastalpr_new_pipeline_enabled"))
+        from app.services.developer import recognition_enabled
+        enabled = enabled and recognition_enabled(db)
+        from app.services.node_scope import describe_recognition_scope
+        scope = describe_recognition_scope(db)
+    return enabled, scope, (_camera_rows() if enabled else [])
+
+
 async def _loop() -> None:
     from app.db import SessionLocal
     from app.services.flags import flags
@@ -60,13 +74,9 @@ async def _loop() -> None:
     try:
         while True:
             try:
-                with SessionLocal() as db:
-                    enabled = bool(flags(db).get("fastalpr_new_pipeline_enabled"))
-                    from app.services.developer import recognition_enabled
-                    enabled = enabled and recognition_enabled(db)
-                    from app.services.node_scope import describe_recognition_scope
-                    scope = describe_recognition_scope(db)
-                wanted = _camera_rows() if enabled else []
+                # A worker thread: this loop also runs the frame readers and
+                # recognition tasks, which a slow database must not stall.
+                enabled, scope, wanted = await asyncio.to_thread(_read_configuration)
             except OperationalError:
                 _write_health({"enabled": False, "state": "WAITING_FOR_DATABASE", "cameras": []})
                 await asyncio.sleep(1.0)

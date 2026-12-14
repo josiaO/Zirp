@@ -283,11 +283,23 @@ async def _diagnostic_heartbeat_loop() -> None:
     while True:
         try:
             if time.monotonic() - last_media_prune >= 6 * 3600:
-                from app.services.captures import prune_unreferenced_media
-                with short_session() as db:
-                    cleanup = prune_unreferenced_media(db)
-                log.info("MEDIA retention cleanup scanned=%s removed=%s days=%s", cleanup["scanned"], cleanup["removed"], cleanup["retention_days"])
+                # Claimed before running: a cleanup that fails is retried in
+                # six hours, not every 30 s heartbeat with a full scan.
                 last_media_prune = time.monotonic()
+                from app.services.captures import prune_unreferenced_media
+
+                def _prune() -> dict:
+                    with short_session() as db:
+                        return prune_unreferenced_media(db)
+
+                # Off the event loop: the scan reads every capture row and
+                # lists the photo folders, which takes seconds on a busy site
+                # and would otherwise stall lane decisions and live video.
+                try:
+                    cleanup = await asyncio.to_thread(_prune)
+                    log.info("MEDIA retention cleanup scanned=%s removed=%s days=%s", cleanup["scanned"], cleanup["removed"], cleanup["retention_days"])
+                except Exception as exc:
+                    log.warning("MEDIA retention cleanup failed: %s", redact_text(repr(exc)))
             media_rows = gateway.live_metrics()
             worker = worker_health()
             cameras = []
@@ -558,6 +570,14 @@ async def lifespan(app: FastAPI):
             log.exception("stopping MediaMTX detect consumers failed")
         stop_live_pumps()
         from app.services.hvx_client import close_host_clients
+        from app.services import decision_loop
+        try:
+            # The decision loop's own camera-host connections, closed there; then the loop.
+            if decision_loop.running():
+                await decision_loop.decide(close_host_clients())
+        except Exception:
+            log.exception("closing the lane decision loop's host clients failed")
+        await asyncio.to_thread(decision_loop.stop)
         await close_host_clients()
         # Do not stop MediaMTX here; SmartParkMediaService owns that process.
         set_startup_state("OFFLINE")

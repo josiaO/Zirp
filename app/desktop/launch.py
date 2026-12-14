@@ -616,6 +616,17 @@ def main() -> int:
     set_process_name("SmartParkDesktop")
     install_crash_hooks("SmartParkDesktop")
     configure_logging("desktop")
+    from app.desktop.elevation import parse_setup_arguments
+
+    setup_only, role_lock = parse_setup_arguments(sys.argv[1:])
+    if setup_only:
+        # The elevated wizard started by a waiting desktop (app.desktop.elevation).
+        # That desktop holds the instance lock; this copy runs the wizard only.
+        try:
+            from app.desktop.main import setup_main
+            return int(setup_main(role_lock) or 0)
+        except Exception as exc:
+            return _fail(exc)
     if not acquire_instance_lock("desktop"):
         message = f"{PRODUCT_NAME} is already open."
         try:

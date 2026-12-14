@@ -76,3 +76,47 @@ def test_endpoint_requires_settings_manage():
 
     client = TestClient(app)
     assert client.get("/settings/payments").status_code == 401
+
+
+def test_rejects_a_value_that_would_add_a_line_to_env(tmp_path):
+    env = tmp_path / ".env"
+    with pytest.raises(ValueError):
+        save_payment_settings({"clickpesa_client_id": "ID\nSMARTPARK_ALLOW_PUBLIC_SIMULATED_PAYMENTS=1"}, env_path=env)
+    with pytest.raises(ValueError):
+        save_payment_settings({"clickpesa_api_key": "key\r\nX=1"}, env_path=env)
+    assert not env.exists() or "SIMULATED" not in env.read_text(encoding="utf-8")
+
+
+def test_plain_http_only_for_a_local_test_server(tmp_path):
+    env = tmp_path / ".env"
+    with pytest.raises(ValueError):
+        save_payment_settings({"clickpesa_base_url": "http://api.clickpesa.com/third-parties"}, env_path=env)
+    view = save_payment_settings({"clickpesa_base_url": "http://127.0.0.1:9100/third-parties"}, env_path=env)
+    assert view["clickpesa_base_url"] == "http://127.0.0.1:9100/third-parties"
+
+
+def test_view_has_a_plain_language_checklist_and_webhook_address(tmp_path):
+    settings.clickpesa_client_id = ""
+    settings.clickpesa_api_key = ""
+    saved_base = settings.public_base_url
+    try:
+        settings.public_base_url = "https://pay.example.test"
+        view = payment_settings_view()
+    finally:
+        settings.public_base_url = saved_base
+    assert view["webhook_url"] == "https://pay.example.test/api/webhooks/clickpesa"
+    steps = {step["step"]: step for step in view["checklist"]}
+    assert steps["keys"]["done"] is False
+    assert "https://pay.example.test/api/webhooks/clickpesa" in steps["webhook"]["text"]
+    assert all("SMARTPARK_" not in step["text"] for step in view["checklist"])   # no setting names
+
+
+def test_connection_test_needs_keys_first():
+    import asyncio
+
+    from app.api.payment_settings import test_connection
+
+    settings.clickpesa_client_id = ""
+    settings.clickpesa_api_key = ""
+    result = asyncio.run(test_connection())
+    assert result["ok"] is False and "Client ID" in result["message"]

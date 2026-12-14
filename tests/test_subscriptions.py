@@ -124,6 +124,9 @@ class SubscriptionFlowTests(unittest.TestCase):
         from app.services import payment_prompt_guard
 
         payment_prompt_guard.reset()
+        from app.services.subscriptions import links_guard
+
+        links_guard().reset()
         self.app = app
         self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
         Base.metadata.create_all(self.engine)
@@ -291,6 +294,11 @@ class SubscriptionFlowTests(unittest.TestCase):
         with self.Session() as db:
             to = db.scalar(select(NotificationDelivery.recipient).where(NotificationDelivery.text == sent[0]))
         self.assertTrue(to.endswith("712000001"))
+        with patch("app.services.receipts.settings.public_base_url", "https://park.example"):
+            reset_rate_limiter()
+            again = self.client.post("/api/public/subscription-links", json={"phone": "0712 000 001"})
+        self.assertEqual(again.status_code, 200)                 # same answer...
+        self.assertEqual(len(links_sent()), 1)                   # ...but the owner is not texted twice in 10 minutes
         reset_rate_limiter()
         self.assertEqual(self.client.post("/api/public/subscription-links", json={"phone": "12"}).status_code, 400)
 

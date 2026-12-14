@@ -7,6 +7,8 @@ camera callback, or UI. HVX GPIO stays in gates.controller.
 
 from __future__ import annotations
 
+from app.services.decision_loop import runs_on_decision_loop
+
 import logging
 from typing import Any, Awaitable, Callable
 from uuid import uuid4
@@ -262,6 +264,7 @@ class EntryLaneController:
             self.printer = receipt_printer_for("simulated_kiosk")
         return self.printer
 
+    @runs_on_decision_loop
     async def submit(
         self,
         db: Session,
@@ -570,6 +573,7 @@ class EntryLaneController:
             "message": message,
         }
 
+    @runs_on_decision_loop
     async def confirm_receipt_taken(
         self,
         db: Session,
@@ -591,6 +595,7 @@ class EntryLaneController:
             camera=camera, policy=policy, entitlement=entitlement, source="receipt_taken", created=False,
         )
 
+    @runs_on_decision_loop
     async def operator_admit_without_receipt(
         self,
         db: Session,
@@ -633,6 +638,7 @@ class EntryLaneController:
             camera=camera, policy=policy, entitlement=entitlement, source="operator_override", created=False,
         )
 
+    @runs_on_decision_loop
     async def retry_gate(
         self,
         db: Session,
@@ -651,6 +657,7 @@ class EntryLaneController:
             created=False, command_uuid=command_uuid,
         )
 
+    @runs_on_decision_loop
     async def vehicle_left(
         self,
         db: Session,

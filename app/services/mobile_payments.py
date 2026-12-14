@@ -63,6 +63,7 @@ _stats: dict[str, Any] = {
     "expired": 0,
     "late_credited": 0,
     "reversals": 0,
+    "overpaid": 0,
     "reconcile_runs": 0,
     "reconcile_last_at": None,
     "reconcile_last_checked": 0,
@@ -208,6 +209,16 @@ async def start_mobile_payment(
         age = (_now() - _aware(latest.created_at)).total_seconds()
         if age < REUSE_PENDING_SECONDS and to_decimal(latest.amount) == pay_amount:
             return {"ok": True, "reused": True, "intent": intent_dict(latest)}
+    if latest is not None and latest.provider_id == pid and latest.status == PENDING:
+        # The earlier prompt may already be approved with its confirmation still
+        # on the way. Ask the provider before prompting the phone again, so a
+        # driver who presses "Pay" twice is not charged twice.
+        await settle_intent(db, latest)
+        remaining = _remaining(db, row)
+        if remaining <= 0:
+            db.commit()
+            return {"ok": True, "already_paid": True, "intent": intent_dict(latest)}
+        pay_amount = remaining
 
     # A new prompt reaches a real phone: rate-limit per number and per receipt.
     from app.services.payment_prompt_guard import guard as prompt_guard
@@ -446,6 +457,8 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
         )
         duplicate = bool(recorded.get("duplicate"))
         _merge_extra(intent, credited_at=now_iso, verification=redact(result.get("raw") or {}))
+        if not duplicate:
+            _flag_overpayment(db, intent, recorded["session"])
         if closed_status:
             _merge_extra(intent, late_success=True, late_success_after=closed_status)
             if not duplicate:
@@ -500,6 +513,23 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
         _stats["last_error"] = str(result.get("error"))[:200]
     db.commit()
     return {"status": intent.status, "credited": False, "duplicate": False, "provider": status}
+
+
+def _flag_overpayment(db: Session, intent: PaymentIntent, row: ParkingSession) -> None:
+    """Money beyond what the visit owed (two prompts both approved): flag it for a refund.
+
+    The ledger keeps the real amount taken; an operator refunds the excess.
+    """
+    excess = to_decimal(row.amount_paid or 0) - to_decimal(row.amount_due or 0)
+    if excess <= Decimal("0.0001"):
+        return
+    from app.infrastructure.payments.common import amount_string
+
+    shown = amount_string(excess, intent.currency or "TZS")
+    _merge_extra(intent, overpaid=shown)
+    _stats["overpaid"] += 1
+    write_audit(db, None, "payments.overpaid", "parking_session", str(row.id),
+                f"{intent.provider_id} {intent.idempotency_key}: {shown} {intent.currency} more than due; refund the driver")
 
 
 async def handle_webhook(db: Session, provider_id: str, *, raw_body: bytes, headers: dict[str, str]) -> tuple[int, dict]:

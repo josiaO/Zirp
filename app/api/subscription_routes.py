@@ -25,30 +25,33 @@ from app.services.audit import write_audit
 from .module_routes import ModuleRoute
 
 
+# Public forms: every field is bounded so a stranger cannot store megabytes.
 class ApplicationIn(BaseModel):
-    applicant_name: str
-    phone: str
-    email: str = ""
-    applicant_type: str = "PERSONAL"
-    company_name: str = ""
+    applicant_name: str = Field(max_length=120)
+    phone: str = Field(max_length=32)
+    email: str = Field(default="", max_length=200)
+    applicant_type: str = Field(default="PERSONAL", max_length=20)
+    company_name: str = Field(default="", max_length=160)
     has_business_inside: bool = False
-    business_name: str = ""
-    business_location: str = ""
+    business_name: str = Field(default="", max_length=160)
+    business_location: str = Field(default="", max_length=200)
     requested_plan_id: int | None = None
-    plates: list[str] = Field(default_factory=list)
-    reason: str = ""
-    website: str = ""  # honeypot
+    plates: list[str] = Field(default_factory=list, max_length=50)
+    reason: str = Field(default="", max_length=2000)
+    website: str = Field(default="", max_length=200)  # honeypot
 
 
 class LinksIn(BaseModel):
-    phone: str
+    phone: str = Field(max_length=32)
 
 
 class PayIn(BaseModel):
     plan_id: int
-    units: int
-    cars: int
-    phone: str
+    units: int = Field(ge=1, le=1000)
+    cars: int = Field(ge=1, le=500)
+    phone: str = Field(max_length=32)
+
+
 
 
 class PlanIn(BaseModel):
@@ -174,8 +177,10 @@ def register() -> APIRouter:
             raise HTTPException(404, str(exc)) from exc
         except PaymentPromptCooldown as exc:
             seconds = int(math.ceil(exc.retry_after))
+            from app.services.public_ingress import privacy_headers
+
             return JSONResponse(status_code=429, content={"ok": False, "detail": str(exc), "retry_after_seconds": seconds},
-                                headers={"Retry-After": str(seconds)})
+                                headers={**privacy_headers(), "Retry-After": str(seconds)})
         except (svc.SubscriptionError, ValueError) as exc:
             db.rollback()
             raise HTTPException(400, str(exc)) from exc

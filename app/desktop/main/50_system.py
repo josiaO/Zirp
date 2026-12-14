@@ -952,8 +952,14 @@ class SettingsPage(QWidget):
         row=QHBoxLayout()
         self.pay_save=QPushButton("Save mobile money"); self.pay_save.clicked.connect(self.save_payments)
         self.pay_reload=QPushButton("Reload"); self.pay_reload.setObjectName("secondary"); self.pay_reload.clicked.connect(self.load_payments)
-        row.addWidget(self.pay_save); row.addWidget(self.pay_reload); row.addStretch(); v.addLayout(row)
+        self.pay_test=QPushButton("Test connection"); self.pay_test.setObjectName("secondary")
+        self.pay_test.setToolTip("Signs in to ClickPesa with the saved keys. No money moves and no phone is prompted.")
+        self.pay_test.clicked.connect(self.test_payments)
+        row.addWidget(self.pay_save); row.addWidget(self.pay_test); row.addWidget(self.pay_reload); row.addStretch(); v.addLayout(row)
         self.pay_status=self._status_label(); v.addWidget(self.pay_status)
+        # Step-by-step setup for whoever is not a developer: what is done, what is left.
+        self.pay_steps=self._status_label(); self.pay_steps.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        v.addWidget(self.pay_steps)
         v.addStretch()
         self.tabs.addTab(self._scroll(page), "Mobile money")
 
@@ -1260,6 +1266,13 @@ class SettingsPage(QWidget):
             lines.append("Note: these are also set in the Site Server's system environment, which wins after a restart: "
                          + ", ".join(overridden))
         self.pay_status.setText("\n".join(lines))
+        steps=["Setting up mobile money:"]
+        for number, step in enumerate(data.get("checklist") or [], 1):
+            mark={True: "✓", False: "○"}.get(step.get("done"), "•")
+            steps.append(f"{mark} {number}. {step.get('text') or ''}")
+        if data.get("webhook_url"):
+            steps.append(f"\nCallback (webhook) address for ClickPesa: {data['webhook_url']}")
+        self.pay_steps.setText("\n".join(steps) if len(steps) > 1 else "")
     def save_payments(self):
         payload={
             "payments_mobile_provider": self.mm_provider.currentData() or "simulated",
@@ -1282,6 +1295,14 @@ class SettingsPage(QWidget):
             show_status(self, "Mobile money settings saved.")
         run_task(self, lambda: api.patch("/settings/payments", payload), done, buttons=self.pay_save, busy_text="Saving…",
                  on_error=lambda message, _e: self.pay_status.setText(message))
+
+    def test_payments(self):
+        self.pay_status.setText("Testing the connection to ClickPesa…")
+        def done(data):
+            data=data or {}
+            self.pay_status.setText(("✓ " if data.get("ok") else "✗ ") + str(data.get("message") or ""))
+        run_task(self, lambda: api.post("/settings/payments/test", {}, timeout=30), done, buttons=self.pay_test,
+                 busy_text="Testing…", on_error=lambda message, _e: self.pay_status.setText(message))
 
     # -------------------------------------------------------------- alerts --
     def load_recognition(self):

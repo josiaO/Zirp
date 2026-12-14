@@ -114,9 +114,67 @@ def _upgrade_visit_capture(db: Session, camera: Camera, capture: dict, jpeg: byt
     return kind
 
 
-async def _persist_capture_event(db: Session, camera: Camera, capture: dict | None, jpeg: bytes, crop: bytes) -> dict | None:
+def _decision_inputs(db: Session, camera: Camera, row, side: str) -> tuple | None:
+    """What the barrier decision needs after a capture is saved, read in one go.
+
+    None when parking sessions are switched off. Otherwise (entitlement, gate,
+    needs_session, hold_for_operator). Runs in a worker thread: on the event
+    loop these five lookups waited on the database for every car.
+    """
+    from app.services.modules import is_enabled
+    if not is_enabled("parking.sessions", db):
+        return None
+    # Fuzzy OCR correction is for operator assistance only.  Automatic
+    # barrier authority requires an exact normalized registered plate.
+    entitlement = lookup_entitlement(db, row.plate, site_id=camera.site_id, strict=True) if row and row.plate else None
+    # A camera without an explicit gate never drives a barrier. Silently
+    # binding it to the only gate (the previous behaviour) attached exit or
+    # test cameras to the entry barrier as soon as one gate existed.
+    gate = db.get(Gate, camera.gate_id) if camera.gate_id else None
+    needs_session = False
+    if row and row.plate and side == "ENTRY":
+        from app.services.parking_sessions import active_for_plate
+        needs_session = active_for_plate(db, row.plate, site_id=camera.site_id) is None
+    hold_for_operator = False
+    if row and row.plate:
+        from app.core.plate import apply_site_plate
+        assessed = apply_site_plate(row.plate, validation=site_policy(db).get("plate_validation", "NONE"))
+        hold_for_operator = bool(assessed.get("hold_for_operator"))
+    return entitlement, gate, needs_session, hold_for_operator
+
+
+def _active_and_previous(db: Session, camera: Camera):
+    """(camera runs on this PC?, the camera's latest capture) in one database trip."""
     from app.services.node_scope import camera_active_on_this_installation
     if not camera_active_on_this_installation(camera, db=db):
+        return False, None
+    return True, latest_for_camera(db, camera.id)
+
+
+def _commit_after(db: Session, change) -> None:
+    change()
+    db.commit()
+
+
+def _note_session_camera(db: Session, camera: Camera, session_id: int, gate, plate: str) -> None:
+    session_row = db.get(ParkingSession, session_id)
+    if session_row is None:
+        return
+    if not session_row.camera_id:
+        session_row.camera_id = camera.id
+    if gate is None:
+        camera.last_error = (
+            f"Session saved for {plate} (no Gate on camera — "
+            "assign a lane/gate to enable barrier control)."
+        )
+    elif camera.last_error and "no Gate" in (camera.last_error or ""):
+        camera.last_error = ""
+    db.commit()
+
+
+async def _persist_capture_event(db: Session, camera: Camera, capture: dict | None, jpeg: bytes, crop: bytes) -> dict | None:
+    active, previous = await asyncio.to_thread(_active_and_previous, db, camera)
+    if not active:
         return None
     from app.services.recognition_runtime import runtime
     lane = runtime.lane(int(camera.id))
@@ -164,7 +222,9 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
             capture["needs_review"] = False
             capture["pending_confirmation"] = False
     started_ns = time.perf_counter_ns()
-    previous = latest_for_camera(db, camera.id)
+    if visit_upgrade is not None:
+        # The upgrade may have changed the latest capture: read it again.
+        previous = await asyncio.to_thread(latest_for_camera, db, camera.id)
     previous_id = previous.id if previous else None
     previous_plate = str(previous.plate or "") if previous else ""
     # The INSERT runs off the event loop (it also carries live video, gate
@@ -188,8 +248,7 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
         lane = runtime.lane(int(camera.id))
         visit_id = str((capture or {}).get("visit_id") or lane.visit.visit_id or "")
         if visit_id and not getattr(row, "visit_id", ""):
-            row.visit_id = visit_id
-            db.commit()
+            await asyncio.to_thread(_commit_after, db, lambda: setattr(row, "visit_id", visit_id))
         if row.plate:
             lane.visit.observe(presence=True, plate=str(row.plate or ""), native_event=True)
             if not lane.visit.mark_published(str(row.plate or "")):
@@ -205,46 +264,29 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
         # Optional cloud second opinion: background task, never on the gate path.
         from app.services import ai_review
         ai_review.schedule_capture_review(capture_dict(row), crop=crop, jpeg=jpeg, db=db)
-    from app.services.modules import is_enabled
-    if not is_enabled("parking.sessions", db):
-        return capture_dict(latest) if latest else None
     side = (camera.lane_direction or "ENTRY").upper()
+    inputs = await asyncio.to_thread(_decision_inputs, db, camera, row, side)
+    if inputs is None:
+        return capture_dict(latest) if latest else None
+    entitlement, gate, needs_session, hold_for_operator = inputs
     new_capture = bool(row and (
         row.id != previous_id or row.plate != previous_plate
         # A held read of this visit was released by a better or agreeing read:
         # this is the first time the car can be decided.
         or visit_upgrade in {"consensus", "better"}
     ))
-    # Fuzzy OCR correction is for operator assistance only.  Automatic
-    # barrier authority requires an exact normalized registered plate.
-    entitlement = lookup_entitlement(db, row.plate, site_id=camera.site_id, strict=True) if row and row.plate else None
     registered_auto = bool(
         entitlement and entitlement.registered and entitlement.auto_open
     )
-    gate = None
-    if camera.gate_id:
-        gate = db.get(Gate, camera.gate_id)
-    # A camera without an explicit gate never drives a barrier. Silently
-    # binding it to the only gate (the previous behaviour) attached exit or
-    # test cameras to the entry barrier as soon as one gate existed.
-    needs_session = False
-    if row and row.plate and side == "ENTRY":
-        from app.services.parking_sessions import active_for_plate
-        needs_session = active_for_plate(db, row.plate, site_id=camera.site_id) is None
-    from app.core.plate import apply_site_plate
-    hold = bool((capture or {}).get("needs_review") or (capture or {}).get("pending_confirmation"))
-    if row and row.plate:
-        assessed = apply_site_plate(row.plate, validation=site_policy(db).get("plate_validation", "NONE"))
-        if assessed.get("hold_for_operator"):
-            hold = True
+    hold = bool((capture or {}).get("needs_review") or (capture or {}).get("pending_confirmation")) or hold_for_operator
     if latest and hold:
         payload = capture_dict(latest)
         payload["pending_confirmation"] = True
         payload["needs_review"] = True
         remember_last_car(camera.id, payload)
         if isinstance(row.bbox, dict):
-            row.bbox = {**row.bbox, "pending_confirmation": True, "needs_review": True}
-            db.commit()
+            held = {**row.bbox, "pending_confirmation": True, "needs_review": True}
+            await asyncio.to_thread(_commit_after, db, lambda: setattr(row, "bbox", held))
     # Plate-first: create/update parking sessions even when the camera has no Gate.
     # Barrier open still needs a gate; the session (plate + receipt token) does not.
     should_handle = bool(
@@ -309,18 +351,7 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
             if result.get("session") and latest:
                 session_id = (result["session"] or {}).get("id")
                 if session_id:
-                    session_row = db.get(ParkingSession, session_id)
-                    if session_row is not None:
-                        if not session_row.camera_id:
-                            session_row.camera_id = camera.id
-                        if gate is None:
-                            camera.last_error = (
-                                f"Session saved for {row.plate} (no Gate on camera — "
-                                "assign a lane/gate to enable barrier control)."
-                            )
-                        elif camera.last_error and "no Gate" in (camera.last_error or ""):
-                            camera.last_error = ""
-                        db.commit()
+                    await asyncio.to_thread(_note_session_camera, db, camera, int(session_id), gate, str(row.plate or ""))
         except Exception as exc:
             from app.services.health import note_worker_failure
             from app.services.queues import parking_outbox

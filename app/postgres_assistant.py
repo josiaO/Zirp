@@ -230,6 +230,13 @@ def tcp_failure_kind(exc: BaseException) -> str:
     return "UNREACHABLE"
 
 
+# One step on the Site Server that does listen_addresses, pg_hba.conf and the
+# firewall rule together (zirpctl postgres-lan, from the Start menu).
+SITE_SERVER_LAN_HELPER = (
+    " Quickest fix: on the Site Server open Start menu > Zirp > \"Allow Edge Nodes to reach the database\"."
+)
+
+
 def unreachable_diagnosis(config: DatabaseConfig, kind: str = "UNREACHABLE") -> dict:
     where = f"{config.postgres_host}:{int(config.postgres_port)}"
     port = int(config.postgres_port)
@@ -255,6 +262,7 @@ def unreachable_diagnosis(config: DatabaseConfig, kind: str = "UNREACHABLE") -> 
             "remediation": (
                 "On the Site Server: check that the PostgreSQL service is running and that postgresql.conf "
                 "listen_addresses includes the Site Server's LAN address (or '*'), then restart the PostgreSQL service."
+                + SITE_SERVER_LAN_HELPER
             ),
         }
     firewall = (
@@ -265,7 +273,7 @@ def unreachable_diagnosis(config: DatabaseConfig, kind: str = "UNREACHABLE") -> 
         return {
             "code": "TIMEOUT",
             "message": f"No answer from {where} (timed out).",
-            "remediation": f"Check that the Site Server is on and on the same network, {firewall}",
+            "remediation": f"Check that the Site Server is on and on the same network, {firewall}" + SITE_SERVER_LAN_HELPER,
         }
     return {
         "code": "UNREACHABLE",
@@ -273,6 +281,7 @@ def unreachable_diagnosis(config: DatabaseConfig, kind: str = "UNREACHABLE") -> 
         "remediation": (
             "Check that the Site Server is on and reachable, that its PostgreSQL service is running, that "
             "postgresql.conf listen_addresses includes the Site Server's LAN address, " + firewall
+            + SITE_SERVER_LAN_HELPER
         ),
     }
 
@@ -290,6 +299,7 @@ def diagnose_connection_error(message: str, config: DatabaseConfig, *, client_ad
             "remediation": (
                 f"On the Site Server add to pg_hba.conf: host {database} {user} {source}/32 scram-sha-256 "
                 "(or the site subnet, never 0.0.0.0/0), then reload PostgreSQL (SELECT pg_reload_conf(); or restart the service)."
+                + SITE_SERVER_LAN_HELPER
             ),
         }
     if "password authentication failed" in low or "authentication failed" in low:

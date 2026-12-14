@@ -85,6 +85,9 @@ Name: "{autoprograms}\Zirp\Zirp Portal"; Filename: "http://127.0.0.1:3000/"; Che
 Name: "{autoprograms}\Zirp\Zirp startup check"; Filename: "{app}\current\python64\python.exe"; Parameters: "tools\startup_check.py"; WorkingDir: "{app}\current"; IconFilename: "{app}\bin\zirp.ico"; Check: IsServerRole
 Name: "{autoprograms}\Zirp\Zirp status and versions"; Filename: "powershell.exe"; Parameters: "-NoExit -NoProfile -ExecutionPolicy Bypass -File ""{app}\bin\zirpctl.ps1"" status"; WorkingDir: "{app}\bin"
 Name: "{autoprograms}\Zirp\Zirp logs"; Filename: "{commonappdata}\SmartParkEdge\logs"
+; Recovery and set-up helpers for the Site Server; Windows asks for administrator rights.
+Name: "{autoprograms}\Zirp\Reset administrator"; Filename: "powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -Command ""Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoExit -NoProfile -ExecutionPolicy Bypass -File \""{app}\bin\zirpctl.ps1\"" reset-admin'"""; WorkingDir: "{app}\bin"; IconFilename: "{app}\bin\zirp.ico"; Check: IsSiteServer
+Name: "{autoprograms}\Zirp\Allow Edge Nodes to reach the database"; Filename: "powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -Command ""Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoExit -NoProfile -ExecutionPolicy Bypass -File \""{app}\bin\zirpctl.ps1\"" postgres-lan'"""; WorkingDir: "{app}\bin"; IconFilename: "{app}\bin\zirp.ico"; Check: IsSiteServer
 Name: "{autodesktop}\Zirp"; Filename: "{app}\current\python64\pythonw.exe"; Parameters: "-m app.desktop.launch"; WorkingDir: "{app}\current"; IconFilename: "{app}\bin\zirp.ico"; Tasks: desktopicon
 
 [Run]
@@ -139,7 +142,8 @@ var
   FromCmd: String;
 begin
   FromCmd := Uppercase(ExpandConstant('{param:ROLE|}'));
-  if (FromCmd <> '') and (Pos(FromCmd, RoleKeys) > 0) then
+  // Whole keys only: a bare Pos() accepted fragments such as /ROLE=VER (inside SERVER).
+  if (FromCmd <> '') and (Pos(',' + FromCmd + ',', ',' + RoleKeys + ',') > 0) then
     Result := FromCmd
   else if (RolePage <> nil) and (not IsUpgrade or Reconfigure) then
     Result := RoleKey(RolePage.SelectedValueIndex)
