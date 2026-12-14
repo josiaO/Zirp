@@ -63,6 +63,7 @@ _stats: dict[str, Any] = {
     "expired": 0,
     "late_credited": 0,
     "reversals": 0,
+    "overpaid": 0,
     "reconcile_runs": 0,
     "reconcile_last_at": None,
     "reconcile_last_checked": 0,
@@ -208,6 +209,16 @@ async def start_mobile_payment(
         age = (_now() - _aware(latest.created_at)).total_seconds()
         if age < REUSE_PENDING_SECONDS and to_decimal(latest.amount) == pay_amount:
             return {"ok": True, "reused": True, "intent": intent_dict(latest)}
+    if latest is not None and latest.provider_id == pid and latest.status == PENDING:
+        # The earlier prompt may already be approved with its confirmation still
+        # on the way. Ask the provider before prompting the phone again, so a
+        # driver who presses "Pay" twice is not charged twice.
+        await settle_intent(db, latest)
+        remaining = _remaining(db, row)
+        if remaining <= 0:
+            db.commit()
+            return {"ok": True, "already_paid": True, "intent": intent_dict(latest)}
+        pay_amount = remaining
 
     # A new prompt reaches a real phone: rate-limit per number and per receipt.
     from app.services.payment_prompt_guard import guard as prompt_guard
@@ -272,6 +283,74 @@ async def start_mobile_payment(
     }
 
 
+async def start_subscription_payment(db: Session, subscription, *, phone: str, provider_id: str | None = None) -> dict[str, Any]:
+    """Like start_mobile_payment, for a priced PENDING subscription (no parking visit).
+
+    The amount is the server's own quote stored on the subscription; the
+    browser never supplies it. The verified payment is credited by
+    settle_intent -> subscriptions.fulfil_verified_payment exactly once.
+    """
+    pid = (provider_id or active_mobile_provider_id()).strip().lower()
+    if not is_external_provider(pid):
+        raise ValueError("Online payment is not available on this site right now. Please pay at the parking office.")
+    provider = payment_provider_for(pid)
+    amount = to_decimal(subscription.amount)
+    if amount <= 0:
+        raise ValueError("Nothing to pay")
+    if subscription.intent_id:
+        latest = db.get(PaymentIntent, subscription.intent_id)
+        if latest is not None and latest.status == PENDING and latest.created_at:
+            age = (_now() - _aware(latest.created_at)).total_seconds()
+            if age < REUSE_PENDING_SECONDS:
+                return {"ok": True, "reused": True, "intent": intent_dict(latest)}
+
+    from app.services.payment_prompt_guard import guard as prompt_guard
+
+    # Negative keys keep subscription prompts apart from parking visits.
+    prompt_guard().claim(phone, session_id=-int(subscription.group_id))
+    release_connection(db)
+    request = await provider.create_intent({
+        "session_id": None, "amount": amount, "currency": subscription.currency, "phone": phone, "network": "",
+        "token": "",
+    })
+    intent = PaymentIntent(
+        session_id=None, provider_id=pid, method=METHOD, amount=float(amount), currency=subscription.currency,
+        status=CREATED, idempotency_key=str(request["tx_ref"]),
+        extra={
+            "kind": "SUBSCRIPTION", "subscription_id": subscription.id, "group_id": subscription.group_id,
+            "tx_ref": request["tx_ref"], "phone_masked": mask_msisdn(request.get("phone") or phone),
+            "network": "", "amount_expected": str(amount), "webhooks": [], "checks": 0,
+        },
+    )
+    db.add(intent)
+    db.flush()
+    subscription.intent_id = intent.id
+    db.commit()
+    db.refresh(intent)
+    _stats["intents_created"] += 1
+    result = await provider.initiate_collection(request)
+    status = str(result.get("status") or FAILED).upper()
+    if status not in (PENDING, FAILED, BLOCKED):
+        status = PENDING
+    intent.status = status
+    _merge_extra(
+        intent, provider_transaction_id=result.get("provider_transaction_id"), provider_ref=result.get("provider_ref"),
+        provider_status=result.get("provider_status"), message=result.get("message") or "",
+        error=result.get("error") or "", initiated_at=_now().isoformat(), outcome_unknown=bool(result.get("outcome_unknown")),
+    )
+    if status != PENDING:
+        _stats["failed"] += 1
+        # The customer can try again with a fresh prompt for the same choice.
+        subscription.intent_id = None
+    db.commit()
+    db.refresh(intent)
+    return {"ok": status == PENDING, "intent": intent_dict(intent), "error": result.get("error") or ""}
+
+
+def _is_subscription(intent: PaymentIntent) -> bool:
+    return (intent.extra or {}).get("kind") == "SUBSCRIPTION"
+
+
 def _verification_ref(intent: PaymentIntent) -> str:
     extra = intent.extra or {}
     if intent.provider_id == "flutterwave" and extra.get("provider_transaction_id"):
@@ -333,6 +412,31 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
                         f"{intent.provider_id} {intent.idempotency_key}: {reason}")
             db.commit()
             return {"status": MISMATCH, "credited": False, "duplicate": False, "error": reason}
+        if _is_subscription(intent):
+            from app.services.subscriptions import fulfil_verified_payment
+
+            provider_txn = result.get("provider_transaction_id") or result.get("provider_ref") or intent.idempotency_key
+            _merge_extra(intent, credited_at=now_iso, verification=redact(result.get("raw") or {}))
+            if closed_status:
+                _merge_extra(intent, late_success=True, late_success_after=closed_status)
+            try:
+                done = fulfil_verified_payment(
+                    db, intent, amount=to_decimal(result.get("amount")), provider_txn=str(provider_txn),
+                    extra={"tx_ref": intent.idempotency_key, "provider_ref": result.get("provider_ref"),
+                           "provider_status": result.get("provider_status")},
+                )
+            except LookupError as exc:
+                intent.status = MISMATCH
+                _merge_extra(intent, verification_error=str(exc))
+                db.commit()
+                return {"status": MISMATCH, "credited": False, "duplicate": False, "error": str(exc)}
+            _stats["duplicates" if done["duplicate"] else "credited"] += 1
+            if not done["duplicate"]:
+                write_audit(db, None, "payments.subscription", "subscription", str(done["subscription"]["id"]),
+                            f"{intent.provider_id} {intent.idempotency_key} {result.get('amount')} {intent.currency}")
+                db.commit()
+            return {"status": SUCCEEDED, "credited": not done["duplicate"], "duplicate": done["duplicate"],
+                    "subscription": done["subscription"]}
         row = db.get(ParkingSession, intent.session_id) if intent.session_id else None
         if row is None:
             intent.status = MISMATCH
@@ -353,6 +457,8 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
         )
         duplicate = bool(recorded.get("duplicate"))
         _merge_extra(intent, credited_at=now_iso, verification=redact(result.get("raw") or {}))
+        if not duplicate:
+            _flag_overpayment(db, intent, recorded["session"])
         if closed_status:
             _merge_extra(intent, late_success=True, late_success_after=closed_status)
             if not duplicate:
@@ -383,6 +489,10 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
         intent.status = FAILED
         _merge_extra(intent, error=result.get("error") or result.get("provider_status") or "provider reported failure")
         _stats["failed"] += 1
+        if _is_subscription(intent):
+            from app.services.subscriptions import mark_payment_failed
+
+            mark_payment_failed(db, intent)
         db.commit()
         return {"status": FAILED, "credited": False, "duplicate": False}
 
@@ -392,6 +502,10 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
         intent.status = EXPIRED
         _merge_extra(intent, error="no confirmation before expiry")
         _stats["expired"] += 1
+        if _is_subscription(intent):
+            from app.services.subscriptions import mark_payment_failed
+
+            mark_payment_failed(db, intent)
         db.commit()
         return {"status": EXPIRED, "credited": False, "duplicate": False}
     if result.get("error"):
@@ -399,6 +513,23 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
         _stats["last_error"] = str(result.get("error"))[:200]
     db.commit()
     return {"status": intent.status, "credited": False, "duplicate": False, "provider": status}
+
+
+def _flag_overpayment(db: Session, intent: PaymentIntent, row: ParkingSession) -> None:
+    """Money beyond what the visit owed (two prompts both approved): flag it for a refund.
+
+    The ledger keeps the real amount taken; an operator refunds the excess.
+    """
+    excess = to_decimal(row.amount_paid or 0) - to_decimal(row.amount_due or 0)
+    if excess <= Decimal("0.0001"):
+        return
+    from app.infrastructure.payments.common import amount_string
+
+    shown = amount_string(excess, intent.currency or "TZS")
+    _merge_extra(intent, overpaid=shown)
+    _stats["overpaid"] += 1
+    write_audit(db, None, "payments.overpaid", "parking_session", str(row.id),
+                f"{intent.provider_id} {intent.idempotency_key}: {shown} {intent.currency} more than due; refund the driver")
 
 
 async def handle_webhook(db: Session, provider_id: str, *, raw_body: bytes, headers: dict[str, str]) -> tuple[int, dict]:

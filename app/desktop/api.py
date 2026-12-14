@@ -335,6 +335,30 @@ class ApiClient:
         self._device=(str(device_id), str(credential))
         return data
 
+    @property
+    def signed_in_as_device(self) -> bool:
+        """True when this desktop is signed in as an enrolled kiosk, not as a person."""
+        return bool(self._device_owner()._device)
+
+    def logout(self) -> None:
+        """End this session on the Site Server and forget it here.
+
+        Best effort on the server side: if the Site Server cannot be reached
+        the token is still dropped locally, and the server ends it when it
+        expires. Lane processing lives in the Site Service, so it carries on.
+        """
+        if self.token:
+            try:
+                self._request("post", "/auth/logout", json={}, timeout=5)
+            except Exception:
+                pass
+        self.token = ""
+        self.username = ""
+        self.permissions = set()
+        self.navigation = []
+        self.modules = {}
+        self._device = None
+
     def _device_owner(self) -> "ApiClient":
         return self._token_owner or self
 

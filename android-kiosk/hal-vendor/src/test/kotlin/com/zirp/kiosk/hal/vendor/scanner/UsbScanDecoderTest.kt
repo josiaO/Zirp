@@ -148,5 +148,10 @@ class UsbScanDecoderTest {
         assertEquals(UsbIds(0x1a86, 0x7523), UsbIds.parse(" 0x1A86:0x7523 "))
         assertThrows(IllegalArgumentException::class.java) { UsbIds.parse("printer") }
         assertThrows(IllegalArgumentException::class.java) { UsbIds.parse("1:2:3") }
+        // Several identical adapters: the socket picks one.
+        assertEquals(UsbIds(0x067b, 0x23a3, "1-1.3"), UsbIds.parse("usb:067b:23a3@1-1.3"))
+        assertEquals("067b:23a3@1-1.3", UsbIds.parse("usb:067b:23a3@1-1.3").text())
+        assertThrows(IllegalArgumentException::class.java) { UsbIds.parse("usb:@1-1.3") }
+        assertThrows(IllegalArgumentException::class.java) { UsbIds.parse("067b:23a3@1;reboot") }
     }
 }

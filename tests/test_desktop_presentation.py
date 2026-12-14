@@ -50,6 +50,28 @@ class FixtureApi:
             }
         if path == "/backup":
             return {"offline_due": False, "cloud_due": False, "config": {}}
+        if path.startswith("/dashboard/summary"):
+            hours = [f"{h:02d}" for h in range(24)]
+            entries = [0, 0, 0, 0, 1, 3, 8, 14, 18, 12, 9, 10, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            return {
+                "period": "today", "bucket": "hour", "labels": hours, "current_bucket": 12, "currency": "TZS",
+                "figures": {"inside_now": 24, "unpaid_inside": 3,
+                            "entries": {"value": 88, "before": 80, "percent": 10},
+                            "exits": {"value": 64, "before": 64, "percent": 0},
+                            "revenue": {"value": 126000, "label": "TZS 126,000", "before": 140000, "percent": -10},
+                            "average_stay": {"value": 5400, "label": "1 h 30 min", "before": None, "percent": None},
+                            "busiest": "08"},
+                "traffic": {"entries": entries, "exits": [max(0, e - 2) for e in entries],
+                            "inside": [e * 2 for e in entries[:13]] + [None] * 11},
+                "visitors": [{"kind": "CASUAL", "count": 70}, {"kind": "SUBSCRIBER", "count": 18}],
+                "money": {"revenue": [e * 1500 for e in entries], "failed": 1,
+                          "methods": [{"method": "Cash", "count": 50, "amount": 90000, "label": "TZS 90,000"},
+                                      {"method": "Mobile money", "count": 20, "amount": 36000, "label": "TZS 36,000"}]},
+                "health": {"decisions": {"opened_automatically": 80, "opened_by_operator": 5, "held": 3},
+                           "decision_ms": [None] * 5 + [420] * 8 + [None] * 11,
+                           "gate_commands": {"worked": 85, "failed": 0}, "manual_opens": 1,
+                           "cameras": {"online": 4, "enabled": 4}},
+            }
         if path == "/sessions":
             return [
                 {"id": index, "plate": plate, "parker_kind": "CASUAL", "status": "ACTIVE", "receipt_status": "Printed", "entry_time": "2026-10-19T09:15:00", "amount_due": 2000, "amount_paid": 0, "currency": "TZS", "gate_id": 1}
@@ -656,5 +678,77 @@ def test_render_operator_workspaces(application, fixture_ui, tmp_path):
         assert window.width() == size[0]
         filename = f"{title.lower().replace(' ', '-')}-{appearance.lower().replace(' ', '-')}.png"
         assert window.grab().save(str(output / filename))
-    assert set(fixture_ui[0].requests) <= {"/dashboard", "/backup", "/sessions"}
+    assert set(fixture_ui[0].requests) <= {"/dashboard", "/dashboard/summary?period=today", "/backup", "/sessions"}
     window.close()
+
+
+def _sign_out_fixture(monkeypatch, accept):
+    from PySide6.QtWidgets import QDialog
+
+    class SessionApi(FixtureApi):
+        username = "operator1"
+        signed_in_as_device = False
+
+        def __init__(self):
+            super().__init__()
+            self.logged_out = 0
+
+        def logout(self):
+            self.logged_out += 1
+            self.username = ""
+
+    session = SessionApi()
+    for module in (main, desk, common, live_cameras, live_pane):
+        monkeypatch.setattr(module, "api", session)
+
+    class FakeLogin:
+        def __init__(self, kiosk_station=False):
+            assert kiosk_station is False
+
+        def exec(self):
+            if accept:
+                session.username = "admin"
+                return QDialog.DialogCode.Accepted
+            return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(main, "Login", FakeLogin)
+    return session
+
+
+def test_sign_out_rebuilds_the_window_for_the_next_account(application, fixture_ui, monkeypatch):
+    session = _sign_out_fixture(monkeypatch, accept=True)
+    window = main.MainWindow()
+    assert "operator1" in window.user_button.text()
+    menu = window.menuBar().actions()[0].menu()
+    assert any(action.text() == "Sign out / Switch user" for action in menu.actions())
+    quits = []
+    monkeypatch.setattr(application, "quit", lambda: quits.append(True))
+    window.show()
+    replacement = window.sign_out()
+    assert session.logged_out == 1
+    assert replacement is not None and replacement is not window
+    assert replacement.isVisible() and not window.isVisible()
+    assert "admin" in replacement.user_button.text()
+    assert application.quitOnLastWindowClosed()
+    assert not quits
+
+
+def test_cancelled_sign_in_after_sign_out_closes_the_app(application, fixture_ui, monkeypatch):
+    session = _sign_out_fixture(monkeypatch, accept=False)
+    window = main.MainWindow()
+    quits = []
+    monkeypatch.setattr(application, "quit", lambda: quits.append(True))
+    window.show()
+    assert window.sign_out() is None
+    assert session.logged_out == 1
+    assert not window.isVisible()
+    assert quits == [True]
+
+
+def test_enrolled_kiosk_has_no_sign_out(application, fixture_ui, monkeypatch):
+    session = _sign_out_fixture(monkeypatch, accept=True)
+    session.signed_in_as_device = True
+    window = main.MainWindow()
+    assert not hasattr(window, "user_button")
+    menu = window.menuBar().actions()[0].menu()
+    assert not any(action.text() == "Sign out / Switch user" for action in menu.actions())

@@ -264,6 +264,13 @@ async def _onvif_events_loop():
         await asyncio.sleep(5.0)
 
 
+def _module_enabled(module: str) -> bool:
+    from app.services.modules import is_enabled
+
+    with short_session() as db:
+        return bool(is_enabled(module, db))
+
+
 async def _payments_reconcile_loop():
     """Settle PENDING external intents whose webhook never arrived.
 
@@ -281,8 +288,7 @@ async def _payments_reconcile_loop():
     while True:
         delay = max(5.0, float(settings.payments_reconcile_seconds or 60.0))
         try:
-            with short_session() as db:
-                enabled = is_enabled("payments.core", db)
+            enabled = await run_db(_module_enabled, "payments.core")
             if enabled and mobile_payments.active_mobile_provider_id() in mobile_payments.external_provider_ids():
                 await mobile_payments.reconcile_pending(SessionLocal)
         except asyncio.CancelledError:
@@ -331,17 +337,16 @@ def _record_live_sdk_handle(camera_id: int, handle: int) -> None:
     log.info("camera=%s SDK session number is now %s on this host", camera_id, handle)
 
 
-async def _restore_hvx_sessions(info: dict) -> None:
-    if not info.get("available") or not isinstance(info.get("connections"), list):
-        return
-    connected = {int(row["handle"]): str(row.get("ip") or "") for row in info["connections"]}
+def _hvx_cameras_to_restore() -> list[Camera]:
+    """Enabled cameras with a stored SDK session that belong to this PC (detached rows)."""
     from app.services.node_scope import camera_active_on_this_installation, camera_in_recognition_scope
+
     with short_session() as db:
         # sdk_handle is stored with the shared camera record, so it can also
         # describe a session owned by a different lane PC.  Never restore
         # those rows on this host; otherwise a restart on lane 2 can log into
         # lane 1 cameras merely because the shared DB contains their handle.
-        cameras = [
+        return [
             camera for camera in db.scalars(
                 select(Camera).where(Camera.enabled == True, Camera.sdk_handle.is_not(None))
             ).all()
@@ -351,6 +356,13 @@ async def _restore_hvx_sessions(info: dict) -> None:
                 else camera_active_on_this_installation(camera, db=db)
             )
         ]
+
+
+async def _restore_hvx_sessions(info: dict) -> None:
+    if not info.get("available") or not isinstance(info.get("connections"), list):
+        return
+    connected = {int(row["handle"]): str(row.get("ip") or "") for row in info["connections"]}
+    cameras = await run_db(_hvx_cameras_to_restore)
     by_ip = {ip: handle for handle, ip in connected.items() if ip}
     for camera in cameras:
         live = by_ip.get(str(camera.ip_address or ""))
@@ -362,7 +374,7 @@ async def _restore_hvx_sessions(info: dict) -> None:
             # the live number instead.
             _hvx_restore_attempts.pop(camera.id, None)
             if camera.sdk_handle is None or int(camera.sdk_handle) != int(live):
-                _record_live_sdk_handle(int(camera.id), int(live))
+                await run_db(_record_live_sdk_handle, int(camera.id), int(live))
             continue
         now = time.monotonic()
         if now - _hvx_restore_attempts.get(camera.id, float("-inf")) < 30.0:
@@ -376,6 +388,24 @@ async def _restore_hvx_sessions(info: dict) -> None:
                 await apply_sdk_connect(current, db, None, raise_on_host_error=False)
 
 
+def _out_of_scope_handles(connections: list, ips: set[str]) -> list[int]:
+    from app.services.node_scope import camera_active_on_this_installation
+
+    with short_session() as db:
+        cameras = {
+            str(camera.ip_address): camera
+            for camera in db.scalars(select(Camera).where(Camera.enabled == True)).all()
+            if str(camera.ip_address or "") in ips
+        }
+        return [
+            int(row["handle"])
+            for row in connections
+            if row.get("handle") is not None
+            and str(row.get("ip") or "") in cameras
+            and not camera_active_on_this_installation(cameras[str(row.get("ip") or "")], db=db)
+        ]
+
+
 async def _disconnect_out_of_scope_hvx_sessions(info: dict) -> None:
     """Release local SDK handles that no longer belong to this node's gate.
 
@@ -387,23 +417,10 @@ async def _disconnect_out_of_scope_hvx_sessions(info: dict) -> None:
     connections = info.get("connections") if isinstance(info, dict) else None
     if not isinstance(connections, list):
         return
-    from app.services.node_scope import camera_active_on_this_installation
     ips = {str(row.get("ip") or "") for row in connections if row.get("ip")}
     if not ips:
         return
-    with short_session() as db:
-        cameras = {
-            str(camera.ip_address): camera
-            for camera in db.scalars(select(Camera).where(Camera.enabled == True)).all()
-            if str(camera.ip_address or "") in ips
-        }
-        stale_handles = [
-            int(row["handle"])
-            for row in connections
-            if row.get("handle") is not None
-            and str(row.get("ip") or "") in cameras
-            and not camera_active_on_this_installation(cameras[str(row.get("ip") or "")], db=db)
-        ]
+    stale_handles = await run_db(_out_of_scope_handles, connections, ips)
     if not stale_handles:
         return
     hvx = HVXHostClient()
@@ -445,17 +462,16 @@ async def _maybe_local_ipcam_alpr(camera_id: int) -> None:
     # QY/native cameras are serviced by the SDK callback lane.  Keep this
     # guard here as well as in the scheduler so an endpoint, stale task, or
     # future caller cannot start a second generic recognition path.
-    with short_session() as db:
-        camera = db.get(Camera, camera_id)
-        if camera is None:
-            return
-        # A connected native handle owns the HVX/QY event lane.  Before SDK
-        # login, however, a software-mode camera may already have a valid
-        # DETECT frame from a commissioning/media path.  Let this helper read
-        # that existing bounded frame; it must not open a second native or
-        # generic camera connection.
-        if adapter_requires_native_stream(camera.adapter_id) and camera.sdk_handle is not None:
-            return
+    camera = await _watch_camera_async(camera_id)
+    if camera is None:
+        return
+    # A connected native handle owns the HVX/QY event lane.  Before SDK
+    # login, however, a software-mode camera may already have a valid
+    # DETECT frame from a commissioning/media path.  Let this helper read
+    # that existing bounded frame; it must not open a second native or
+    # generic camera connection.
+    if adapter_requires_native_stream(camera.adapter_id) and camera.sdk_handle is not None:
+        return
     from app.recognition_worker import worker_owns_software_reads_async
     if await worker_owns_software_reads_async(camera_id):
         from app.services.mediamtx_detect import stop_detect_consumer
@@ -466,45 +482,85 @@ async def _maybe_local_ipcam_alpr(camera_id: int) -> None:
     # switch the legacy Site Service reader before consuming its old mailbox.
     from app.infrastructure.media.registry import mediamtx_detect_active
     if mediamtx_detect_active(camera_id):
-        with short_session() as db:
-            camera = db.get(Camera, camera_id)
-            if camera is None or not software_ocr_enabled(camera):
-                return
-            gateway.release_detect(camera_id)
-            from app.services.mediamtx_detect import ensure_detect_consumer
-            ensure_detect_consumer(_live_spec(camera, need_detect=True))
+        camera = await run_db(_detached_camera, camera_id)
+        if camera is None or not software_ocr_enabled(camera):
+            return
+        gateway.release_detect(camera_id)
+        from app.services.mediamtx_detect import ensure_detect_consumer
+        ensure_detect_consumer(_live_spec(camera, need_detect=True))
     jpeg = _current_recognition_jpeg(camera_id)
     if jpeg[:2] != b"\xff\xd8":
         from app.infrastructure.media.registry import mediamtx_detect_active
+        camera = await run_db(_detached_camera, camera_id)
+        if camera is None or not software_ocr_enabled(camera):
+            return
         if mediamtx_detect_active(camera_id):
             from app.services.mediamtx_detect import ensure_detect_consumer
-            with short_session() as db:
-                camera = db.get(Camera, camera_id)
-                if camera is None or not software_ocr_enabled(camera):
-                    return
-                ensure_detect_consumer(_live_spec(camera, need_detect=True))
+            ensure_detect_consumer(_live_spec(camera, need_detect=True))
             return
-        with short_session() as db:
-            camera = db.get(Camera, camera_id)
-            if camera is None or not software_ocr_enabled(camera):
-                return
-            acquire_detect(_live_spec(camera, need_detect=True))
+        acquire_detect(_live_spec(camera, need_detect=True))
+        return
+    # Several frames a second reach this point; only a frame that may show an
+    # arriving car opens a database session (on an Edge Node the database is
+    # across the network, and this runs on the event loop).
+    if not software_ocr_enabled(camera):
+        return
+    fp = hash(jpeg)
+    if fp and _alpr_fp.get(camera_id) == fp:
+        gateway.note_ai_sample(camera_id, dropped=True)
+        return
+    if not await _video_arrival_ready(camera, jpeg):
+        gateway.note_ai_sample(camera_id, dropped=True)
         return
     with short_session() as db:
         camera = db.get(Camera, camera_id)
         if camera is None or not software_ocr_enabled(camera):
             return
-        fp = hash(jpeg)
-        if fp and _alpr_fp.get(camera_id) == fp:
-            gateway.note_ai_sample(camera_id, dropped=True)
-            return
         release_connection(db)
-        if not await _video_arrival_ready(camera, jpeg):
-            gateway.note_ai_sample(camera_id, dropped=True)
-            return
         alpr = await _run_local_alpr(db, camera, jpeg, presence=True, force=False)
         if _note_arrival_result(camera.id, alpr):
             _alpr_fp[camera_id] = fp
+
+
+def _detached_camera(camera_id: int) -> Camera | None:
+    """One camera row, read in a worker thread and detached (columns only)."""
+    with short_session() as db:
+        camera = db.get(Camera, camera_id)
+        expunge = getattr(db, "expunge", None)
+        if camera is not None and callable(expunge):
+            try:
+                expunge(camera)
+            except Exception:
+                pass                          # not session-bound (tests, a stub row)
+        return camera
+
+
+def _camera_event_config() -> tuple[set[int], list[tuple[int, int]], dict[int, str], list[int]]:
+    """Which cameras the event loop services: (inactive ids, SDK specs, SDK addresses, video-only ids).
+
+    Read in a worker thread every couple of seconds. On an Edge Node the
+    database is across the network; on the event loop a slow answer froze
+    this PC's barrier decisions and live video.
+    """
+    from app.services.modules import is_enabled
+    from app.services.node_scope import camera_active_on_this_installation
+
+    with short_session() as db:
+        rows = list(db.scalars(select(Camera).where(Camera.enabled == True)).all()) if is_enabled("recognition.alpr", db) else []
+        active = [c for c in rows if camera_active_on_this_installation(c, db=db)]
+        active_ids = {int(c.id) for c in active}
+        inactive = {int(c.id) for c in rows if int(c.id) not in active_ids}
+        hvx_specs = [(int(c.id), int(c.sdk_handle)) for c in active if c.sdk_handle is not None]
+        hvx_ips = {int(c.id): str(c.ip_address or "") for c in active if c.sdk_handle is not None}
+        ipcam_ids = [
+            int(c.id) for c in active
+            if c.sdk_handle is None
+            and not adapter_requires_native_stream(c.adapter_id)
+            and c.status in {
+                CameraStatus.VIDEO_CONNECTED.value, CameraStatus.SDK_CONNECTED.value,
+            }
+        ]
+    return inactive, hvx_specs, hvx_ips, ipcam_ids
 
 
 async def _camera_event_loop():
@@ -518,8 +574,6 @@ async def _camera_event_loop():
     idle_config_refresh = max(10.0, config_refresh * 5.0)
     last_config_refresh = 0.0
     config_loaded = False
-    rows: list[Camera] = []
-    active: list[Camera] = []
     hvx_specs: list[tuple[int, int]] = []
     hvx_ips: dict[int, str] = {}
     ipcam_ids: list[int] = []
@@ -530,29 +584,9 @@ async def _camera_event_loop():
             refresh = not config_loaded or (now - last_config_refresh) >= config_refresh
             clear_inactive_ids: set[int] = set()
             if refresh:
-                with short_session() as db:
-                    from app.services.modules import is_enabled
-                    from app.services.node_scope import camera_active_on_this_installation
-                    rows = list(db.scalars(select(Camera).where(Camera.enabled == True)).all()) if is_enabled("recognition.alpr", db) else []
-                    active = [c for c in rows if camera_active_on_this_installation(c, db=db)]
-                    active_ids = {int(c.id) for c in active}
-                    new_inactive = {int(c.id) for c in rows if int(c.id) not in active_ids}
-                    clear_inactive_ids = new_inactive - inactive_ids
-                    inactive_ids = new_inactive
-                    hvx_specs = [
-                        (int(c.id), int(c.sdk_handle))
-                        for c in active
-                        if c.sdk_handle is not None
-                    ]
-                    hvx_ips = {int(c.id): str(c.ip_address or "") for c in active if c.sdk_handle is not None}
-                    ipcam_ids = [
-                        int(c.id) for c in active
-                        if c.sdk_handle is None
-                        and not adapter_requires_native_stream(c.adapter_id)
-                        and c.status in {
-                            CameraStatus.VIDEO_CONNECTED.value, CameraStatus.SDK_CONNECTED.value,
-                        }
-                    ]
+                new_inactive, hvx_specs, hvx_ips, ipcam_ids = await run_db(_camera_event_config)
+                clear_inactive_ids = new_inactive - inactive_ids
+                inactive_ids = new_inactive
                 last_config_refresh = now
                 config_loaded = True
             async def service_hvx(camera_id: int, handle: int) -> None:

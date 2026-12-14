@@ -546,13 +546,18 @@ async def post_camera_presence(
     return {**edge.as_dict(), "last_car": get_state(c.id).last_car or None}
 
 
-async def _read_presence_now(camera_id: int, handle: int, *, background: bool = False, zirp: bool = False) -> None:
-    coil_watch.mark_triggered(camera_id)
+def _presence_baseline(camera_id: int) -> tuple[tuple | None, str]:
+    """(the latest capture's key, the camera's address) before a presence read."""
     with short_session() as db:
         previous = latest_for_camera(db, camera_id)
         previous_key = (previous.id, previous.image_id, previous.plate) if previous else None
         own = db.get(Camera, camera_id)
-        camera_ip = str(getattr(own, "ip_address", "") or "")
+        return previous_key, str(getattr(own, "ip_address", "") or "")
+
+
+async def _read_presence_now(camera_id: int, handle: int, *, background: bool = False, zirp: bool = False) -> None:
+    coil_watch.mark_triggered(camera_id)
+    previous_key, camera_ip = await run_db(_presence_baseline, camera_id)
     hvx = HVXHostClient()
     # Callers pass the stored (shared) handle; use this camera's handle on
     # this host now, so a loop or board edge on one lane never snaps, drains

@@ -11,6 +11,9 @@ class SystemHealth(QWidget):
         self.summary=QLabel("…"); self.summary.setWordWrap(True); l.addWidget(self.summary)
         self.clock=QLabel(""); self.clock.setWordWrap(True); self.clock.setAccessibleName("Clock synchronisation"); l.addWidget(self.clock)
         self.info=QPlainTextEdit(); self.info.setReadOnly(True); self.info.setVisible(False); l.addWidget(self.info, 1)
+        # Takes the spare height while the details are hidden, so the summary
+        # stays together at the top instead of spreading down the page.
+        l.addStretch(0)
         row=QHBoxLayout(); refresh=QPushButton("Refresh"); refresh.clicked.connect(self.refresh); self.refresh_btn=refresh
         self.details_btn=QPushButton("Show technical details"); self.details_btn.clicked.connect(self._toggle_details)
         row.addWidget(refresh); row.addWidget(self.details_btn); row.addStretch(); l.addLayout(row)
@@ -219,6 +222,7 @@ class OnboardingWizard(QWidget):
         ]:
             self.use_case.addItem(label, cid)
         l1.addWidget(self.use_case)
+        l1.addStretch(1)
         self.stack.addWidget(p1)
 
         # 2 topology
@@ -244,13 +248,14 @@ class OnboardingWizard(QWidget):
         ):
             self.site_cur.addItem(label, code)
         self.site_lang = QComboBox()
-        for code, label in (("en", "English"), ("sw", "Kiswahili"), ("ar", "Arabic"), ("fr", "French"), ("pt", "Portuguese")):
+        for code, label in DRIVER_LANGUAGES:
             self.site_lang.addItem(label, code)
         form2.addRow("Site name", self.site_name)
         form2.addRow("Timezone", self.site_tz)
         form2.addRow("Currency", self.site_cur)
         form2.addRow("Language", self.site_lang)
         l2.addLayout(form2)
+        l2.addStretch(1)
         self.stack.addWidget(p2)
 
         # 3 hardware
@@ -261,6 +266,7 @@ class OnboardingWizard(QWidget):
         disc = QPushButton("Discover cameras on LAN")
         disc.clicked.connect(self._discover); self.disc_btn = disc
         l3.addWidget(disc)
+        l3.addStretch(1)
         self.stack.addWidget(p3)
 
         # 4 recognition
@@ -276,6 +282,7 @@ class OnboardingWizard(QWidget):
             self.rec_mode.addItem(label, mid)
         self.rec_mode.setCurrentIndex(2)
         l4.addWidget(self.rec_mode)
+        l4.addStretch(1)
         self.stack.addWidget(p4)
 
         # 5 modules
@@ -284,6 +291,7 @@ class OnboardingWizard(QWidget):
         self.mod_list = QListWidget()
         self.mod_list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         l5.addWidget(self.mod_list)
+        l5.addStretch(1)
         self.stack.addWidget(p5)
 
         # 6 users
@@ -298,6 +306,7 @@ class OnboardingWizard(QWidget):
         form6.addRow("Password", self.new_pass)
         form6.addRow("Role", self.new_role)
         l6.addLayout(form6)
+        l6.addStretch(1)
         self.stack.addWidget(p6)
 
         # 7 health
@@ -308,6 +317,7 @@ class OnboardingWizard(QWidget):
         refresh = QPushButton("Refresh health")
         refresh.clicked.connect(self._load)
         l7.addWidget(refresh)
+        l7.addStretch(1)
         self.stack.addWidget(p7)
 
         # 8 activate
@@ -316,6 +326,7 @@ class OnboardingWizard(QWidget):
         self.ready.setWordWrap(True)
         self.ready.setStyleSheet("font-size:16px;font-weight:600")
         l8.addWidget(self.ready)
+        l8.addStretch(1)
         self.stack.addWidget(p8)
 
         nav = QHBoxLayout()
@@ -352,7 +363,10 @@ class OnboardingWizard(QWidget):
                 idx = self.use_case.findData(uc)
                 if idx >= 0:
                     self.use_case.setCurrentIndex(idx)
-            site = ((self._status.get("topology") or {}).get("site") or {})
+            # The saved site settings are the truth; the topology row only
+            # fills what they lack (it never carried the language).
+            site = {**((self._status.get("topology") or {}).get("site") or {}),
+                    **(self._status.get("site_policy") or {})}
             if site.get("name"):
                 self.site_name.setText(site["name"])
             if site.get("timezone"):
@@ -613,6 +627,7 @@ class SettingsPage(QWidget):
             self._build_recognition()
             self._build_payments()
             self._build_alerts()
+            self._build_admin_tools()
             self._build_developer()
 
     # ------------------------------------------------------------ helpers --
@@ -653,10 +668,15 @@ class SettingsPage(QWidget):
         self.timezone=QLineEdit(); self.timezone.setPlaceholderText("Africa/Dar_es_Salaam")
         self.currency=QLineEdit(); self.currency.setPlaceholderText("TZS"); self.currency.setMaxLength(8)
         self.currency_precision=QSpinBox(); self.currency_precision.setRange(0, 4)
-        # Names on screen, the same codes saved.
+        # Names on screen, the same codes saved. Only languages the driver
+        # screens are translated into: Arabic, French and Portuguese were
+        # offered here but showed English everywhere.
         self.language=QComboBox()
-        for code, name in (("en", "English"), ("sw", "Swahili"), ("ar", "Arabic"), ("fr", "French"), ("pt", "Portuguese")):
-            self.language.addItem(f"{name} ({code})", code)
+        for code, name in DRIVER_LANGUAGES:
+            self.language.addItem(name, code)
+        self.language.setToolTip("The language drivers see on the pay page and the payment kiosk. "
+                                 "Ticket wording is set under Tickets. Computers set to follow the site show their screens in it too "
+                                 "(View › Language).")
         self.date_format=QComboBox(); self.date_format.setEditable(True); self.date_format.addItems(["YYYY-MM-DD","DD/MM/YYYY","MM/DD/YYYY"])
         self.time_format=QComboBox(); self.time_format.setEditable(True); self.time_format.addItems(["HH:mm:ss","HH:mm","hh:mm a"])
         self.plate_validation=QComboBox()
@@ -668,7 +688,7 @@ class SettingsPage(QWidget):
         form.addRow("Timezone (IANA)", self.timezone)
         form.addRow("Currency (ISO 4217)", self.currency)
         form.addRow("Decimal places in money", self.currency_precision)
-        form.addRow("Language", self.language)
+        form.addRow("Language for drivers", self.language)
         form.addRow("Date format", self.date_format)
         form.addRow("Time format", self.time_format)
         form.addRow("Plate validation", self.plate_validation)
@@ -932,8 +952,14 @@ class SettingsPage(QWidget):
         row=QHBoxLayout()
         self.pay_save=QPushButton("Save mobile money"); self.pay_save.clicked.connect(self.save_payments)
         self.pay_reload=QPushButton("Reload"); self.pay_reload.setObjectName("secondary"); self.pay_reload.clicked.connect(self.load_payments)
-        row.addWidget(self.pay_save); row.addWidget(self.pay_reload); row.addStretch(); v.addLayout(row)
+        self.pay_test=QPushButton("Test connection"); self.pay_test.setObjectName("secondary")
+        self.pay_test.setToolTip("Signs in to ClickPesa with the saved keys. No money moves and no phone is prompted.")
+        self.pay_test.clicked.connect(self.test_payments)
+        row.addWidget(self.pay_save); row.addWidget(self.pay_test); row.addWidget(self.pay_reload); row.addStretch(); v.addLayout(row)
         self.pay_status=self._status_label(); v.addWidget(self.pay_status)
+        # Step-by-step setup for whoever is not a developer: what is done, what is left.
+        self.pay_steps=self._status_label(); self.pay_steps.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        v.addWidget(self.pay_steps)
         v.addStretch()
         self.tabs.addTab(self._scroll(page), "Mobile money")
 
@@ -1033,8 +1059,16 @@ class SettingsPage(QWidget):
         self.dev_save=QPushButton("Save developer controls"); self.dev_save.clicked.connect(self.save_developer)
         row.addWidget(self.dev_save); row.addStretch(); v.addLayout(row)
         self.dev_status=self._status_label(); v.addWidget(self.dev_status)
+        # Record counts and deleting test captures/sessions (was browser-console only).
+        self.dev_data=DeveloperDataBox(); v.addWidget(self.dev_data)
         v.addStretch()
         self.tabs.addTab(self._scroll(page), "Developer")
+
+    # ------------------------------------------------- lanes and modules --
+    def _build_admin_tools(self):
+        # Edge Node lane assignment and module profile (were browser-console only).
+        self.admin_tools=AdminToolsPage(on_modules_saved=lambda: show_status(self, "Modules saved."))
+        self.tabs.addTab(self._scroll(self.admin_tools), "Lanes && modules")
 
     def _sync_appearance(self, combo, name):
         previous = combo.blockSignals(True)
@@ -1064,6 +1098,7 @@ class SettingsPage(QWidget):
                 self.load_recognition()
             if hasattr(self, "dev_save"):
                 self.load_developer()
+                self.dev_data.refresh()
             if hasattr(self, "cal_table"):
                 self.load_calibration()
 
@@ -1231,6 +1266,13 @@ class SettingsPage(QWidget):
             lines.append("Note: these are also set in the Site Server's system environment, which wins after a restart: "
                          + ", ".join(overridden))
         self.pay_status.setText("\n".join(lines))
+        steps=["Setting up mobile money:"]
+        for number, step in enumerate(data.get("checklist") or [], 1):
+            mark={True: "✓", False: "○"}.get(step.get("done"), "•")
+            steps.append(f"{mark} {number}. {step.get('text') or ''}")
+        if data.get("webhook_url"):
+            steps.append(f"\nCallback (webhook) address for ClickPesa: {data['webhook_url']}")
+        self.pay_steps.setText("\n".join(steps) if len(steps) > 1 else "")
     def save_payments(self):
         payload={
             "payments_mobile_provider": self.mm_provider.currentData() or "simulated",
@@ -1253,6 +1295,14 @@ class SettingsPage(QWidget):
             show_status(self, "Mobile money settings saved.")
         run_task(self, lambda: api.patch("/settings/payments", payload), done, buttons=self.pay_save, busy_text="Saving…",
                  on_error=lambda message, _e: self.pay_status.setText(message))
+
+    def test_payments(self):
+        self.pay_status.setText("Testing the connection to ClickPesa…")
+        def done(data):
+            data=data or {}
+            self.pay_status.setText(("✓ " if data.get("ok") else "✗ ") + str(data.get("message") or ""))
+        run_task(self, lambda: api.post("/settings/payments/test", {}, timeout=30), done, buttons=self.pay_test,
+                 busy_text="Testing…", on_error=lambda message, _e: self.pay_status.setText(message))
 
     # -------------------------------------------------------------- alerts --
     def load_recognition(self):

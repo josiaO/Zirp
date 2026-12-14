@@ -80,11 +80,15 @@ def _apply_installed_role() -> None:
 
     Shortcuts start pythonw directly, so the installer's choice is read here.
     Explicit environment variables still win.
+
+    Windows PowerShell 5.1 writes UTF-8 files with a byte-order mark; read
+    with utf-8-sig so such a file is not silently ignored (it was, and the
+    wizard then offered Site Server on a PC installed as an Edge Node).
     """
     import json
 
     try:
-        data = json.loads(installed_role_path().read_text(encoding="utf-8"))
+        data = json.loads(installed_role_path().read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return
     if not isinstance(data, dict):
@@ -612,6 +616,17 @@ def main() -> int:
     set_process_name("SmartParkDesktop")
     install_crash_hooks("SmartParkDesktop")
     configure_logging("desktop")
+    from app.desktop.elevation import parse_setup_arguments
+
+    setup_only, role_lock = parse_setup_arguments(sys.argv[1:])
+    if setup_only:
+        # The elevated wizard started by a waiting desktop (app.desktop.elevation).
+        # That desktop holds the instance lock; this copy runs the wizard only.
+        try:
+            from app.desktop.main import setup_main
+            return int(setup_main(role_lock) or 0)
+        except Exception as exc:
+            return _fail(exc)
     if not acquire_instance_lock("desktop"):
         message = f"{PRODUCT_NAME} is already open."
         try:

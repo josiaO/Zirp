@@ -110,6 +110,32 @@ def deployment_role_label(role: str, station: str = STATION_STANDARD) -> str:
     return role
 
 
+def installer_role_lock() -> str:
+    """Deployment role the Windows installer chose for this PC, or "".
+
+    Set by app.desktop.launch from install\\role.json (SMARTPARK_ROLE_LOCKED).
+    """
+    role = str(os.environ.get("SMARTPARK_ROLE_LOCKED") or "").strip().upper()
+    return role if role in {SITE_SERVER, EDGE_NODE, OPERATOR_CLIENT} else ""
+
+
+def installer_role_conflict(config: "DeploymentConfig", lock: str | None = None) -> str:
+    """Explain why a saved configuration does not match the installed role, or "".
+
+    A PC installed as an Edge Node must not start as a Site Server (it would
+    run a second, separate site) just because its deployment.json says so.
+    """
+    lock = installer_role_lock() if lock is None else str(lock or "").upper()
+    if not lock or not config.configured or config.role == lock:
+        return ""
+    return (
+        f"This computer was installed as {deployment_role_label(lock)}, but its saved configuration "
+        f"is {deployment_role_label(config.role, config.station)}. Zirp will not start in a role "
+        f"the installer did not set up. Run setup to configure it as {deployment_role_label(lock)}, "
+        "or run the installer again and choose \"Change the role or options of this computer\"."
+    )
+
+
 def database_policy(role: str) -> str:
     """Where a deployment role's production database lives."""
     role = str(role or "").upper()

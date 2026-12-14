@@ -99,15 +99,15 @@ def seed(db, *, private_release: str = vg.RELEASE_EXIT_LANE) -> None:
     plan = AccessPlan(id=1, site_id=1, name="Monthly Tenant", kind="MONTHLY", auto_open=True)
     db.add(plan)
     db.flush()
-    owner = VehicleGroup(id=1, site_id=1, name="Obeid private cars", kind=vg.PRIVATE, owner_name="J. Obeid",
+    owner = VehicleGroup(id=1, site_id=1, name="Owner private cars", kind=vg.PRIVATE, owner_name="A. Owner",
                          max_active_sessions=1, exit_release=private_release)
     fleet = VehicleGroup(id=2, site_id=1, name="ACME fleet", kind=vg.FLEET, company_name="ACME Logistics Ltd",
                          max_active_sessions=2, exit_release=vg.RELEASE_EXIT_LANE)
     db.add_all([owner, fleet])
     db.flush()
     db.add_all([
-        RegisteredVehicle(id=1, site_id=1, plate=CAR_A, owner_name="J. Obeid", plan_id=1, group_id=1),
-        RegisteredVehicle(id=2, site_id=1, plate=CAR_B, owner_name="J. Obeid", plan_id=1, group_id=1),
+        RegisteredVehicle(id=1, site_id=1, plate=CAR_A, owner_name="A. Owner", plan_id=1, group_id=1),
+        RegisteredVehicle(id=2, site_id=1, plate=CAR_B, owner_name="A. Owner", plan_id=1, group_id=1),
         RegisteredVehicle(id=3, site_id=1, plate="T301FLT", owner_name="ACME", plan_id=1, group_id=2),
         RegisteredVehicle(id=4, site_id=1, plate="T588KBW", owner_name="ACME", plan_id=1, group_id=2),
         RegisteredVehicle(id=5, site_id=1, plate="T937DMC", owner_name="ACME", plan_id=1, group_id=2),
@@ -165,7 +165,7 @@ class LinkedVehicleTests(unittest.TestCase):
         with self.Session() as db:
             a = self.enter(db, CAR_A, "a-1")
             self.assertTrue(a["admitted"], a)
-            self.assertEqual(a["entitlement"]["belongs_to"], "Private: J. Obeid")
+            self.assertEqual(a["entitlement"]["belongs_to"], "Private: A. Owner")
             b = self.enter(db, CAR_B, "b-1")
             self.assertFalse(b["ok"])
             self.assertFalse(b["admitted"])
@@ -216,7 +216,7 @@ class LinkedVehicleTests(unittest.TestCase):
             b = self.enter(db, CAR_B, "b-1")
             found = svc.find_exit_candidates(db, CAR_B)
             self.assertEqual(found[0]["session_id"], b["session"]["id"])
-            self.assertEqual(found[0]["belongs_to"], "Private: J. Obeid")
+            self.assertEqual(found[0]["belongs_to"], "Private: A. Owner")
             self.assertTrue(found[0]["can_confirm"])
             with self.assertRaises(ValueError):  # reason is mandatory
                 svc.confirm_manual_exit(db, session_id=b["session"]["id"], user=db.get(User, 10), reason="")
@@ -464,7 +464,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(fleet.status_code, 200, fleet.text)
         self.assertEqual(fleet.json()["display_name"], "Company: ACME Logistics Ltd")
         private = c.post("/vehicle-groups", headers=h["admin"], json={
-            "name": "Obeid cars", "kind": "PRIVATE", "owner_name": "J. Obeid", "max_active_sessions": 4,
+            "name": "Owner cars", "kind": "PRIVATE", "owner_name": "A. Owner", "max_active_sessions": 4,
         }).json()
         self.assertEqual(private["max_active_sessions"], 1)       # private is always one at a time
         car = c.post("/vehicles", headers=h["admin"], json={"plate": "T 301 FLT", "group_id": fleet.json()["id"]})

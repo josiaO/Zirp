@@ -53,9 +53,15 @@ def _settings_class():
 def env_file_path(explicit: str | Path | None = None) -> Path:
     if explicit:
         return Path(explicit).expanduser().resolve()
-    from app.config import env_file_location
+    from app.config import UNREADABLE_ENV_FILE_NAME, env_file_location
 
-    return env_file_location()
+    path = env_file_location()
+    if path.name == UNREADABLE_ENV_FILE_NAME:
+        raise PermissionError(
+            "The site settings file (config\\zirp.env) is protected on this computer. "
+            "Run this command from an administrator PowerShell."
+        )
+    return path
 
 
 def field_names() -> dict[str, Any]:
@@ -111,7 +117,10 @@ def validate(field: str, raw: str) -> Any:
 
 # -- .env file ---------------------------------------------------------------
 def _quote(value: str) -> str:
-    if value == "" or re.search(r"[\s#'\"=]", value):
+    if "\n" in value or "\r" in value or "\x00" in value:
+        # A line break would end this setting and start another one in the file.
+        raise ValueError("A setting value must be a single line")
+    if value == ""or re.search(r"[\s#'\"=]", value):
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
     return value
 

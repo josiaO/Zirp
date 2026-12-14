@@ -136,6 +136,5 @@ class UsbPrinterTransport private constructor(
                     (0 until i.endpointCount).any { e -> i.getEndpoint(e).let { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_OUT } }
             }
 
-        private fun UsbIds.text() = listOfNotNull(vendorId, productId).joinToString(":") { "%04x".format(it) }
     }
 }

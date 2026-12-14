@@ -157,18 +157,20 @@ class Login(QDialog):
                     "The Site Server administrator password is intentionally not accepted on an Edge Node. "
                     "If the node was reinstalled, run deployment configuration again to set a new node password."
                 )
-            elif len(self.pwd.text()) < 12:
+            elif edge_node_login:
                 text = (
                     "Authentication failed. The Processing Node password must be at least 12 characters.\n\n"
                     "Enter this Processing Node's configured account password. The Site Server administrator "
                     "password cannot be used here."
                 )
             else:
+                # Cashiers and supervisors see this too: no Edge Node rules and
+                # no developer commands, just what to do next.
                 text = (
                     "Invalid username or password.\n\n"
-                    "admin / first-run password only works on a fresh database. "
-                    "This PC already has an admin account. "
-                    "Reset it with: python -m app.cli reset-admin"
+                    "Check the spelling and Caps Lock, then try again. If you forgot your password, ask a "
+                    "site administrator to set a new one in Users & Roles. An administrator who is locked "
+                    "out can reset the admin account on the Site Server (Start menu, Zirp, Reset administrator)."
                 )
         elif isinstance(e, SiteServerUnreachable) or "Connection" in text or "ConnectError" in text or "8760" in text:
             text = (f"Can't reach the {PRODUCT_NAME} Site Server at {api.base_url}. Check this computer's network "

@@ -56,18 +56,47 @@ const HOP_BY_HOP = new Set([
   "proxy-authorization", "proxy-authenticate",
 ]);
 
+// Never passed through from the browser: credentials, and every header that
+// names the client or the original host. The API rate-limits by client
+// address, so a browser that could set these could pick its own identity.
+const NOT_FORWARDED = new Set([
+  ...HOP_BY_HOP, "cookie", "authorization", "forwarded", "x-forwarded-for", "x-forwarded-host",
+  "x-forwarded-proto", "x-forwarded-port", "x-real-ip", "cf-connecting-ip", "true-client-ip", "x-client-ip",
+]);
+
+const IP_LIKE = /^[0-9A-Fa-f:.]{2,45}$/;
+
+/**
+ * The visitor's address, as reported by the proxy in front of the portal.
+ *
+ * ZIRP_CLIENT_IP_HEADER names the header that proxy sets: "x-forwarded-for"
+ * (default; the last hop, the one the nearest proxy appended), or
+ * "cf-connecting-ip" behind Cloudflare, or "x-real-ip" behind nginx.
+ */
+export function clientIp(req: Request): string {
+  const name = (process.env.ZIRP_CLIENT_IP_HEADER || "x-forwarded-for").trim().toLowerCase();
+  const hops = (req.headers.get(name) || "").split(",").map((hop) => hop.trim()).filter(Boolean);
+  const ip = name === "x-forwarded-for" ? hops[hops.length - 1] : hops[0];
+  return ip && IP_LIKE.test(ip) ? ip : "unknown";
+}
+
+/** "." and ".." segments would let a crafted URL walk out of the proxied prefix. */
+function safeApiPath(path: string): boolean {
+  return path.startsWith("/") && !path.split("/").some((part) => part === "." || part === "..");
+}
+
 /**
  * Pass a request through to the API unchanged (method, raw body bytes, query).
  * Raw bytes matter: provider webhooks are verified with a checksum over the body.
  */
 export async function proxy(req: Request, path: string, opts: { auth?: boolean } = {}): Promise<Response> {
+  if (!safeApiPath(path)) return Response.json({ detail: "Not Found" }, { status: 404 });
   const url = new URL(req.url);
   const headers = new Headers();
   req.headers.forEach((value, key) => {
-    if (!HOP_BY_HOP.has(key.toLowerCase()) && key.toLowerCase() !== "cookie") headers.set(key, value);
+    if (!NOT_FORWARDED.has(key.toLowerCase())) headers.set(key, value);
   });
-  const forwardedFor = req.headers.get("x-forwarded-for");
-  headers.set("x-forwarded-for", forwardedFor || "portal");
+  headers.set("x-forwarded-for", clientIp(req));
   headers.set("x-forwarded-host", url.host);
   headers.set("x-forwarded-proto", url.protocol.replace(":", ""));
   if (opts.auth) {

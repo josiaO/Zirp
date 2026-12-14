@@ -11,6 +11,8 @@ Start with the question you have:
 | Look up the loop board UDP protocol | [loop-boards.md](loop-boards.md) |
 | Take cash, mobile money (ClickPesa) or kiosk payments | [payments.md](payments.md) |
 | Set up private cars, company fleets or visitor passes | [vehicle-groups.md](vehicle-groups.md) |
+| Let VIP, VVIP and season drivers apply and pay online | [subscriptions.md](subscriptions.md) |
+| See what the desktop app covers versus the web console and portal | [desktop-admin-parity.md](desktop-admin-parity.md) |
 | Set up PostgreSQL, back up and restore | [database.md](database.md) |
 | Check services, read logs, recover from a failure | [operations.md](operations.md) |
 | Understand how the system is built | [architecture.md](architecture.md) |

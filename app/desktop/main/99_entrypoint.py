@@ -69,8 +69,27 @@ def _apply_installer_station(config):
         return replace(config, station=STATION_KIOSK)
 
 
-def main():
-    app=QApplication(sys.argv); app.setApplicationName(PRODUCT_NAME)
+def _run_setup_wizard(config, role_locked=None) -> bool:
+    """Open the setup wizard; True when it was finished.
+
+    On a Site Server or an Edge Node the wizard writes the site's protected
+    secrets, so it runs in an elevated copy of the desktop (one UAC prompt)
+    while this one waits. Operator Workstations and kiosks run it here.
+    """
+    from app.desktop.elevation import (ELEVATION_REFUSED_TEXT, ElevationRefused, run_elevated_setup,
+                                       setup_needs_elevation)
+    if setup_needs_elevation():
+        try:
+            return run_elevated_setup(role_locked, pump=QApplication.processEvents)
+        except ElevationRefused as exc:
+            QMessageBox.warning(None, f"{PRODUCT_NAME} setup", f"{exc}\n\n{ELEVATION_REFUSED_TEXT}")
+            return False
+    from app.desktop.setup import SetupWizard
+    return SetupWizard(config, role_locked=role_locked).exec() == QDialog.DialogCode.Accepted
+
+
+def _new_application():
+    app=QApplication.instance() or QApplication(sys.argv); app.setApplicationName(PRODUCT_NAME)
     assets = Path(__file__).resolve().parents[1] / "assets"
     icon = assets / "zirp.ico"
     if not icon.is_file():
@@ -81,14 +100,46 @@ def main():
     font.setPointSize(10)
     app.setFont(font)
     apply_appearance(app, "Light")
-    from app.deployment import OPERATOR_CLIENT, ensure_legacy_config_saved, load_deployment_config
+    # Screen language: this computer's choice, or the site's (last seen) until signed in.
+    screen_language.install(app, screen_language.resolve())
+    return app
+
+
+def setup_main(role_lock: str = "") -> int:
+    """The elevated wizard process: setup only, no services, no sign-in. 0 = finished."""
+    from app.deployment import load_deployment_config
+    from app.desktop.setup import SetupWizard
+    _new_application()
+    wizard = SetupWizard(load_deployment_config(), role_locked=role_lock or None)
+    return 0 if wizard.exec() == QDialog.DialogCode.Accepted else 1
+
+
+def main():
+    app=_new_application()
+    from app.deployment import (OPERATOR_CLIENT, ensure_legacy_config_saved, installer_role_conflict,
+                                installer_role_lock, load_deployment_config)
     from app.desktop.api import configure_base_url, configure_desktop_base_url
     config = ensure_legacy_config_saved()
+    role_lock = installer_role_lock() or None
+    conflict = installer_role_conflict(config)
+    if conflict:
+        prompt = QMessageBox(None)
+        prompt.setIcon(QMessageBox.Icon.Warning)
+        prompt.setWindowTitle(f"{PRODUCT_NAME} role does not match the installation")
+        prompt.setText("The saved configuration is for a different role.")
+        prompt.setInformativeText(conflict)
+        setup = prompt.addButton("Run setup", QMessageBox.ButtonRole.AcceptRole)
+        prompt.addButton("Exit", QMessageBox.ButtonRole.RejectRole)
+        prompt.exec()
+        if prompt.clickedButton() is not setup:
+            return 1
+        if not _run_setup_wizard(config, role_lock):
+            return 1
+        config = load_deployment_config()
+        if installer_role_conflict(config):
+            return 1
     if not config.configured:
-        from app.desktop.setup import SetupWizard
-        role_lock = str(os.environ.get("SMARTPARK_ROLE_LOCKED") or "").upper() or None
-        wizard = SetupWizard(config, role_locked=role_lock)
-        if wizard.exec() != QDialog.DialogCode.Accepted:
+        if not _run_setup_wizard(config, role_lock):
             return 0
         config = load_deployment_config()
     configure_base_url()
@@ -111,10 +162,8 @@ def main():
                 prompt.exec()
                 if prompt.clickedButton() is not repair:
                     return 1
-                from app.desktop.setup import SetupWizard
-
-                wizard = SetupWizard(config, role_locked=config.role)
-                if wizard.exec() != QDialog.DialogCode.Accepted:
+                # Repair keeps the role the installer set up, not whatever was saved.
+                if not _run_setup_wizard(config, role_lock or config.role):
                     return 1
                 from app.deployment import load_deployment_config
 
@@ -150,10 +199,7 @@ def main():
                 if prompt.clickedButton() is retry:
                     continue
                 if prompt.clickedButton() is change:
-                    from app.desktop.setup import SetupWizard
-
-                    wizard = SetupWizard(config)
-                    if wizard.exec() == QDialog.DialogCode.Accepted:
+                    if _run_setup_wizard(config, role_lock):
                         config = load_deployment_config()
                         configure_base_url()
                         continue
@@ -162,21 +208,14 @@ def main():
     config = _apply_installer_station(config)
     login=Login(kiosk_station=config.is_kiosk)
     if login.exec()!=QDialog.Accepted: return 0
+    apply_site_screen_language()
     w=MainWindow()
     try:
         from app.desktop import cpu_watch
         cpu_watch.start()          # logs what is busy when the desktop uses a lot of CPU
     except Exception:
         pass
-    if config.is_kiosk:
-        w.showFullScreen()   # driver-facing payment kiosk
-    elif w.restored_geometry:
-        w.show()
-    else:
-        w.showMaximized()
-    if w.nav.count():
-        w.nav.setCurrentRow(0)
-        w._show_page(0)
+    present_main_window(w, kiosk=config.is_kiosk)
     return app.exec()
 
 if __name__ == "__main__": raise SystemExit(main())

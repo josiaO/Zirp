@@ -47,7 +47,7 @@ class _SetupNavigationMixin:
                 engine = "PostgreSQL" if self.postgres_radio.isChecked() else "SQLite (development / demo / evaluation only, not a production site)"
                 adapter = self._selected_adapter()
                 lan = f"{adapter.name} ({adapter.ipv4})" if adapter is not None else "not selected"
-                self.summary.setText(f"Role: {role}\nSite: {self.site_name.text().strip() or settings.site_name} ({self.site_code.text().strip().upper() or 'code kept'}), {self.site_country.currentText()}\nCurrency: {self.site_currency.currentText().strip().upper()}  Timezone: {self.site_timezone.currentText().strip()}\nDatabase: {engine}\nSite LAN adapter: {lan}\nAPI binding: 0.0.0.0:{int(settings.api_port)}\n\nApply backs up an existing database before upgrading it, initializes/migrates the schema and creates the administrator transactionally.")
+                self.summary.setText(f"Role: {role}\nSite: {self.site_name.text().strip() or settings.site_name} ({self.site_code.text().strip().upper() or ('code kept' if self.current.configured else 'no code')}), {self.site_country.currentText()}\nCurrency: {self.site_currency.currentText().strip().upper()}  Timezone: {self.site_timezone.currentText().strip()}\nDatabase: {engine}\nSite LAN adapter: {lan}\nAPI binding: 0.0.0.0:{int(settings.api_port)}\n\nApply backs up an existing database before upgrading it, initializes/migrates the schema and creates the administrator transactionally.")
 
     def _validate_node_credentials(self) -> bool:
         if not self.node_radio.isChecked():

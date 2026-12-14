@@ -1,5 +1,36 @@
 from __future__ import annotations
 
+_OPEN_WINDOWS=[]   # keeps the current main window alive after a user switch
+
+
+def apply_site_screen_language():
+    """After sign-in: use the site's driver language when this computer follows the site."""
+    site_language=None
+    if hasattr(api, "base_url"):
+        try:
+            site_language=(api.get("/settings/site", timeout=5) or {}).get("language")
+        except Exception:
+            site_language=None   # no permission or no answer: the last one seen stays
+    if site_language:
+        screen_language.remember_site_language(site_language)
+    screen_language.set_language(screen_language.resolve(site_language=site_language))
+
+
+def present_main_window(w, kiosk=False):
+    """Show a freshly built main window on its first page."""
+    if kiosk:
+        w.showFullScreen()   # driver-facing payment kiosk
+    elif w.restored_geometry:
+        w.show()
+    else:
+        w.showMaximized()
+    if w.nav.count():
+        w.nav.setCurrentRow(0)
+        w._show_page(0)
+    _OPEN_WINDOWS[:]=[w]
+    return w
+
+
 class MainWindow(DesktopShell):
     def __init__(self):
         super().__init__()
@@ -261,8 +292,12 @@ class MainWindow(DesktopShell):
                 fn()
         super().closeEvent(event)
     def add_page(self, name, factory):
-        self.nav.addItem(name)
-        self.nav.item(self.nav.count() - 1).setToolTip(name)
+        # The page bar shows the operator's language; the item keeps the
+        # English name, which page descriptions and links look up.
+        self.nav.addItem(screen_language.tr(name))
+        item=self.nav.item(self.nav.count() - 1)
+        item.setData(Qt.ItemDataRole.UserRole, name)
+        item.setToolTip(item.text())
         self.stack.addWidget(QWidget())
         self._makers.append(factory)
         self.pages.append(None)
@@ -319,17 +354,87 @@ class MainWindow(DesktopShell):
             "Correct the saved Site Server, node, or database settings",
         ))
         menu.addSeparator()
+        if not getattr(api, "signed_in_as_device", False):
+            # An enrolled kiosk signs itself in again; only people switch accounts.
+            menu.addAction(add_act("Sign out / Switch user", "Ctrl+L", self.sign_out,
+                                   "Sign out and let someone else sign in. The lanes keep running."))
+            self.user_button=QToolButton()
+            self.user_button.setText(f"Signed in as {getattr(api, 'username', '') or '—'}  ·  Sign out")
+            self.user_button.setAccessibleName("Sign out or switch user")
+            self.user_button.setToolTip("Sign out and let someone else sign in (Ctrl+L). The lanes keep running.")
+            self.user_button.clicked.connect(self.sign_out)
+            self.statusBar().addPermanentWidget(self.user_button)
+        menu.addSeparator()
         help_action=add_act("Keyboard shortcuts", ["F1", "Ctrl+/"], self._shortcut_help)
         menu.addAction(help_action)
         self.finish_shell(refresh_action, help_action)
+        self._install_language_menu()
+
+    def _install_language_menu(self):
+        """View › Language: this computer's screen language, kept across restarts."""
+        if getattr(api, "signed_in_as_device", False):
+            return   # a kiosk follows the site's language
+        menu=self.view_menu.addMenu("Language")
+        group=QActionGroup(self); group.setExclusive(True)
+        chosen=screen_language.saved_choice()
+        self.language_actions={}
+        for choice, label in (("site", "Follow the site setting"),) + screen_language.LANGUAGES:
+            action=QAction(screen_language.tr(label), self); action.setCheckable(True)
+            action.setChecked(choice==chosen)
+            action.triggered.connect(lambda checked=False, value=choice: self.change_screen_language(value))
+            group.addAction(action); menu.addAction(action)
+            self.language_actions[choice]=action
+    def change_screen_language(self, choice):
+        """Save the choice and rebuild the window in that language; lanes keep running."""
+        if choice==screen_language.saved_choice() and screen_language.resolve(choice)==screen_language.current():
+            return None
+        screen_language.save_choice(choice)
+        screen_language.set_language(screen_language.resolve(choice))
+        app=QApplication.instance()
+        quit_on_close=app.quitOnLastWindowClosed()
+        app.setQuitOnLastWindowClosed(False)
+        try:
+            index=self.nav.currentRow()
+            replacement=present_main_window(MainWindow(), kiosk=False)
+            if 0 <= index < replacement.nav.count():
+                replacement.nav.setCurrentRow(index); replacement._show_page(index)
+            self.close()
+            return replacement
+        finally:
+            app.setQuitOnLastWindowClosed(quit_on_close)
+    def sign_out(self):
+        """End this account's session and show the sign-in dialog again.
+
+        The window is rebuilt for whoever signs in next, so its pages follow
+        the new account's permissions (operator <-> admin). Gates, cameras
+        and recognition run in the Site Service, not in this window, so the
+        lanes are not interrupted. Cancelling the sign-in closes the app.
+        """
+        app=QApplication.instance()
+        quit_on_close=app.quitOnLastWindowClosed()
+        app.setQuitOnLastWindowClosed(False)   # no visible window while the dialog is up
+        try:
+            api.logout()
+            self.hide()
+            login=Login(kiosk_station=False)
+            if login.exec()!=QDialog.DialogCode.Accepted:
+                self.close()
+                app.quit()
+                return None
+            apply_site_screen_language()
+            replacement=present_main_window(MainWindow(), kiosk=False)
+            self.close()
+            return replacement
+        finally:
+            app.setQuitOnLastWindowClosed(quit_on_close)
 
     def _reconfigure_deployment(self):
-        from app.deployment import load_deployment_config
+        from app.deployment import installer_role_lock, load_deployment_config
         from app.desktop.api import configure_base_url
         from app.desktop.setup import SetupWizard
 
         current = load_deployment_config()
-        wizard = SetupWizard(current, parent=self, role_locked=current.role)
+        wizard = SetupWizard(current, parent=self, role_locked=installer_role_lock() or current.role)
         if wizard.exec() != QDialog.DialogCode.Accepted:
             return
         updated = load_deployment_config()

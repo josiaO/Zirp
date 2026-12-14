@@ -71,8 +71,34 @@ def main():
     sub.add_parser("env", help="list / set / check settings in .env")
     sub.add_parser("db", help="site database status / reset (factory reset)")
     args=p.parse_args()
+    if args.command in {"create-admin", "reset-admin"}:
+        _use_site_database()
     if args.command == "create-admin": create_admin()
     elif args.command == "reset-admin": reset_admin()
+
+
+def _use_site_database() -> None:
+    """Point the admin commands at this site's real database.
+
+    Without this they fell back to a local SQLite file on a PostgreSQL Site
+    Server: "Admin reset" was printed while the real administrator was left
+    unchanged. Must run before app.db is imported.
+    """
+    import os
+
+    if os.environ.get("SMARTPARK_DATABASE_URL"):
+        return  # development: an explicit database wins
+    from .deployment import SITE_SERVER, load_deployment_config
+
+    deployment = load_deployment_config()
+    if not deployment.configured:
+        raise SystemExit("This computer is not set up yet. Open Zirp and finish the setup wizard; "
+                         "it creates the first administrator.")
+    if deployment.role != SITE_SERVER:
+        raise SystemExit("Administrator accounts live on the Site Server. Run this command there.")
+    from .database_config import apply_runtime_database_config
+
+    apply_runtime_database_config(deployment.database)
 
 
 if __name__ == "__main__": main()

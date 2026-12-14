@@ -30,6 +30,7 @@ import com.zirp.kiosk.hal.vendor.essp.EsspCashValidator
 import com.zirp.kiosk.hal.vendor.essp.EsspCrypto
 import com.zirp.kiosk.hal.vendor.printer.EscPosPrinter
 import com.zirp.kiosk.hal.vendor.printer.PrinterOptions
+import com.zirp.kiosk.hal.vendor.scanner.ScannerGroup
 import com.zirp.kiosk.hal.vendor.scanner.SerialQrScanner
 import com.zirp.kiosk.hal.vendor.scanner.UsbQrScanner
 import com.zirp.kiosk.hal.vendor.serial.UsbAccess
@@ -249,15 +250,44 @@ object Hardware {
      * scanner does not stop the kiosk taking cash.
      */
     fun openScanner(context: Context, config: KioskConfig, raw: ((ByteArray, Int) -> Unit)? = null): AutoCloseableScanner? = when (config.scanner) {
-        ScannerType.SERIAL -> if (config.scannerPort.isBlank()) null else {
-            val settings = LineSettings(config.scannerBaud)
-            SerialQrScanner({ openPort(context, config.scannerPort, settings, forValidator = false) }, log, raw, baud = config.scannerBaud).let(::AutoCloseableScanner)
-        }
+        ScannerType.SERIAL -> if (config.scannerPort.isBlank()) null else serialScanner(context, config, raw)
         ScannerType.USB -> UsbQrScanner(
             context, UsbIds.parse(config.scannerPort), avoid = printerIds(config), log = log, raw = raw, baud = config.scannerBaud,
             avoidDevice = { usbPrinterDevice(context, config) },
         ).let(::AutoCloseableScanner)
         else -> null
+    }
+
+    /**
+     * A serial scanner. When the port names a USB serial chip the board has several of
+     * (same ids, no @socket), it listens on each and keeps the one a code comes from; the
+     * port and speed that worked are saved in setup, so the next start goes straight to it.
+     */
+    private fun serialScanner(context: Context, config: KioskConfig, raw: ((ByteArray, Int) -> Unit)?): AutoCloseableScanner {
+        val spec = config.scannerPort.trim()
+        val settings = LineSettings(config.scannerBaud)
+        val ids = if (spec.startsWith("usb", ignoreCase = true)) UsbIds.parse(spec) else null
+        val alike = if (ids == null || ids.socket != null) emptyList() else usbSerialDevices(context).filter { d ->
+            if (ids.auto) d.vendorId != UsbAccess.FTDI_VENDOR_ID && !UsbAccess.isPrinter(d) else ids.matches(d)
+        }
+        val members = if (alike.size > 1) {
+            alike.map { d -> UsbAccess.spec(d) to SerialQrScanner({ UsbSerialTransport.open(context, d, settings) }, log, raw, baud = config.scannerBaud) }
+        } else {
+            listOf(spec to SerialQrScanner({ openPort(context, spec, settings, forValidator = false) }, log, raw, baud = config.scannerBaud))
+        }
+        return AutoCloseableScanner(ScannerGroup(members) { port, baud -> rememberScanner(context, port, baud) })
+    }
+
+    private fun usbSerialDevices(context: Context) =
+        UsbAccess.manager(context).deviceList.values.filter(UsbAccess::isSerial).sortedBy { it.deviceName }
+
+    /** Saves the scanner's port and speed in setup once a scan proved them (nothing else changes). */
+    fun rememberScanner(context: Context, port: String, baud: Int) {
+        val store = ConfigStore(context)
+        val c = store.load()
+        if (c.scanner != ScannerType.SERIAL || (c.scannerPort.trim() == port && c.scannerBaud == baud)) return
+        store.save(c.copy(scannerPort = port, scannerBaud = baud), null)
+        log("scanner found on $port at $baud baud: saved in setup")
     }
 
     /** The device a USB printer set to "find it" would use, so the scanner never takes it. */
@@ -280,7 +310,11 @@ object Hardware {
         if (!spec.startsWith("usb", ignoreCase = true)) return RootSerialPort(spec, settings, log)
         val ids = UsbIds.parse(spec)
         return when {
-            !ids.auto -> UsbSerialTransport.open(context, settings, vendorId = ids.vendorId, productId = ids.productId)
+            !ids.auto -> UsbSerialTransport.open(
+                context,
+                usbSerialDevices(context).firstOrNull(ids::matches) ?: throw java.io.IOException("no USB serial device ${ids.text()} is plugged in"),
+                settings,
+            )
             forValidator -> UsbSerialTransport.open(context, settings, vendorId = UsbAccess.FTDI_VENDOR_ID)
             else -> UsbSerialTransport.open(context, settings, excludeVendorId = UsbAccess.FTDI_VENDOR_ID)
         }
@@ -292,6 +326,7 @@ class AutoCloseableScanner(private val inner: QrScanner) : QrScanner by inner, A
     val state: String get() = when (inner) {
         is UsbQrScanner -> inner.state
         is SerialQrScanner -> inner.state
+        is ScannerGroup -> inner.state
         else -> "running"
     }
 

@@ -276,7 +276,13 @@ class CameraLivePane(QFrame):
         w.finished.connect(lambda: setattr(self, "_calib_busy", False))
         self._keep(w); w.start()
     def _paint_calibration(self, image):
-        """Zone (yellow), trigger line (blue), plate boxes (green = will be read, red = not)."""
+        """Zone (yellow), trigger line (blue), plate boxes (green = will be read, red = not).
+
+        A zone saved with the calibration switched off is not applied to any
+        read; it is drawn dashed and grey, so it is visible but not mistaken
+        for one that refuses plates. Hiding it made a drawn zone look lost.
+        """
+        from app.desktop.i18n import tr
         calib=getattr(self, "_calib", None) or {}
         config=calib.get("config") or {}
         width, height = image.width(), image.height()
@@ -285,27 +291,29 @@ class CameraLivePane(QFrame):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         pen_w=max(2, width // 320)
         zone=config.get("zone") or []
-        if config.get("enabled") and len(zone) >= 3:
+        applied=bool(config.get("enabled"))
+        idle=QColor(170, 170, 170)
+        if len(zone) >= 3:
             from PySide6.QtCore import QPointF
             from PySide6.QtGui import QPolygonF
             # Outline only: a translucent antialiased fill of the whole zone
             # cost ~4 ms per frame on the screen thread, per camera.
-            painter.setPen(QPen(QColor(255, 196, 0), pen_w))
+            painter.setPen(QPen(QColor(255, 196, 0), pen_w) if applied else QPen(idle, pen_w, Qt.PenStyle.DashLine))
             painter.drawPolyline(QPolygonF([QPointF(x * width, y * height) for x, y in zone + zone[:1]]))
         rules=config.get("enforce") or {}
         painter.setFont(QFont("Sans Serif", max(8, width // 90)))
-        line=config.get("trigger_line") if config.get("enabled") else None
+        line=config.get("trigger_line")
         if line:
             y=int(float(line.get("y") or 0) * height)
-            painter.setPen(QPen(QColor(0, 200, 255), pen_w, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(QColor(0, 200, 255) if applied else idle, pen_w, Qt.PenStyle.DashLine))
             painter.drawLine(0, y, width, y)
-            painter.drawText(6, max(12, y - 4), "Start" + ("" if rules.get("start_line") else " (does not refuse)"))
-        end=config.get("end_line") if config.get("enabled") else None
+            painter.drawText(6, max(12, y - 4), tr("Start") + ("" if applied and rules.get("start_line") else " " + tr("(does not refuse)")))
+        end=config.get("end_line")
         if end:
             y=int(float(end.get("y") or 0) * height)
-            painter.setPen(QPen(QColor(235, 70, 60), pen_w, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(QColor(235, 70, 60) if applied else idle, pen_w, Qt.PenStyle.DashLine))
             painter.drawLine(0, y, width, y)
-            painter.drawText(6, max(12, y - 4), "End" + ("" if rules.get("end_line") else " (does not refuse)"))
+            painter.drawText(6, max(12, y - 4), tr("End") + ("" if applied and rules.get("end_line") else " " + tr("(does not refuse)")))
         painter.setFont(QFont("Sans Serif", max(9, width // 70), QFont.Weight.Bold))
         for plate in calib.get("plates") or []:
             box=plate.get("box") or {}
@@ -320,9 +328,15 @@ class CameraLivePane(QFrame):
             painter.drawRect(x1, y1, max(1, x2 - x1), max(1, y2 - y1))
             painter.drawText(x1, max(12, y1 - 4), f"{float(plate.get('plate_width_px') or 0):.0f}px")
         if config:
-            text="Calibrated v%s" % config.get("version") if config.get("enabled") else "Not calibrated"
+            drawn=len(zone) >= 3 or bool(config.get("trigger_line")) or bool(config.get("end_line"))
+            if applied:
+                text=tr("Calibrated v{}").format(config.get("version"))
+            elif drawn:
+                text=tr("Zone saved, not in use: tick 'Use the capture zone' in calibration")
+            else:
+                text=tr("Not calibrated")
             if calib.get("test_mode"):
-                text += " · TEST MODE"
+                text += " · " + tr("TEST MODE")
             painter.setPen(QPen(QColor(255, 255, 255)))
             painter.drawText(8, height - 8, text)
         painter.end()

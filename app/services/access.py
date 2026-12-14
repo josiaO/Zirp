@@ -168,6 +168,30 @@ def lookup_entitlement(
     if group is not None and not group.enabled:
         # A suspended group suspends every member's entitlement.
         return Entitlement(plate=plate, owner_name=vehicle.owner_name, vehicle_id=vehicle.id)
+    if group is not None and getattr(group, "billing", "MANUAL") == "SUBSCRIPTION":
+        # Access is what was paid for: a period covering now, at the bought
+        # plan's access level. No paid period = an ordinary paying visitor.
+        from app.models import SubscriptionPlan
+        from app.services.subscriptions import active_subscription
+
+        sub = active_subscription(db, group.id, at=now)
+        if sub is None:
+            return Entitlement(plate=plate, owner_name=vehicle.owner_name, vehicle_id=vehicle.id, **_group_fields(group))
+        bought = db.get(SubscriptionPlan, sub.plan_id)
+        if bought is not None and bought.access_plan_id:
+            plan = db.get(AccessPlan, bought.access_plan_id) or plan
+        kind = ((plan.kind if plan else "") or (bought.name.upper() if bought else "") or "SUBSCRIBER")[:40]
+        return Entitlement(
+            kind=kind,
+            auto_open=True if plan is None else bool(plan.auto_open),
+            print_receipt=bool(plan.print_receipt) if plan else False,
+            plan_id=plan.id if plan else None,
+            plan_name=(bought.name if bought else (plan.name if plan else "")),
+            vehicle_id=vehicle.id,
+            owner_name=vehicle.owner_name,
+            plate=vehicle.plate,
+            **_group_fields(group),
+        )
     kind = (plan.kind if plan else "SUBSCRIBER") or "SUBSCRIBER"
     return Entitlement(
         kind=kind,

@@ -1,6 +1,7 @@
 node_modules/
 .next/
 .next-release/
+.next-demo/
 out/
 .env.local
 .env*.local

@@ -9,6 +9,8 @@ Plate recognition and QR fallback both resolve into the same controller.
 
 from __future__ import annotations
 
+from app.services.decision_loop import runs_on_decision_loop
+
 import logging
 
 from datetime import datetime, timezone
@@ -149,6 +151,7 @@ class ExitLaneController:
             },
         }
 
+    @runs_on_decision_loop
     async def submit_plate(
         self,
         db: Session,
@@ -246,6 +249,7 @@ class ExitLaneController:
             lane_stay.mark_opened(int(camera.id))
         return result
 
+    @runs_on_decision_loop
     async def submit_qr(
         self,
         db: Session,
@@ -601,6 +605,7 @@ class ExitLaneController:
             db.rollback()
             log.exception("could not release exit command claim session_id=%s", row.id)
 
+    @runs_on_decision_loop
     async def vehicle_passed(
         self,
         db: Session,

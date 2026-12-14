@@ -23,7 +23,9 @@
         zirpctl activate -Version 1.4.0 [-Role COMBINED|SERVER|EDGE|OPERATOR|KIOSK] [-KioskUser NAME] [-HvxHost service|task]
         zirpctl rollback [-To 1.3.2] [-RestoreDatabase] [-Force]
         zirpctl services start|stop|restart|install|remove
-        zirpctl backup [-Label manual]
+        zirpctl backup [-Label manual] [-Daily]   (-Daily: the nightly copy, backups\daily, last 7 kept)
+        zirpctl reset-admin          (Site Server: new password for the admin account, shown on screen only)
+        zirpctl postgres-lan         (Site Server: let Edge Nodes reach PostgreSQL on the site LAN)
         zirpctl report               (deployment report: logs\install\deployment-report-latest.md)
         zirpctl uninstall            (services, tasks, firewall rules, junction; no data)
         zirpctl purge-data -Force    (deletes C:\ProgramData\SmartParkEdge)
@@ -43,6 +45,8 @@ param(
     # services stop -Hold: keep every Zirp service from starting again (installer file copy).
     [switch]$Hold,
     [switch]$Force,
+    # backup -Daily: the nightly copy (backups\daily, last week kept), not a pre-upgrade one.
+    [switch]$Daily,
     [string]$Label = "manual",
     [string]$Root = "",
     [int]$HealthTimeoutSeconds = 180
@@ -199,25 +203,126 @@ function Test-Vc2005X86Installed {
     return [bool](Get-ChildItem (Join-Path $env:windir "WinSxS") -Directory -Filter "x86_microsoft.vc80.crt_1fc8b3b9a1e18e3b_*" -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
 
-function Install-Prerequisites([string]$VersionDir) {
+function Invoke-RuntimeProbe([string]$Exe, [string[]]$Arguments) {
+    <# Run a bundled interpreter with only Windows' own folders on PATH, so a
+       runtime DLL left by some other program cannot make the check pass.
+       Returns "" when it worked, otherwise what failed. #>
+    if (-not (Test-Path $Exe)) { return "" }
+    $oldPath = $env:PATH; $oldPythonPath = $env:PYTHONPATH
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $env:PATH = "$env:windir\system32;$env:windir"
+        $env:PYTHONPATH = ""
+        $out = & $Exe @Arguments 2>&1
+        $code = $LASTEXITCODE
+    } catch {
+        $out = $_.Exception.Message; $code = 1
+    } finally {
+        $env:PATH = $oldPath; $env:PYTHONPATH = $oldPythonPath
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($code -eq 0) { return "" }
+    $text = (($out | ForEach-Object { "$_" }) -join " ").Trim()
+    if (-not $text) { $text = "exit $code" }
+    return $text.Substring(0, [Math]::Min(400, $text.Length))
+}
+
+function Test-VcX64Works([string]$VersionDir) {
+    # Plate recognition (onnxruntime) loads msvcp140.dll from Windows; PySide6
+    # carries its own copy, so the desktop opening proves nothing.
+    $py = Join-Path $VersionDir "python64\python.exe"
+    if (-not (Test-Path (Join-Path $VersionDir "python64\Lib\site-packages\onnxruntime"))) {
+        return Invoke-RuntimeProbe $py @("-c", "import ctypes; ctypes.WinDLL('msvcp140.dll')")
+    }
+    return Invoke-RuntimeProbe $py @("-c", "import onnxruntime")
+}
+
+function Test-CameraSdkLoads([string]$VersionDir) {
+    # Loads the vendor DLLs in the 32-bit host interpreter: needs VC++ 2005 x86.
+    $py32 = Join-Path $VersionDir "python32\python.exe"
+    $probe = Join-Path $VersionDir "tools\hvx_sdk_host\check_runtime.py"
+    $vendor = Join-Path $VersionDir "vendor"
+    if (-not (Test-Path $py32) -or -not (Test-Path $probe) -or -not (Test-Path (Join-Path $vendor "NetSDK.dll"))) { return "" }
+    return Invoke-RuntimeProbe $py32 @($probe, "--vendor-dir", $vendor)
+}
+
+function Install-VcX64([string]$Installer) {
+    Write-Host "Installing the Microsoft VC++ x64 runtime..."
+    $p = Start-Process -FilePath $Installer -ArgumentList "/install", "/quiet", "/norestart" -Wait -PassThru
+    Add-History "prerequisite" @{ name = "vc_redist.x64"; exit = $p.ExitCode }
+    if ($p.ExitCode -notin @(0, 1638, 3010)) { throw "The Microsoft VC++ x64 runtime could not be installed (exit $($p.ExitCode)). Install vc_redist.x64.exe from Microsoft and run setup again." }
+    if ($p.ExitCode -eq 3010) { $Warnings.Add("Windows asks for a restart to finish the VC++ runtime update. Restart this PC when convenient.") }
+}
+
+function Install-Vc2005X86([string]$Installer) {
+    Write-Host "Installing the Microsoft VC++ 2005 x86 runtime (camera SDK)..."
+    # The package is an IExpress cabinet whose own command is "msiexec /i
+    # vcredist.msi" without a quiet flag, so its switches cannot make it
+    # silent. Extract the MSI and run it quietly, with a log.
+    $tmp = Join-Path $env:TEMP ("zirp-vc2005-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    try {
+        $x = Start-Process -FilePath $Installer -ArgumentList "/C", "/T:$tmp", "/Q" -Wait -PassThru
+        $msi = Join-Path $tmp "vcredist.msi"
+        if ($x.ExitCode -ne 0 -or -not (Test-Path $msi)) {
+            Add-History "prerequisite" @{ name = "vc_redist.x86 (2005)"; exit = $x.ExitCode; step = "extract" }
+            return $(if ($x.ExitCode) { $x.ExitCode } else { 2 })
+        }
+        $log = Join-Path $InstallLogDir "vc2005-x86-msi.log"
+        $p = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$msi`"", "/qn", "/norestart", "/l*v", "`"$log`"" -Wait -PassThru
+        Add-History "prerequisite" @{ name = "vc_redist.x86 (2005)"; exit = $p.ExitCode; log = $log }
+        return $p.ExitCode
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Install-Prerequisites([string]$VersionDir, [string]$R) {
+    <# Installs the Microsoft runtimes, then proves each one by loading the
+       code that needs it. A registry entry or an installer exit code alone is
+       not taken as proof: a runtime that is "installed" but does not load is
+       installed again, and still failing is reported. #>
+    $info = Get-RoleInfo $R
+    if (-not $info.Services) {
+        Write-Host "Role $R runs no local services: no runtimes needed beyond those bundled with Zirp."
+        return
+    }
     $vc64 = Join-Path $VersionDir "vendor\vc_redist.x64.exe"
     if (Test-Path $vc64) {
-        if (Test-VcX64Installed $vc64) { Write-Host "VC++ x64 runtime: already installed" }
-        else {
-            Write-Host "Installing the Microsoft VC++ x64 runtime..."
-            $p = Start-Process -FilePath $vc64 -ArgumentList "/install", "/quiet", "/norestart" -Wait -PassThru
-            if ($p.ExitCode -notin @(0, 1638, 3010)) { throw "The Microsoft VC++ x64 runtime could not be installed (exit $($p.ExitCode)). Install vc_redist.x64.exe from Microsoft and run setup again." }
-            if ($p.ExitCode -eq 3010) { $Warnings.Add("Windows asks for a restart to finish the VC++ runtime update. Restart this PC when convenient.") }
+        $installed = $false
+        if (Test-VcX64Installed $vc64) { Write-Host "VC++ x64 runtime: registered as installed" }
+        else { Install-VcX64 $vc64; $installed = $true }
+        $why = Test-VcX64Works $VersionDir
+        if ($why -and -not $installed) {
+            Write-Warning "VC++ x64 runtime is registered but does not load ($why). Installing it again."
+            Install-VcX64 $vc64
+            $why = Test-VcX64Works $VersionDir
         }
+        if ($why) {
+            throw "The Microsoft VC++ x64 runtime does not work on this PC, so plate recognition cannot start: $why. Install vc_redist.x64.exe from Microsoft, restart Windows if asked, and run setup again."
+        }
+        Write-Host "VC++ x64 runtime: verified (plate recognition libraries load)."
     }
     $vc86 = Join-Path $VersionDir "vendor\vc_redist.x86.exe"
-    if (Test-Path $vc86) {
-        # Visual C++ 2005 SP1 x86, required by the camera vendor's 32-bit SDK.
-        if (Test-Vc2005X86Installed) { Write-Host "VC++ 2005 x86 runtime: already installed" }
+    if ($info.Cameras -and (Test-Path $vc86)) {
+        # Visual C++ 2005 x86, required by the camera vendor's 32-bit SDK.
+        $installed = $false
+        if (Test-Vc2005X86Installed) { Write-Host "VC++ 2005 x86 runtime: registered as installed" }
         else {
-            Write-Host "Installing the Microsoft VC++ 2005 x86 runtime (camera SDK)..."
-            $p = Start-Process -FilePath $vc86 -ArgumentList "/q" -Wait -PassThru
-            if ($p.ExitCode -notin @(0, 1638, 3010)) { $Warnings.Add("The VC++ 2005 x86 runtime returned code $($p.ExitCode): cameras that use the vendor SDK may not connect.") }
+            $code = Install-Vc2005X86 $vc86; $installed = $true
+            if ($code -notin @(0, 1638, 3010)) { Write-Warning "The VC++ 2005 x86 runtime installer returned code $code." }
+        }
+        $why = Test-CameraSdkLoads $VersionDir
+        if ($why -and -not $installed) {
+            Write-Warning "Camera SDK does not load ($why). Installing the VC++ 2005 x86 runtime again."
+            [void](Install-Vc2005X86 $vc86)
+            $why = Test-CameraSdkLoads $VersionDir
+        }
+        if ($why) {
+            $Warnings.Add("The camera vendor SDK does not load on this PC, so cameras that use it will not connect: $why. Install the Microsoft Visual C++ 2005 SP1 x86 redistributable and run setup again (other IP cameras are not affected).")
+        } else {
+            Write-Host "VC++ 2005 x86 runtime: verified (camera SDK DLLs load)."
         }
     }
 }
@@ -301,7 +406,9 @@ function Register-ZirpService {
     Invoke-Nssm set $Name AppStdoutCreationDisposition 4
     Invoke-Nssm set $Name AppStderrCreationDisposition 4
     Invoke-Nssm set $Name AppRotateFiles 1
-    Invoke-Nssm set $Name AppRotateOnline 0
+    # Rotate while running too: services run for months between restarts,
+    # and with rotation at start-up only, one log grew until the disk filled.
+    Invoke-Nssm set $Name AppRotateOnline 1
     Invoke-Nssm set $Name AppRotateBytes 10485760
     if ($Environment.Count) { Invoke-Nssm set $Name AppEnvironmentExtra @Environment }
     if ($DependsOn.Count) { Invoke-Nssm set $Name DependOnService @DependsOn }
@@ -311,7 +418,7 @@ function Register-ZirpService {
     & sc.exe sdset $Name "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" | Out-Null
 }
 
-function Get-PythonEnvironment([string]$NodeRole) {
+function Get-PythonEnvironment([string]$NodeRole, [bool]$WithCache = $true) {
     $vars = @(
         "SMARTPARK_DEPLOYMENT_PROFILE=PRODUCTION",
         "SMARTPARK_NODE_ROLE=$NodeRole",
@@ -323,7 +430,9 @@ function Get-PythonEnvironment([string]$NodeRole) {
     )
     $mediamtx = Join-Path $Current "vendor\mediamtx\mediamtx.exe"
     if (Test-Path $mediamtx) { $vars += "SMARTPARK_MEDIAMTX_BIN=$mediamtx" }
-    if (Test-Path (Get-RedisExe)) { $vars += "SMARTPARK_REDIS_URL=redis://127.0.0.1:$CachePort/0" }
+    # Only where the cache service is registered (roles with cameras); elsewhere
+    # every process would keep trying a Redis that does not exist.
+    if ($WithCache -and (Test-Path (Get-RedisExe))) { $vars += "SMARTPARK_REDIS_URL=redis://127.0.0.1:$CachePort/0" }
     return $vars
 }
 
@@ -381,9 +490,12 @@ function Register-HvxLogonTask {
     Register-ScheduledTask -TaskName $HvxTask -Action $taskAction -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
 }
 
-function Register-FirewallRules([bool]$Cameras) {
-    $rules = @(@{ Name = "Zirp Site API"; Protocol = "TCP"; Port = (Get-ApiPort) },
-               @{ Name = "Zirp Portal"; Protocol = "TCP"; Port = 3000 })
+function Register-FirewallRules([bool]$Cameras, [bool]$Portal = $true) {
+    $rules = @(@{ Name = "Zirp Site API"; Protocol = "TCP"; Port = (Get-ApiPort) })
+    # Only a Site Server runs the portal; an open port with nothing behind it
+    # on an Edge Node is noise for whoever checks the firewall.
+    if ($Portal) { $rules += @{ Name = "Zirp Portal"; Protocol = "TCP"; Port = 3000 } }
+    else { Remove-NetFirewallRule -DisplayName "Zirp Portal" -ErrorAction SilentlyContinue }
     if ($Cameras -and (Test-Path (Join-Path $Current "vendor\mediamtx\mediamtx.exe"))) {
         $rules += @(@{ Name = "Zirp MediaMTX WebRTC"; Protocol = "TCP"; Port = 8889 },
                     @{ Name = "Zirp MediaMTX ICE"; Protocol = "UDP"; Port = 8189 },
@@ -410,9 +522,10 @@ function Install-RoleServices([string]$R, [bool]$HvxSvc) {
     # Roles with cameras run the Site Service and the Recognition Worker side
     # by side; the cache lets them count the same car. Not a dependency: if
     # it's stopped, Zirp falls back to memory.
-    if ($info.Cameras) { Register-CacheService | Out-Null }
+    $withCache = $false
+    if ($info.Cameras) { $withCache = [bool](Register-CacheService) }
     $nodeRole = "SERVER"   # the persisted deployment role decides; CLIENT here would disable local runtime
-    $pyEnv = Get-PythonEnvironment $nodeRole
+    $pyEnv = Get-PythonEnvironment $nodeRole $withCache
     $siteDepends = @()
     $pg = Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "postgresql*" } | Select-Object -First 1
     if ($pg) { $siteDepends += $pg.Name; Write-Host "Site Service will start after $($pg.Name)." }
@@ -445,7 +558,76 @@ function Install-RoleServices([string]$R, [bool]$HvxSvc) {
             -Arguments @("server.js") -WorkDir (Join-Path $Current "portal") -DependsOn @($SiteService) `
             -Environment (Get-PortalEnvironment (Get-ApiPort))
     }
-    Register-FirewallRules $info.Cameras
+    Register-FirewallRules $info.Cameras ($info.Deployment -eq "SITE_SERVER")
+    if ($info.Deployment -eq "SITE_SERVER") { Register-BackupTask } else { Remove-BackupTask }
+}
+
+# ------------------------------------------------------------------ nightly backup and protected files
+
+$BackupTask = "Zirp Nightly Backup"
+$DailyBackupDir = Join-Path $DataDir "backups\daily"
+$DailyBackupsKept = 7
+
+function Register-BackupTask {
+    <# A copy of the site database every night, kept for a week, so a damaged
+       database or a mistaken delete costs at most one day. Runs as SYSTEM,
+       also when nobody is signed in; a missed night runs at the next start. #>
+    $script = Join-Path $Root "bin\zirpctl.ps1"
+    $taskAction = New-ScheduledTaskAction -Execute "powershell.exe" `
+        -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" backup -Label nightly -Daily" `
+        -WorkingDirectory (Join-Path $Root "bin")
+    $trigger = New-ScheduledTaskTrigger -Daily -At "02:30"
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
+    $principal = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskName $BackupTask -Action $taskAction -Trigger $trigger -Settings $settings `
+        -Principal $principal -Force | Out-Null
+    Write-Host "Nightly database backup at 02:30 to $DailyBackupDir (last $DailyBackupsKept kept)."
+}
+
+function Remove-BackupTask {
+    Unregister-ScheduledTask -TaskName $BackupTask -Confirm:$false -ErrorAction SilentlyContinue
+}
+
+function Protect-SiteSecrets([string]$R = "") {
+    <# Who may read the site's secrets on this PC.
+
+       Site Server / Edge Node: secrets\ (database password, payment keys,
+       camera passwords; DPAPI machine scope, so whoever can read a file can
+       decrypt it) and config\ (zirp.env, portal.env) are for SYSTEM (the
+       services) and Administrators only, owned by Administrators so no former
+       owner can grant itself access again. Inherited from ProgramData they
+       were readable by every Windows user, a cashier signed in included. The
+       desktop does not need them; the setup wizard runs elevated.
+
+       Operator Workstation / kiosk: no site secrets here, only the kiosk's own
+       device credential, which the kiosk's standard account must read: the
+       folders go back to the permissions inherited from SmartParkEdge.
+
+       The first-run administrator password file is protected on every role. #>
+    if (-not $R) { $R = (Get-State).Role }
+    $lock = $R -and (Get-RoleInfo $R).Services
+    foreach ($dir in @((Join-Path $DataDir "secrets"), $ConfigDir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        if ($lock) {
+            & icacls.exe $dir /setowner "*S-1-5-32-544" /T /C /Q | Out-Null
+            & icacls.exe $dir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /Q | Out-Null
+            # Files inside drop their own entries and take only the folder's.
+            if (Get-ChildItem $dir -Force -ErrorAction SilentlyContinue) {
+                & icacls.exe (Join-Path $dir "*") /reset /T /C /Q | Out-Null
+            }
+            if ($LASTEXITCODE -ne 0) { $Warnings.Add("Could not fully protect $dir (icacls exit $LASTEXITCODE). Check its permissions.") }
+        } else {
+            & icacls.exe $dir /reset /T /C /Q | Out-Null
+        }
+    }
+    if ($lock) { Write-Host "Site secrets and settings: SYSTEM and Administrators only." }
+    foreach ($name in @("bootstrap_password.txt", "bootstrap_password.disclosed")) {
+        $path = Join-Path $DataDir $name
+        if (Test-Path $path) {
+            & icacls.exe $path /inheritance:r /grant:r "*S-1-5-18:F" "*S-1-5-32-544:F" /Q | Out-Null
+        }
+    }
 }
 
 function Start-ZirpServices {
@@ -598,10 +780,10 @@ function Invoke-ReleaseTool([string]$VersionDir, [string[]]$Arguments) {
     return @{ Code = $code; Output = ($out | Out-String).Trim() }
 }
 
-function Backup-Database([string]$VersionDir, [string]$Name) {
-    New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
-    & icacls.exe $BackupDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /Q | Out-Null
-    $file = Join-Path $BackupDir "$Name.sql"
+function Backup-Database([string]$VersionDir, [string]$Name, [string]$Dir = $BackupDir) {
+    New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+    & icacls.exe $Dir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /Q | Out-Null
+    $file = Join-Path $Dir "$Name.sql"
     $res = Invoke-ReleaseTool $VersionDir @("backup", "--out", $file)
     if ($res.Code -ne 0) { throw "Database backup failed; nothing was changed.`n$($res.Output)" }
     Write-Host "Database backup: $file"
@@ -661,7 +843,8 @@ function Write-LauncherConfig([string]$R) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $body = [ordered]@{ installer_role = $R; deployment_role = $info.Deployment; station = $info.Station
                         deployment_profile = "PRODUCTION" }
-    Set-Content -Path (Join-Path $dir "role.json") -Value ($body | ConvertTo-Json) -Encoding UTF8
+    # No byte-order mark: Set-Content -Encoding UTF8 adds one in Windows PowerShell 5.1.
+    Write-TextFile (Join-Path $dir "role.json") ($body | ConvertTo-Json)
 }
 
 function Register-KioskTask([string]$User) {
@@ -727,10 +910,17 @@ function Invoke-Activate {
                                                   started = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json)
 
     New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
-    Move-LegacyRegistrations
-    $pre = Invoke-Preflight $newDir $R
-    $revisionBefore = if ($pre) { [string]$pre.schema_revision } else { "" }
-    Install-Prerequisites $newDir
+    try {
+        Move-LegacyRegistrations
+        $pre = Invoke-Preflight $newDir $R
+        $revisionBefore = if ($pre) { [string]$pre.schema_revision } else { "" }
+        Install-Prerequisites $newDir $R
+    } catch {
+        # Stopped on purpose before the switch: recorded, not "interrupted".
+        Add-History "activate-stopped" @{ version = $Version; error = $_.Exception.Message }
+        Remove-Item $ActivationMarker -Force -ErrorAction SilentlyContinue
+        throw
+    }
 
     $backup = ""
     if ($info.Services -and (Test-Path (Join-Path $DataDir "deployment.json"))) {
@@ -745,6 +935,7 @@ function Invoke-Activate {
     Write-LauncherConfig $R
     try {
         Install-RoleServices $R $hvx
+        Protect-SiteSecrets $R
         if ($info.Services -and (Test-Path (Join-Path $DataDir "deployment.json"))) {
             Start-ZirpServices
             if (-not (Test-Health $R)) { throw "Zirp $Version did not become healthy." }
@@ -827,6 +1018,7 @@ function Invoke-Rollback {
         Write-Host $res.Output
     }
     Install-RoleServices $R ($state.HvxAsService -eq "1")
+    Protect-SiteSecrets $R
     Start-ZirpServices
     $healthy = Test-Health $R
     Set-State @{ CurrentVersion = $target; PreviousVersion = $active }
@@ -861,11 +1053,101 @@ function Show-Status {
     }
 }
 
+function Invoke-ResetAdmin {
+    <# A locked-out administrator: reset the "admin" account of this Site
+       Server's database and show its new password on screen only. #>
+    Assert-Admin
+    $state = Get-State
+    if ($state.Role -and -not (Get-RoleInfo $state.Role).Services) {
+        throw "Administrator accounts live on the Site Server. Run this there."
+    }
+    $py = Join-Path $Current "python64\python.exe"
+    if (-not (Test-Path $py)) { throw "No active Zirp version on this computer." }
+    # The new password must not end up in the zirpctl log: stop recording first.
+    Stop-Transcript | Out-Null
+    $old = @{ SMARTPARK_HOME = $env:SMARTPARK_HOME; PYTHONPATH = $env:PYTHONPATH }
+    $env:SMARTPARK_HOME = $Current; $env:PYTHONPATH = $Current
+    Push-Location $Current
+    try { & $py -m app.cli reset-admin; $code = $LASTEXITCODE }
+    finally { Pop-Location; $env:SMARTPARK_HOME = $old.SMARTPARK_HOME; $env:PYTHONPATH = $old.PYTHONPATH }
+    Protect-SiteSecrets
+    Add-History "admin-reset" @{ exit = $code }
+    if ($code -eq 0) { Write-Host "Sign in with this password, then change it under Users & Roles." -ForegroundColor Green }
+    exit $code
+}
+
+function Invoke-PostgresLan {
+    <# Let Edge Nodes reach this Site Server's PostgreSQL: listen on every
+       interface, accept the Zirp login from the site's own subnets only
+       ("samenet", scram-sha-256), open the port in Windows Firewall for the
+       local subnet, restart PostgreSQL and Zirp. Each file is backed up first. #>
+    Assert-Admin
+    $state = Get-State
+    if ($state.Role -and (Get-RoleInfo $state.Role).Deployment -ne "SITE_SERVER") {
+        throw "Run this on the Site Server: it opens the site database to the Edge Nodes."
+    }
+    $deployment = Join-Path $DataDir "deployment.json"
+    if (-not (Test-Path $deployment)) { throw "Finish the setup wizard first (no deployment.json yet)." }
+    $db = (Get-Content $deployment -Raw -Encoding UTF8 | ConvertFrom-Json).database
+    if (-not $db -or "$($db.engine)".ToUpperInvariant() -ne "POSTGRESQL") { throw "This Site Server does not use PostgreSQL." }
+    $dbName = [string]$db.postgres_database; $dbUser = [string]$db.postgres_username
+    if ($dbName -notmatch '^[A-Za-z0-9_]+$' -or $dbUser -notmatch '^[A-Za-z0-9_]+$') {
+        throw "Unexpected database or login name in deployment.json ('$dbName', '$dbUser'); edit pg_hba.conf by hand."
+    }
+    $svc = Get-Service "postgresql*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $svc) { throw "No PostgreSQL Windows service on this computer." }
+    $path = (Get-CimInstance Win32_Service -Filter "Name='$($svc.Name)'").PathName
+    if ($path -notmatch '-D\s+"([^"]+)"') { throw "Could not read the PostgreSQL data folder from service $($svc.Name)." }
+    $pgData = $Matches[1]
+    $conf = Join-Path $pgData "postgresql.conf"; $hba = Join-Path $pgData "pg_hba.conf"
+    foreach ($f in @($conf, $hba)) { if (-not (Test-Path $f)) { throw "$f not found." } }
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    $utf8 = New-Object Text.UTF8Encoding $false
+
+    $text = [IO.File]::ReadAllText($conf)
+    $listen = [regex]::Match($text, "(?m)^\s*listen_addresses\s*=\s*'([^']*)'").Groups[1].Value
+    if ($listen -ne "*") {
+        Copy-Item $conf "$conf.bak-$stamp"
+        if ($text -match "(?m)^\s*listen_addresses\s*=") {
+            $text = [regex]::Replace($text, "(?m)^\s*listen_addresses\s*=[^\r\n]*", "listen_addresses = '*'`t`t# set by zirpctl postgres-lan (was '$listen')")
+        } else { $text = $text.TrimEnd() + "`r`nlisten_addresses = '*'`t`t# set by zirpctl postgres-lan`r`n" }
+        [IO.File]::WriteAllText($conf, $text, $utf8)
+        Write-Host "postgresql.conf: listen_addresses = '*' (was '$listen'; backup $conf.bak-$stamp)"
+    } else { Write-Host "postgresql.conf: already listens on every interface." }
+    $portMatch = [regex]::Match($text, "(?m)^\s*port\s*=\s*(\d+)")
+    $pgPort = if ($portMatch.Success) { [int]$portMatch.Groups[1].Value } else { 5432 }
+
+    $hbaText = [IO.File]::ReadAllText($hba)
+    $rule = "host    $dbName    $dbUser    samenet    scram-sha-256"
+    if ($hbaText -notmatch ("(?m)^\s*host\s+{0}\s+{1}\s+samenet\s" -f [regex]::Escape($dbName), [regex]::Escape($dbUser))) {
+        Copy-Item $hba "$hba.bak-$stamp"
+        $hbaText = $hbaText.TrimEnd() + "`r`n# Zirp Edge Nodes on the site LAN (zirpctl postgres-lan, $stamp)`r`n$rule`r`n"
+        [IO.File]::WriteAllText($hba, $hbaText, $utf8)
+        Write-Host "pg_hba.conf: added '$rule' (backup $hba.bak-$stamp)"
+    } else { Write-Host "pg_hba.conf: the Zirp login is already allowed from the site LAN." }
+
+    Remove-NetFirewallRule -DisplayName "Zirp PostgreSQL" -ErrorAction SilentlyContinue
+    New-NetFirewallRule -DisplayName "Zirp PostgreSQL" -Group "Zirp" -Direction Inbound -Action Allow -Protocol TCP `
+        -LocalPort $pgPort -Profile Any -RemoteAddress LocalSubnet | Out-Null
+    Write-Host "Windows Firewall: TCP $pgPort open to the local subnet."
+
+    Write-Host "Restarting $($svc.Name) (parking pauses for a few seconds)..."
+    Stop-ZirpServices
+    Restart-Service $svc.Name -Force
+    Start-ZirpServices
+    $ok = Test-Health $(if ($state.Role) { $state.Role } else { "COMBINED" })
+    $listening = @(Get-NetTCPConnection -State Listen -LocalPort $pgPort -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalAddress } | Sort-Object -Unique)
+    Write-Host ("PostgreSQL listens on: " + ($listening -join ", "))
+    Add-History "postgres-lan" @{ service = $svc.Name; port = $pgPort; healthy = $ok }
+    if (-not $ok) { throw "PostgreSQL was opened to the LAN, but Zirp did not answer its health check. Log: $RunLog" }
+    Write-Host "Edge Nodes can now join this database at this computer's LAN address, port $pgPort." -ForegroundColor Green
+}
+
 function Invoke-Uninstall {
     Assert-Admin
     Stop-ZirpServices
     foreach ($name in $AllServices) { Remove-ZirpService $name }
-    foreach ($task in @($HvxTask, $KioskTask)) { Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
+    foreach ($task in @($HvxTask, $KioskTask, $BackupTask)) { Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
     Get-NetFirewallRule -Group "Zirp" -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
     if ((Test-Path $Current) -and (Get-Item $Current -Force).LinkType -eq "Junction") { & cmd.exe /c rmdir "`"$Current`"" | Out-Null }
     Remove-Item $RegKey -Recurse -Force -ErrorAction SilentlyContinue
@@ -882,8 +1164,19 @@ try {
         "report" { Invoke-DeploymentReport }
         "backup" {
             Assert-Admin
-            Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) | Out-Null
+            if (-not (Test-Path (Join-Path $DataDir "deployment.json"))) {
+                Write-Host "This computer is not set up yet (no deployment.json): nothing to back up."
+            } elseif ($Daily) {
+                Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) $DailyBackupDir | Out-Null
+                Get-ChildItem $DailyBackupDir -Filter "*.sql" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending |
+                    Select-Object -Skip $DailyBackupsKept | ForEach-Object { Remove-Item $_.FullName, "$($_.FullName).json" -Force -ErrorAction SilentlyContinue }
+                Add-History "backup-daily" @{ label = $Label }
+            } else {
+                Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) | Out-Null
+            }
         }
+        "reset-admin" { Invoke-ResetAdmin }
+        "postgres-lan" { Invoke-PostgresLan }
         "services" {
             Assert-Admin
             $state = Get-State

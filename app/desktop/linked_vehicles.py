@@ -56,6 +56,9 @@ class GroupEditDialog(QDialog):
         for key, text in RELEASE_TEXT.items():
             self.release.addItem(text, key)
         self.enabled = QCheckBox("Enabled"); self.enabled.setChecked(True)
+        self.subscription = QCheckBox("Access is paid by subscription (VIP / VVIP / Season)")
+        self.subscription.setToolTip("The cars are let in under a plan only while a paid period covers today, "
+                                     "and only as many at once as were paid for.")
         self.notes = QLineEdit()
         if group:
             self.kind.setCurrentIndex(max(0, self.kind.findData(group.get("kind"))))
@@ -66,6 +69,7 @@ class GroupEditDialog(QDialog):
             self.limit.setValue(int(group.get("max_active_sessions") or 0))
             self.release.setCurrentIndex(max(0, self.release.findData(group.get("exit_release"))))
             self.enabled.setChecked(bool(group.get("enabled", True)))
+            self.subscription.setChecked(group.get("billing") == "SUBSCRIPTION")
             self.notes.setText(group.get("notes") or "")
         else:
             self.limit.setValue(1)
@@ -77,6 +81,7 @@ class GroupEditDialog(QDialog):
         form.addRow("Cars inside at once", self.limit)
         form.addRow("Exit releases the group", self.release)
         form.addRow("", self.enabled)
+        form.addRow("", self.subscription)
         form.addRow("Notes", self.notes)
         help_text = QLabel(
             "Private owner: only one of the linked cars may be inside. If a car stays overnight, the others "
@@ -104,6 +109,7 @@ class GroupEditDialog(QDialog):
             "max_active_sessions": self.limit.value(),
             "exit_release": self.release.currentData(),
             "enabled": self.enabled.isChecked(),
+            "billing": "SUBSCRIPTION" if self.subscription.isChecked() else "MANUAL",
             "notes": self.notes.text().strip(),
         }
 
@@ -147,16 +153,18 @@ class GroupsDialog(QDialog):
         layout = QVBoxLayout(self)
         note = QLabel("Cars of one private owner share one parking place. Company cars show their company at the gate.")
         note.setWordWrap(True); layout.addWidget(note)
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Group", "Belongs to", "Type", "Inside at once", "Cars", "Inside now", "Status"])
+        self.table = QTableWidget(0, 8)
+        self.table.setHorizontalHeaderLabels(["Group", "Belongs to", "Type", "Inside at once", "Cars", "Inside now", "Status", "Paid until"])
         configure_table(self.table); layout.addWidget(self.table, 1)
         row = QHBoxLayout()
         manage = api.can("subscribers.manage")
         self.new_btn = QPushButton("New group…"); self.new_btn.clicked.connect(self.new); self.new_btn.setVisible(manage)
         self.edit_btn = QPushButton("Edit…"); self.edit_btn.clicked.connect(self.edit); self.edit_btn.setVisible(manage)
         self.members_btn = QPushButton("Vehicles…"); self.members_btn.clicked.connect(self.members); self.members_btn.setVisible(manage)
+        self.sub_btn = QPushButton("Subscription…"); self.sub_btn.clicked.connect(self.subscription)
+        self.sub_btn.setToolTip("Paid periods, payment link, record an office payment")
         refresh = QPushButton("Refresh"); refresh.clicked.connect(self.refresh)
-        for b in (self.new_btn, self.edit_btn, self.members_btn, refresh):
+        for b in (self.new_btn, self.edit_btn, self.members_btn, self.sub_btn, refresh):
             row.addWidget(b)
         row.addStretch(); layout.addLayout(row)
         self.rows: list[dict] = []
@@ -169,15 +177,25 @@ class GroupsDialog(QDialog):
         self.rows = rows or []
         _fill(self.table, [[
             g.get("name"), g.get("display_name"), "Company fleet" if g.get("kind") == "FLEET" else "Private owner",
-            g.get("max_active_sessions") or "No limit",
+            (f"{g.get('effective_limit')} paid" if g.get("billing") == "SUBSCRIPTION" else (g.get("max_active_sessions") or "No limit")),
             ", ".join(m["plate"] for m in g.get("members") or []) or "—",
             ", ".join(f"{o['plate']} ({STATE_TEXT.get(o['state'], o['state'])})" for o in g.get("inside") or []) or "—",
             ("Full" if g.get("locked") else "Free") if g.get("enabled") else "Disabled",
+            ((g.get("subscription") or {}).get("paid_until") or "not paid")[:10] if g.get("billing") == "SUBSCRIPTION" else "—",
         ] for g in self.rows])
 
     def _selected(self):
         r = self.table.currentRow()
         return self.rows[r] if 0 <= r < len(self.rows) else None
+
+    def subscription(self):
+        g = self._selected()
+        if not g:
+            QMessageBox.information(self, "Subscription", "Select a group first."); return
+        from app.desktop.subscriptions_ui import AccountSubscriptionDialog
+
+        AccountSubscriptionDialog(self, g).exec()
+        self.refresh()
 
     def new(self):
         d = GroupEditDialog(self)

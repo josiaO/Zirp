@@ -61,8 +61,15 @@ def prepare_page(page: QWidget, title: str):
             field = item.widget() if item else None
             if isinstance(field, QComboBox):
                 field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+                if field.isEditable():
+                    # AdjustToContents ignores an editable box's own text:
+                    # "HH:mm:ss" showed as "-IH:mm:ss".
+                    field.setMinimumContentsLength(max(field.minimumContentsLength(), 12))
             if isinstance(field, (QLineEdit, QComboBox)) and field.maximumWidth() >= 16777215:
-                field.setMaximumWidth(field_width)
+                # A drop-down may be wider than a text box: its longest choice
+                # must stay readable ("Zirp triggers the camera when…" was cut).
+                need = field.sizeHint().width() if isinstance(field, QComboBox) else 0
+                field.setMaximumWidth(max(field_width, need))
         for row in range(form.rowCount()):
             field_item = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
             label_item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)

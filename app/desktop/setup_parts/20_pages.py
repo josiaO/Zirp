@@ -51,7 +51,7 @@ class _SetupPagesMixin:
         page.setTitle("Review and apply")
         page.setSubTitle("Apply only after the displayed role and server address are correct.")
         self.summary = _label("")
-        body = QVBoxLayout(page)
+        body = _page_body(page)
         body.addWidget(self.summary)
         body.addStretch()
         return page
@@ -60,9 +60,9 @@ class _SetupPagesMixin:
         page = QWizardPage()
         page.setTitle(f"{PRODUCT_NAME} Deployment Configuration")
         page.setSubTitle(f"Configure this computer for a real {PRODUCT_NAME} site.")
-        body = QVBoxLayout(page)
+        body = _page_body(page)
         body.addWidget(_label(
-            f"Version {settings.app_version}\nComputer: {socket.gethostname()}\n\n"
+            f"Version {_release_version()}\nComputer: {socket.gethostname()}\n\n"
             "The Site Server owns the site database (PostgreSQL) and the API. Processing / Edge Nodes run cameras "
             "and recognition against the Site Server's database. Operator Workstations and Windows Payment Kiosks "
             "connect to the Site Server and keep no local parking data."
@@ -84,7 +84,7 @@ class _SetupPagesMixin:
         page = _ValidationPage(self._validate_network_page)
         page.setTitle("Server network")
         page.setSubTitle("Choose the network adapter on the site LAN. Other Zirp computers reach this Site Server at its address.")
-        body = QVBoxLayout(page)
+        body = _page_body(page)
         body.addWidget(_label(
             f"Computer name: {socket.gethostname()}. {PRODUCT_NAME} only reads the network settings; it never changes "
             "adapters, addresses, gateways, DNS or the firewall's on/off state."
@@ -110,7 +110,7 @@ class _SetupPagesMixin:
         page = _ValidationPage(self._validate_site_page)
         page.setTitle("Site")
         page.setSubTitle("Who and where this site is. Receipts, tariffs, plates and reports use these settings.")
-        form = QFormLayout(page)
+        form = _page_body(page, QFormLayout)
         self.site_name = QLineEdit(self.current.site_name or settings.site_name)
         self._initial_site_name = self.site_name.text()
         form.addRow("Site name", self.site_name)
@@ -179,7 +179,7 @@ class _SetupPagesMixin:
         page = _ValidationPage(self._test_connection)
         page.setTitle("Site Server connection")
         page.setSubTitle("Processing / Edge Nodes, Operator Workstations and Windows Payment Kiosks must verify an existing Site Server before setup can finish.")
-        form = QFormLayout(page)
+        form = _page_body(page, QFormLayout)
         configured_url = self.current.server_base_url or ""
         if self.current.role == EDGE_NODE and configured_url.lower().rstrip("/") in {
             "http://127.0.0.1:8760", "http://localhost:8760", "http://[::1]:8760",
@@ -220,7 +220,7 @@ class _SetupPagesMixin:
         page = _ValidationPage(self._validate_admin_page)
         page.setTitle("Administrator")
         page.setSubTitle("Create the first production administrator. This replaces the bootstrap credential as the normal login.")
-        form = QFormLayout(page)
+        form = _page_body(page, QFormLayout)
         self.admin_username = QLineEdit("admin")
         self.admin_full_name = QLineEdit("Site Administrator")
         self.admin_password = QLineEdit()
@@ -240,7 +240,7 @@ class _SetupPagesMixin:
         page = QWizardPage()
         page.setTitle("Processing requirements")
         page.setSubTitle("Checked on this computer now. Items marked NOT CHECKED are verified later, as stated.")
-        body = QVBoxLayout(page)
+        body = _page_body(page)
         self.requirement_status = _label("Checking local runtime…")
         body.addWidget(self.requirement_status)
         body.addWidget(_label("HVX/NetSDK, FastALPR and camera checks are conditional on the hardware configured for this site. They are not required on Operator Workstations."))
@@ -254,7 +254,7 @@ class _SetupPagesMixin:
         self.database_page = page
         page.setTitle("Database")
         page.setSubTitle(SITE_DATABASE_SUBTITLE)
-        body = QVBoxLayout(page)
+        body = _page_body(page)
         self.postgres_radio = QRadioButton("PostgreSQL (production site database)")
         self.sqlite_radio = QRadioButton("SQLite (development, demo or evaluation only)")
         # A real site runs on PostgreSQL, so a fresh installation starts with
@@ -268,7 +268,7 @@ class _SetupPagesMixin:
         body.addWidget(self.postgres_radio)
         self.postgres_description = _label(f"The site database every computer on the site shares. {PRODUCT_NAME} expects an existing PostgreSQL installation with a dedicated {PRODUCT_NAME} login; this package does not bundle PostgreSQL (see docs/database.md).")
         body.addWidget(self.postgres_description)
-        links = QLabel(
+        links = self.postgres_links = QLabel(
             'Technician resources: '
             '<a href="https://www.postgresql.org/download/windows/">download PostgreSQL for Windows</a> · '
             '<a href="https://www.postgresql.org/docs/current/">official PostgreSQL documentation</a>'
@@ -300,9 +300,6 @@ class _SetupPagesMixin:
         self.pg_provision_status = _label("")
         assistant.addRow(provision, self.pg_provision_status)
         body.addWidget(self.pg_assistant_box)
-        body.addWidget(self.sqlite_radio)
-        self.sqlite_description = _label(SQLITE_CONSEQUENCES)
-        body.addWidget(self.sqlite_description)
         self.pg_form = QFormLayout()
         self.pg_host = QLineEdit(self.current.database.postgres_host)
         self.pg_port = QLineEdit(str(self.current.database.postgres_port))
@@ -313,6 +310,9 @@ class _SetupPagesMixin:
         for name, widget in (("Database server", self.pg_host), ("Port", self.pg_port), ("Database name", self.pg_name), ("Username", self.pg_user), ("Password", self.pg_password)):
             self.pg_form.addRow(name, widget)
         body.addLayout(self.pg_form)
+        body.addWidget(self.sqlite_radio)
+        self.sqlite_description = _label(SQLITE_CONSEQUENCES)
+        body.addWidget(self.sqlite_description)
         self.sqlite_warning = QCheckBox(SQLITE_ACKNOWLEDGEMENT)
         self.sqlite_warning.setVisible(self.sqlite_radio.isChecked())
         body.addWidget(self.sqlite_warning)
@@ -331,13 +331,22 @@ class _SetupPagesMixin:
         page = QWizardPage()
         page.setTitle("Deployment role")
         page.setSubTitle("Choose the role for this computer.")
-        body = QVBoxLayout(page)
+        body = _page_body(page)
         self.server_radio = QRadioButton(role_profile("COMBINED").label)
         self.node_radio = QRadioButton(role_profile("EDGE").label)
         self.client_radio = QRadioButton(f'{role_profile("OPERATOR").label} / {role_profile("KIOSK").label}')
         self.server_radio.setChecked(self.current.role == SITE_SERVER)
         self.node_radio.setChecked(self.current.role == EDGE_NODE)
         self.client_radio.setChecked(self.current.role == OPERATOR_CLIENT)
+        # Each button sits in its own group box, so Qt's per-parent exclusivity
+        # does not apply: without this group, locking to one role left another
+        # one checked as well.
+        from PySide6.QtWidgets import QButtonGroup
+
+        self.role_group = QButtonGroup(page)
+        self.role_group.setExclusive(True)
+        for radio in (self.server_radio, self.node_radio, self.client_radio):
+            self.role_group.addButton(radio)
         for radio, description in (
             (self.server_radio, role_profile("COMBINED").responsibility
              + " The installer decided whether cameras run here (Site Server or Site Server (software only))."),

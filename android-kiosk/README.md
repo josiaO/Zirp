@@ -174,7 +174,11 @@ In setup choose *Kiosk board hardware*:
   saves `/sdcard/Android/data/com.zirp.kiosk/files/hardware-check.txt`.
   *Find scanner* listens on every port at once; *Find printer* asks every port
   for a printer status (DLE EOT) at the common speeds and prints on the one that
-  answers.
+  answers. Both save what they find in setup.
+- Identical USB devices are told apart by socket: `usb:VVVV:PPPP@1-1.3`
+  (`UsbAccess.location`, from `/sys/bus/usb/devices`). A serial scanner named
+  by id alone, with several such devices on the board, listens on all of them
+  (`ScannerGroup`) and saves the socket and speed of the first that scans.
 - Serial speed is found by itself: printers by a status request when the port
   opens (`EscPosPrinter.findBaud`), scanners by dropping a scan that arrives as
   noise and trying the next speed (`BaudHunt`). A USB serial chip in *USB

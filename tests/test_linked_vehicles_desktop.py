@@ -17,7 +17,7 @@ from app.desktop import linked_vehicles as lv  # noqa: E402
 class LinkedVehicleDialogTests(unittest.TestCase):
     def test_private_group_is_locked_to_one_car(self):
         d = lv.GroupEditDialog()
-        d.name.setText("Obeid cars")
+        d.name.setText("Owner cars")
         self.assertEqual(d.payload()["kind"], "PRIVATE")
         self.assertFalse(d.limit.isEnabled())
         self.assertEqual(d.payload()["max_active_sessions"], 1)
@@ -30,7 +30,7 @@ class LinkedVehicleDialogTests(unittest.TestCase):
 
     def test_uncertain_exit_cannot_be_confirmed_by_guard(self):
         view = {"session_id": 7, "plate": "T777XYZ", "status": "ACTIVE", "parker_kind": "MONTHLY",
-                "belongs_to": "Private: J. Obeid", "occupancy": {"id": 3, "state": "RECONCILIATION"},
+                "belongs_to": "Private: A. Owner", "occupancy": {"id": 3, "state": "RECONCILIATION"},
                 "needs_supervisor": True, "can_confirm": False, "snapshot_url": None}
         d = lv.ManualExitDialog(None, view)
         self.assertFalse(d.left.isEnabled())

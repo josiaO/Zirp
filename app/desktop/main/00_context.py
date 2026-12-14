@@ -16,12 +16,12 @@ import httpx
 
 from PySide6.QtCore import QDate, Qt, QSize, QThread, QTime, QTimer, Signal
 
-from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut, QTextDocument
+from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QGuiApplication, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut, QTextDocument
 
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
+    QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
-    QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTabWidget, QTableWidget, QTableWidgetItem, QTimeEdit, QVBoxLayout, QWidget, QInputDialog, QGroupBox
+    QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTabWidget, QTableWidget, QTableWidgetItem, QTimeEdit, QToolButton, QVBoxLayout, QWidget, QInputDialog, QGroupBox
 )
 
 from app.services.live_pair import camera_label, lane_options, pair_lane_cameras
@@ -35,6 +35,7 @@ from app.desktop.theme import APPEARANCES, apply_appearance
 from app.desktop.presentation import configure_table, label_for, page_viewport, prepare_page
 
 from app.desktop.shell import DesktopShell
+from app.desktop import i18n as screen_language
 
 from app.desktop.common import (Worker, run_task, show_status, _stop_thread, action_label, available_screen, fit_window_to_screen,
                      is_technician, deployment_kind, source_label, money_label, method_label,
@@ -146,6 +147,10 @@ from app.desktop.live_pane import CameraLivePane
 from app.desktop.video import VideoCanvas as ClickLabel
 
 from app.desktop.live_cameras import CameraDialog, Cameras
+
+# The languages the driver-facing screens (pay page, kiosk) are translated into.
+DRIVER_LANGUAGES = (("en", "English"), ("sw", "Kiswahili"))
+from app.desktop.admin_tools import AdminToolsPage, DeveloperDataBox, ProviderHealthBox, TariffQuoteBox
 
 def _iso_date(text: str, end: bool = False) -> str | None:
     raw=(text or "")[:10]

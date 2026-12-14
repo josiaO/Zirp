@@ -1,3 +1,6 @@
+from app.services.decision_loop import runs_on_decision_loop as _runs_on_decision_loop
+
+
 def _publish_live_still(camera_id: int, kind: str, jpeg: bytes) -> str:
     """One JPEG per camera so the live pane can show the camera crop without a new file per frame."""
     if jpeg[:2] != b"\xff\xd8":
@@ -643,15 +646,19 @@ async def _observe_boom_input(camera_id: int, value: int) -> None:
     """Record an UNCOMMANDED manual open when the boom rises without a Zirp command."""
     from app.services.manual_open import observe_boom_input
 
-    try:
+    def _observe() -> None:
         with short_session() as db:
             camera = db.get(Camera, int(camera_id))
             if camera is not None:
                 observe_boom_input(db, camera, value)
+
+    try:
+        await run_db(_observe)
     except Exception as exc:
         log.warning("boom input check failed camera=%s: %s", camera_id, redact_text(repr(exc)))
 
 
+@_runs_on_decision_loop
 async def _complete_passage_from_sensor(camera_id: int) -> None:
     """Complete an authorized lane only after its vehicle leaves the loop."""
     from app.application.entry_lane import policy_from_parking_settings
@@ -818,6 +825,14 @@ def _watch_camera(camera_id: int) -> Camera | None:
     return camera
 
 
+async def _watch_camera_async(camera_id: int) -> Camera | None:
+    """``_watch_camera`` for the event loop: a cache miss is read in a worker thread."""
+    hit = _watch_cameras.get(int(camera_id))
+    if hit is not None and time.monotonic() - hit[0] < _WATCH_CAMERA_SECONDS:
+        return hit[1]
+    return await run_db(_watch_camera, camera_id)
+
+
 async def _maybe_watch_local_alpr(camera_id: int, handle: int) -> None:
     """FastALPR samples the latest detect JPEG from the shared camera mailbox.
 
@@ -834,23 +849,22 @@ async def _maybe_watch_local_alpr(camera_id: int, handle: int) -> None:
     # sessions and ask the camera host for its last plate. The camera row is
     # now cached for a couple of seconds, and the session and the host call
     # wait until the gate says the plate is ready.
-    camera = _watch_camera(camera_id)
+    camera = await _watch_camera_async(camera_id)
     if camera is None or not software_ocr_enabled(camera):
         return
     from app.services.media_gateway import gateway
     jpeg = _current_recognition_jpeg(camera_id)
     if jpeg[:2] != b"\xff\xd8":
         from app.infrastructure.media.registry import mediamtx_detect_active
-        with short_session() as db:
-            camera = db.get(Camera, camera_id)
-            if camera is None or not software_ocr_enabled(camera):
-                return
-            spec = _live_spec(camera, need_detect=True)
-            if mediamtx_detect_active(camera_id):
-                from app.services.mediamtx_detect import ensure_detect_consumer
-                ensure_detect_consumer(spec)
-            else:
-                acquire_detect(spec)
+        camera = await run_db(_detached_camera, camera_id)
+        if camera is None or not software_ocr_enabled(camera):
+            return
+        spec = _live_spec(camera, need_detect=True)
+        if mediamtx_detect_active(camera_id):
+            from app.services.mediamtx_detect import ensure_detect_consumer
+            ensure_detect_consumer(spec)
+        else:
+            acquire_detect(spec)
         return
     fp = hash(jpeg)
     watching = viewers_for(camera_id) > 0
