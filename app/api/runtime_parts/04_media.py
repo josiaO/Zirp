@@ -642,6 +642,19 @@ def serve_media(kind: str, name: str, _: User = Depends(require_media_file("came
         if evidence.wait_for(f"{kind}/{name}", 2.0):
             path = media_path(kind, name)
     if path is None:
+        # A photo taken on an Edge Node, still in the database hand-off
+        # (app.services.media_transfer): write it out now instead of a 404.
+        from app.services import media_transfer
+        from app.services.node_scope import is_processing_node
+
+        if not is_processing_node():
+            try:
+                with short_session() as db:
+                    path = media_transfer.materialize(db, kind, name)
+            except Exception as exc:
+                log.warning("media hand-off lookup failed %s/%s: %s", kind, name, redact_text(repr(exc)))
+                path = None
+    if path is None:
         raise HTTPException(404, "Media not found")
     try:
         content = path.read_bytes()

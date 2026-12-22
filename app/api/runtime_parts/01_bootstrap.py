@@ -268,6 +268,27 @@ DEFAULT_ROLES = {
 }
 
 
+async def _media_transfer_loop() -> None:
+    """Hand capture photos from an Edge Node to the Site Server, through the database."""
+    from app.services import media_transfer
+    from app.services.health import note_worker_failure
+
+    def _step() -> int:
+        with short_session() as db:
+            return media_transfer.run_once(db)
+
+    while True:
+        try:
+            moved = await asyncio.to_thread(_step)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            note_worker_failure("media-transfer", redact_text(repr(exc)))
+            moved = 0
+        # Busy: keep going; idle: a car's photos are ready within seconds anyway.
+        await asyncio.sleep(0.2 if moved else 3.0)
+
+
 async def _diagnostic_heartbeat_loop() -> None:
     """Write one compact, redacted health snapshot for Windows support bundles.
 
@@ -536,6 +557,11 @@ async def lifespan(app: FastAPI):
         )
     else:
         board_task = asyncio.create_task(asyncio.sleep(0), name="loop-boards-disabled")
+    # Edge Node photos -> the Site Server's photo folder (app/services/media_transfer.py).
+    media_transfer_task = asyncio.create_task(
+        _supervise_background_loop("media-transfer", _media_transfer_loop),
+        name="media-transfer",
+    )
     from app.services import loop_monitor
 
     loop_task = asyncio.create_task(
@@ -555,7 +581,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        tasks = (ingest, outbox, hvx_watch, fusion_flush, payments_reconcile, onvif_events, diagnostics, watchdog_task, link_probe, alerts_task, sweeper_task, loop_task, board_task)
+        tasks = (ingest, outbox, hvx_watch, fusion_flush, payments_reconcile, onvif_events, diagnostics, watchdog_task, link_probe, alerts_task, sweeper_task, loop_task, board_task, media_transfer_task)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 from app.db import Base
@@ -127,4 +127,21 @@ class GateCommandRecord(Base):
     state: Mapped[str] = mapped_column(String(20), default="", server_default="", index=True)
     side: Mapped[str] = mapped_column(String(10), default="", server_default="")
     completed_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
+
+
+class MediaTransfer(Base):
+    """A capture photo on its way from an Edge Node to the Site Server.
+
+    Edge Nodes write their photos on their own disk; the Site Server, the
+    kiosk and the portal read photos from the Site Server's disk. The node
+    copies each finished photo here (over the database link it already has),
+    and the Site Server writes it to its photo folder and deletes the row. A
+    hand-off queue, not storage: rows live seconds. See app/services/media_transfer.py.
+    """
+
+    __tablename__ = "media_transfers"
+    ref: Mapped[str] = mapped_column(String(200), primary_key=True)     # "snapshots/<name>.jpg"
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    node_id: Mapped[str] = mapped_column(String(120), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
