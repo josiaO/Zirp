@@ -71,6 +71,20 @@ class KioskPairingTests(unittest.TestCase):
     def poll(self, request_id, secret):
         return self.client.get(f"/kiosk/v1/pairing/{request_id}", headers={"X-Pairing-Secret": secret})
 
+    def test_the_setup_code_never_offers_less_than_the_site_uses(self):
+        from unittest.mock import patch
+
+        def code():
+            return self.client.get("/kiosk-cash/pairing", headers=self.admin).json()["setup_code"]
+
+        with patch("app.services.kiosk_pairing.server_addresses", return_value=["192.0.2.10"]):
+            self.assertIn("http://192.0.2.10:", code())
+            with patch("app.services.kiosk_tls.kiosk_tls_info", return_value={"port": 8761, "pin": "sha256/x"}):
+                self.assertIn('"https://192.0.2.10:8761"],"server_pin":"sha256/x"', code())
+            # A certificate that cannot be read: no code, never a plain one.
+            with patch("app.services.kiosk_tls.kiosk_tls_info", side_effect=FileNotFoundError("made up")):
+                self.assertEqual(code(), "")
+
     def test_approve_then_the_kiosk_collects_a_working_credential_once(self):
         req, secret = self.ask()
         self.assertRegex(req["code"], r"^\d{4}$")

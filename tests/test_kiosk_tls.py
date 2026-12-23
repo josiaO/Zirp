@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("cryptography")
 
-from app.services.kiosk_enrolment import enrolment_payload, kiosk_server_url, needs_lan_host
+from app.services.kiosk_enrolment import kiosk_server_url, needs_lan_host, setup_code
 from app.services.kiosk_tls import certificate_pin, ensure_certificate
 
 
@@ -41,15 +41,17 @@ def test_kiosk_url_uses_tls_port_and_lan_host():
     assert not needs_lan_host("http://192.0.2.10:8760")
 
 
-def test_enrolment_payload_matches_what_the_kiosk_parses():
-    created = {"device_id": "kiosk-0123456789ab", "credential": "secret", "kiosk_tls": {"port": 8761, "pin": "sha256/x"}}
-    payload = json.loads(enrolment_payload(created, "https://192.0.2.10:8761"))
-    assert payload == {
-        "zirp_kiosk": 1, "server": "https://192.0.2.10:8761", "device_id": "kiosk-0123456789ab",
-        "credential": "secret", "server_pin": "sha256/x",
-    }
-    plain = json.loads(enrolment_payload({"device_id": "d", "credential": "c", "kiosk_tls": None}, "http://192.0.2.10:8760"))
-    assert "server_pin" not in plain
+def test_setup_code_says_where_the_pc_is_and_nothing_secret():
+    plain = json.loads(setup_code(["192.0.2.10", "198.51.100.4"], 8760))
+    assert plain == {"zirp_kiosk": 1, "servers": ["http://192.0.2.10:8760", "http://198.51.100.4:8760"]}
+    # server_addresses() writes another port behind the address.
+    assert json.loads(setup_code(["192.0.2.10:9000"], 9000))["servers"] == ["http://192.0.2.10:9000"]
+    # With kiosk TLS on, only https, and the pin with it.
+    tls = json.loads(setup_code(["192.0.2.10"], 8760, {"port": 8761, "pin": "sha256/x"}))
+    assert tls == {"zirp_kiosk": 1, "servers": ["https://192.0.2.10:8761"], "server_pin": "sha256/x"}
+    assert setup_code([], 8760) == "" and setup_code(["127.0.0.1"], 8760) == ""
+    many = [f"192.0.2.{n}" for n in range(1, 30)]
+    assert len(json.loads(setup_code(many, 8760))["servers"]) == 4
 
 
 def test_tls_listener_serves_only_kiosk_routes():

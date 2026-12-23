@@ -222,6 +222,15 @@ KISWAHILI: dict[str, str] = {
     "The test is recorded as a manual opening, with your name.": "Jaribio linarekodiwa kama ufunguzi wa mkono, pamoja na jina lako.",
     "The lane is closed and nobody is under the barrier": "Njia imefungwa na hakuna mtu chini ya kizuizi",
     "Open the barrier now": "Fungua kizuizi sasa",
+    "Add a kiosk": "Ongeza kibanda",
+    "To add a cash kiosk: press Show setup code and scan it in the kiosk's setup screen. It then appears here to approve.":
+        "Kuongeza kibanda cha pesa taslimu: bonyeza Onyesha msimbo na uuskani kwenye ukurasa wa usanidi wa kibanda. Kisha kitaonekana hapa ili ukiidhinishe.",
+    "Show setup code…": "Onyesha msimbo wa usanidi…",
+    "Kiosk setup code": "Msimbo wa usanidi wa kibanda",
+    "Save as a picture…": "Hifadhi kama picha…",
+    "To type it instead: {}": "Au andika anwani hii: {}",
+    "The code only says where this computer is. It is not a password, and a kiosk still has to be approved.":
+        "Msimbo unaonyesha tu kompyuta hii iko wapi. Si nenosiri, na kibanda bado lazima kiidhinishwe.",
     "Kiosks": "Vibanda vya malipo",
     "English voice": "Sauti ya Kiingereza",
     "Kiswahili voice": "Sauti ya Kiswahili",

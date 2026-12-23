@@ -31,6 +31,7 @@ from app.desktop.api import api, stream_http_error, friendly_error, ApiError, Si
 from app.desktop.desk import ReportsPage, clock_summary, health_sentences, link_banner, manual_open_banner
 
 from app.desktop.kiosk_site import KioskSitePage
+from app.desktop.kiosk_setup import NO_CODE, SetupCodeDialog
 from app.desktop.control_center import ControlCenter, provider_test_text
 from app.desktop.checklist import ChecklistPage
 from app.desktop.integrations import CopyLine, InternetAccess, MoneyBadge, Overview, RecipientTable

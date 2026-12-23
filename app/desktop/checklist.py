@@ -25,7 +25,7 @@ WAYS = {
     "cameras": ("Open cameras", "cameras", "", ""),
     "barriers": ("Open gates", "gates", "", ""),
     "printer": ("Choose a printer", "settings", "Parking rules", ""),
-    "kiosks": ("Set up kiosks", "settings", "Kiosks", ""),
+    "kiosks": ("Add a kiosk", "users", "", ""),
     "payments": ("Set up", "settings", "Integrations", "payments-setup"),
     "alerts": ("Set up", "settings", "Integrations", "alerts"),
     "backup": ("Save a backup", "reports", "", ""),

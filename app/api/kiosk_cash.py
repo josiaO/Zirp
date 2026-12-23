@@ -9,6 +9,7 @@ Errors carry a machine-readable code: ``{"detail": {"code": "...", "message": ".
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
@@ -282,8 +283,17 @@ def register() -> APIRouter:
         from app.config import settings
         from app.services import kiosk_pairing
 
-        return {"requests": kiosk_pairing.waiting(db),
-                "server_addresses": kiosk_pairing.server_addresses(int(settings.api_port or 8760))}
+        from app.services.kiosk_enrolment import setup_code
+        from app.services.kiosk_tls import kiosk_tls_info
+
+        port = int(settings.api_port or 8760)
+        addresses = kiosk_pairing.server_addresses(port)
+        try:
+            code = setup_code(addresses, port, kiosk_tls_info())
+        except Exception as exc:  # noqa: BLE001 - a broken certificate: no code rather than one without encryption
+            logging.getLogger("smartpark.kiosk").warning("no kiosk setup code, kiosk TLS is not usable: %s", exc)
+            code = ""
+        return {"requests": kiosk_pairing.waiting(db), "server_addresses": addresses, "setup_code": code}
 
     @router.post("/kiosk-cash/pairing/{request_id}/approve")
     def kiosk_pairing_approve(request_id: str, payload: dict = Body(default_factory=dict), db: Session = Depends(get_db),
