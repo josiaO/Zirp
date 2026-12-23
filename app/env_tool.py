@@ -36,7 +36,7 @@ _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$"
 
 # Settings that belong together, for ``env list --filter <group>``.
 GROUPS = {
-    "payment": ("payments_", "clickpesa_", "flutterwave_", "mobile_money", "kiosk_cash", "public_base_url"),
+    "payment": ("payments_", "clickpesa_", "mobile_money", "kiosk_cash", "public_base_url"),
     "alerts": ("alerts_",),
     "camera": ("hvx_", "camera", "coil_", "gpio_", "detect_", "alpr_", "recognition_", "native_"),
     "database": ("database_", "db_", "postgres"),
@@ -320,8 +320,8 @@ def payment_summary(cfg) -> dict[str, Any]:
             warnings.append("ClickPesa points at a real host but the live flags are off: no collection")
         if not cfg.clickpesa_checksum_key:
             warnings.append("ClickPesa: CHECKSUM_KEY not set, so webhooks will be rejected")
-    elif provider == "flutterwave":
-        mode = "LIVE" if str(cfg.flutterwave_secret_key or "").startswith("FLWSECK-") else "TEST"
+    elif provider != "simulated":
+        warnings.append(f"PAYMENTS_MOBILE_PROVIDER={provider} is not available, so mobile money is off. Use clickpesa")
     if not str(cfg.public_base_url or "").strip():
         warnings.append("PUBLIC_BASE_URL is empty: receipt QR codes fall back to the server address")
     return {"provider": provider, "mode": mode, "real_money": mode == "LIVE", "warnings": warnings}

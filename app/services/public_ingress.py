@@ -31,7 +31,6 @@ log = logging.getLogger("smartpark")
 
 PUBLIC_EXACT_PATHS: tuple[str, ...] = ("/health",)
 PUBLIC_PROVIDER_WEBHOOKS: frozenset[str] = frozenset({
-    "/api/webhooks/flutterwave",
     "/api/webhooks/clickpesa",
 })
 
@@ -276,7 +275,6 @@ def describe() -> dict:
             "GET /api/public/subscriptions/{token}",
             "GET /api/public/subscriptions/{token}/quote",
             "POST /api/public/subscriptions/{token}/pay",
-            "POST /api/webhooks/flutterwave",
             "POST /api/webhooks/clickpesa",
             "GET /health",
         ],

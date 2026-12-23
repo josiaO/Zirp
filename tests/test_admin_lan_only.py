@@ -131,7 +131,7 @@ def test_a_new_route_is_not_public_by_accident():
              if pi.is_public_path(re.sub(r"\{[^}]*\}", "1", route.path), method)}
     assert found == PUBLIC
     # One route serves every provider; only these two names are public.
-    assert pi.PUBLIC_PROVIDER_WEBHOOKS == {"/api/webhooks/clickpesa", "/api/webhooks/flutterwave"}
+    assert pi.PUBLIC_PROVIDER_WEBHOOKS == {"/api/webhooks/clickpesa"}
 
 
 def test_a_new_route_without_a_sign_in_is_noticed():

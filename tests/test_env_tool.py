@@ -61,7 +61,7 @@ def test_secrets_are_masked_but_flags_and_urls_are_not(capsys, env_file):
     env_tool.cmd_set(env_file, ["clickpesa_api_key=super-secret-value-123", "clickpesa_live_enabled=false"])
     out = capsys.readouterr().out
     assert "super-secret-value-123" not in out and "ends ...23" in out
-    assert env_tool.mask("flutterwave_allow_live_keys", True) == "True"
+    assert env_tool.mask("clickpesa_live_enabled", True) == "True"
     assert env_tool.mask("clickpesa_base_url", "http://x") == "http://x"
 
 

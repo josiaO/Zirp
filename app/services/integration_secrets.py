@@ -31,8 +31,6 @@ KINDS: dict[str, str] = {
     "clickpesa_api_key": "payment",
     "clickpesa_checksum_key": "payment",
     "mobile_money_webhook_secret": "payment",
-    "flutterwave_secret_key": "payment",
-    "flutterwave_secret_hash": "payment",
     "alerts_resend_api_key": "alerts",
     "alerts_smtp_password": "alerts",
     "alerts_sms_custom_token": "alerts",

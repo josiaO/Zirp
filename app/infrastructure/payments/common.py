@@ -75,16 +75,8 @@ def normalize_msisdn(raw: str, *, default_country: str = "255") -> str:
 
 
 def msisdn_digits(e164: str) -> str:
-    """'+255712345678' -> '255712345678' (ClickPesa/Flutterwave wire format)."""
+    """'+255712345678' -> '255712345678' (ClickPesa wire format)."""
     return e164.lstrip("+")
-
-
-def msisdn_local(e164: str, *, country: str = "255") -> str:
-    """'+255712345678' -> '0712345678' when the number is in *country*."""
-    digits = msisdn_digits(e164)
-    if digits.startswith(country):
-        return "0" + digits[len(country):]
-    return digits
 
 
 def mask_msisdn(value: str) -> str:

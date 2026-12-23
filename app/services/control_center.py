@@ -345,9 +345,6 @@ RETIRED: frozenset[str] = frozenset({
     "virtual_loop_enabled", "alpr_capture_far_fallback_seconds", "alpr_detect_roi",
     # Each camera has its own smallest plate, in its calibration.
     "alpr_min_capture_plate_width_px", "recognition_pipeline",
-    # ClickPesa is the only mobile-money provider.
-    "flutterwave_secret_key", "flutterwave_secret_hash", "flutterwave_base_url", "flutterwave_allow_live_keys",
-    "flutterwave_customer_email", "flutterwave_default_network",
 })
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")

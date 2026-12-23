@@ -104,7 +104,7 @@ def test_barriers_and_photo_deletion_ask_first(site):  # noqa: F811
 @pytest.mark.parametrize("changes", [
     {"alerts_smtp_port": 70000}, {"detect_fps": "many"}, {"alerts_smtp_port": 2.5}, {"db_sslmode": "maybe"},
     {"gemini_base_url": "file:///etc"}, {"alerts_sms_custom_body": "not json"}, {"alerts_smtp_host": "a\nb"},
-    {"database_url": "sqlite://"}, {"clickpesa_api_key": "x"}, {"flutterwave_secret_key": "x"}, {"nonsense": 1},
+    {"database_url": "sqlite://"}, {"clickpesa_api_key": "x"}, {"nonsense": 1},
     {"recognition_medium_confidence": 0.99, "recognition_high_confidence": 0.5},
     {"alerts_smtp_host": "ok.example.com", "alerts_smtp_port": 0},
 ])

@@ -292,7 +292,7 @@ class Settings(BaseSettings):
     mobile_money_webhook_secret: str = ""
     # --- External payment providers (Phase 2 §8) -------------------------
     # Which provider backs the public "pay by phone" flow. simulated keeps the
-    # legacy instant path; flutterwave / clickpesa create PENDING intents that
+    # legacy instant path; clickpesa creates PENDING intents that
     # only become SUCCEEDED after server-side verification.
     payments_mobile_provider: str = "simulated"
     # Browser-triggered fake payments are for explicit development only. A real
@@ -305,12 +305,6 @@ class Settings(BaseSettings):
     payments_reconcile_seconds: float = 60.0
     payments_intent_expiry_minutes: int = 30
     payments_http_timeout_seconds: float = 8.0
-    flutterwave_secret_key: str = ""          # FLWSECK_TEST-... by default
-    flutterwave_secret_hash: str = ""         # webhook verif-hash / signature secret
-    flutterwave_base_url: str = "https://api.flutterwave.com/v3"
-    flutterwave_allow_live_keys: bool = False
-    flutterwave_customer_email: str = "payments@smartpark.local"
-    flutterwave_default_network: str = ""     # Airtel | Tigo | Halopesa | Vodafone | ""
     clickpesa_client_id: str = ""
     clickpesa_api_key: str = ""
     clickpesa_checksum_key: str = ""

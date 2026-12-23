@@ -92,11 +92,11 @@ async def mobile_money_webhook(request: Request, db: Session = Depends(get_db)):
     # This compatibility endpoint cannot prove a provider transaction because
     # the old adapter has no server-side status API.  Accepting its session_id
     # and amount would let a signed-but-unbound callback credit any visit.
-    # Real deployments must use /api/webhooks/{flutterwave|clickpesa}, which
+    # Real deployments must use /api/webhooks/clickpesa, which
     # binds the callback to a pending intent and queries the provider.
     raise HTTPException(
         status_code=410,
-        detail="Legacy mobile-money callbacks are disabled; configure Flutterwave or ClickPesa and use the external payment-intent flow.",
+        detail="Legacy mobile-money callbacks are disabled; configure ClickPesa and use the external payment-intent flow.",
     )
 
 

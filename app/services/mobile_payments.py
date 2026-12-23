@@ -1,4 +1,4 @@
-"""External mobile-money payment orchestration (Flutterwave, ClickPesa).
+"""External mobile-money payment orchestration (ClickPesa).
 
 Flow (never trust the browser or the webhook body for money):
 
@@ -352,10 +352,7 @@ def _is_subscription(intent: PaymentIntent) -> bool:
 
 
 def _verification_ref(intent: PaymentIntent) -> str:
-    extra = intent.extra or {}
-    if intent.provider_id == "flutterwave" and extra.get("provider_transaction_id"):
-        return str(extra["provider_transaction_id"])
-    return str(extra.get("tx_ref") or intent.idempotency_key)
+    return str((intent.extra or {}).get("tx_ref") or intent.idempotency_key)
 
 
 def _check_match(intent: PaymentIntent, result: dict[str, Any]) -> str:

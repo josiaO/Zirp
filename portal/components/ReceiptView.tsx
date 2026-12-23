@@ -13,7 +13,7 @@ import { money, normaliseTzPhone, prettyPhone, when } from "@/lib/format";
 
 type Flow = "idle" | "sending" | "waiting" | "success" | "failed" | "expired" | "mismatch";
 
-// ids are the backend network codes (Flutterwave needs them; ClickPesa ignores them).
+// ids are sent with the payment request; ClickPesa finds the network from the number itself.
 const NETWORKS = [
   { id: "vodacom", label: "M-Pesa", sub: "Vodacom", mark: "M", tone: "bg-red-600" },
   { id: "tigo", label: "Mixx by Yas", sub: "Yas", mark: "Y", tone: "bg-sky-600" },
