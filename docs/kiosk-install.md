@@ -1,8 +1,9 @@
 # Installing a cash kiosk
 
 How to put the Zirp Kiosk app on an Android kiosk board, connect it to the
-Zirp PC over the network, and take a first test payment. No code or QR has to
-be copied: the kiosk asks to join, and you approve it on the Zirp PC.
+Zirp PC over the network, lock it, and take a first test payment. Everything
+is done on screens: nothing has to be typed in a command window. The kiosk asks
+to join, and you approve it on the Zirp PC.
 
 The kiosk only ever talks to the Zirp Site Service on the PC (`/kiosk/v1`).
 It never connects to the database or to ClickPesa, and holds no keys for them.
@@ -12,62 +13,67 @@ It never connects to the database or to ClickPesa, and holds no keys for them.
 - The kiosk board or tablet (Android 7.1 or later). A note reader, receipt
   printer and QR scanner are optional: setup lets you choose what this kiosk
   has (a camera can scan tickets).
-- The kiosk and the Zirp PC on the **same network**: cable, switch or Wi-Fi,
-  distance does not matter. The kiosk must be able to reach the PC's address.
-- The app file `app-debug.apk` (or a signed release APK) on a USB stick or
-  on a laptop with `adb`.
-- On the Zirp PC: Zirp **1.0.0-rc19 or later** (rc18 pairs kiosks but has no help calls; older versions cannot pair
-  kiosks; the kiosk then says so), and the desktop app signed in as someone
-  allowed to manage users (Admin).
+- The kiosk and the Zirp PC on the **same site network**: cable, switch or
+  Wi-Fi. No internet is needed.
+- A USB stick with the app file, `Zirp-Kiosk-<version>.apk`, from the Zirp
+  release page. (`app-debug.apk` is a developers' test build. Do not use it on
+  a site: Android never lets it update to the real app.)
+- On the Zirp PC: the same Zirp version as the kiosk app or newer, and the
+  desktop app signed in as someone allowed to manage users (Admin).
+- To lock the kiosk (step 6): a USB cable from the kiosk to a Windows PC.
 
-## 1. On the Zirp PC: check it can be reached
+## 1. On the Zirp PC: show the setup code
 
-1. Open the desktop app → **Users**. Under **Kiosk devices** a line says
-   *type this PC's address (…)*. Write that address down, for example
-   `192.168.1.10`.
-2. The Zirp Site Service must be running (the desktop app works).
-3. The firewall rule **Zirp Site API** (made by the installer) lets in devices
-   on the same subnet as the PC. If the kiosk is on a **different subnet**
-   (its address starts differently, for example `192.168.10.x` while the PC is
-   `192.168.1.x`), allow it once, in PowerShell as administrator:
+1. Open the desktop app → **Users & Roles**. Under **Kiosk devices** press
+   **Show setup code…**. Leave it open, or press **Save as a picture…** and
+   take a photo of it with your phone.
+2. Only if the kiosk is on **another network** than the PC (its address starts
+   differently, for example `10.20.30.x` while the PC is `10.20.10.x`): on the
+   Site Server, press **Allow another network…** next to it, type the kiosk's
+   address and press **Allow**. Windows asks for an administrator. Only private
+   networks are accepted, and the choice survives Zirp updates.
 
-   ```powershell
-   New-NetFirewallRule -DisplayName "Zirp Site API from kiosks" -Direction Inbound -Protocol TCP -LocalPort 8760 -RemoteAddress 192.168.10.0/24 -Action Allow -Profile Any
-   ```
+To check the network from the kiosk's side, open `http://<PC address>:8760/health`
+in a browser there: it must answer. (Not from another network when the secure
+kiosk port is on: then only that port is open.)
 
-   (Use the kiosk's own subnet.) Test from any phone or laptop on the
-   kiosk's network: `http://<PC address>:8760/health` must open.
+## 2. On the kiosk: install the app from the USB stick
 
-## 2. On the kiosk: install the app
+1. Plug the USB stick into the kiosk and open Android's file manager
+   (*Files*, *Explorer* or *File Manager*).
+2. Tap `Zirp-Kiosk-<version>.apk`. When Android asks, allow the file manager to
+   install apps ("unknown sources"), go back, and tap the file again.
+3. Press **Install**, then **Open**. On a new kiosk, setup opens by itself.
+   Later, open it by **long-pressing the top bar**; it asks for the setup PIN.
 
-Either way works:
-
-- **With a USB stick:** copy the APK, open it in the board's file manager,
-  allow "install from unknown sources" when asked, and install.
-- **With a laptop and adb** (USB cable to the board's OTG/debug port, or
-  `adb connect <board address>:5555`):
-
-  ```sh
-  adb install -r app-debug.apk
-  ```
-
-  If it says the signatures do not match (an older build signed differently),
-  remove the old one first: `adb uninstall com.zirp.kiosk`.
-
-Open **Zirp Kiosk**. On a new install, setup opens by itself.
-Later, open it by **long-pressing the top bar**; it asks for the setup PIN.
+**To update** a kiosk, first *Leave kiosk lock until restart* in setup if it is
+locked, then install the newer file the same way. Settings, pairing and the
+cash journal stay. If Android says *App not installed* or *signatures do not
+match*, the kiosk has the old test build: see
+[Kiosks that still have the test build](#kiosks-that-still-have-the-test-build).
 
 ## 3. Connect the kiosk (pairing)
 
-1. In **1. Connect to the Zirp PC**, type the PC's address (just
-   `192.168.1.10`; the port 8760 is added for you) and a name such as
-   `Exit kiosk`. Press **Connect**.
-2. The kiosk shows a large **4-digit number** and waits.
-3. On the Zirp PC, **Users → Kiosk devices**: the kiosk appears under
-   *Kiosks waiting for approval* within a few seconds. Check that the number
-   matches the kiosk screen, select it and press **Approve**.
+1. In **1. Connect to the Zirp PC** press **Scan the code on the Zirp PC** and
+   hold the code, or the phone photo of it, in front of the kiosk:
+   - a kiosk with a camera shows the picture: allow the camera once;
+   - a scanner that types reads it straight into the address field;
+   - for the payment kiosk's own USB scanner, first press **Use this kiosk's
+     hardware** further down in setup, then scan.
+
+   Without a camera or scanner, type the PC's address instead; the code window
+   on the PC shows it. The port is added for you.
+2. Type a name such as `Exit kiosk` and press **Connect**. (With a name already
+   there, the kiosk connects as soon as it has read the code.)
+3. The kiosk shows a large **4-digit number** and waits. On the Zirp PC it
+   appears under *Kiosks waiting for approval* within a few seconds. Check that
+   the number is the same on both screens, select it and press **Approve**.
 4. The kiosk says *Connected as "Exit kiosk"*. Its key is now saved on the
    kiosk (encrypted); nobody had to see or type it.
+
+The code holds the PC's address and, when the secure kiosk port is on, the
+fingerprint of its certificate, so the kiosk refuses any other computer. It is
+not a password.
 
 If nobody approves within 15 minutes, or you press **Reject**, the kiosk
 says so; press **Connect** again. If the kiosk cannot reach the PC, it says
@@ -110,7 +116,7 @@ The sections below are for other hardware, or to change one setting.
 | Choice | Port field |
 | --- | --- |
 | No printer | — (the receipt is shown on screen) |
-| To a file | — (testing; `adb shell run-as com.zirp.kiosk cat files/printed-receipts.txt`) |
+| To a file | — (for testing: nothing is printed) |
 | Serial | A `/dev/ttyS…` board port, or `usb:VVVV:PPPP` for a USB-serial cable; set the baud (usually `9600`) |
 | USB printer | Blank to find it, or `VVVV:PPPP`. Works with USB printer-class printers, printers with their own USB interface, and printers behind a USB-serial chip (CH34x, CP21xx, PL2303): for those, set the baud too (usually `9600`, some `115200`) |
 | Network printer | Its address, e.g. `192.168.1.50` (port 9100 is added) |
@@ -141,7 +147,8 @@ as USB it shows in **List USB devices**; if it is RS-232 it is a board port
 with their interfaces, input devices, the board's serial ports, root and
 kiosk-lock state. Its *Keyboard test* and *Direct test* show what the scanner
 sends when you scan, and which choice to make. The report is saved on the
-kiosk: `adb pull /sdcard/Android/data/com.zirp.kiosk/files/hardware-check.txt`.
+kiosk as `Android/data/com.zirp.kiosk/files/hardware-check.txt`; copy it to a
+USB stick with the file manager.
 
 When you do not know where a device is plugged in, let the kiosk find it:
 
@@ -243,7 +250,7 @@ reads it out. Anyone who can see alerts, confirm exits or handle cash
 exceptions gets the bar.
 
 The camera and microphone need Android's permission. A kiosk that is
-device owner (see *Kiosk lock* below) grants them itself; otherwise setup
+locked (step 6) grants them itself; otherwise setup
 asks once.
 
 ## App icon
@@ -265,11 +272,14 @@ the launcher. The icon and a logo for stickers and documents are in
 
 | What you see | What to do |
 | --- | --- |
-| *Cannot reach the Zirp PC* during Connect | Check the kiosk's network, the address, that the Site Service runs, and the firewall (step 1.3) |
+| *Cannot reach the Zirp PC* during Connect | Check the kiosk's network, the address, that the Site Service runs, and *Allow another network* (step 1.2) |
 | The kiosk never appears under *waiting for approval* | Same as above: its request is not arriving. Open `http://<PC address>:8760/health` from the kiosk's network |
 | *Too many kiosks are waiting* | Approve or reject the waiting ones on the PC |
+| *This code is from a newer Zirp* | Update the kiosk app |
+| *The PC … is not the one this code came from* | The certificate changed, or it is another computer. Show the setup code again and scan it |
+| The kiosk cannot connect after the secure kiosk port was switched on | On the Site Server: Kiosk devices → *Allow another network…* → *Open the secure kiosk port*, then scan the code again |
 | Main screen says *Not configured* | Long-press the top bar and Connect |
-| Notes are rejected or the reader is not found | Validator port and key; see the log with `adb logcat -s ZirpKiosk` |
+| Notes are rejected or the reader is not found | Validator port and key; *Hardware check* in setup shows what answers |
 | *Receipt not printed* | Printer type, port and baud (Test print in setup shows the reason); the driver can ask the attendant to reprint |
 | Test print says *no USB printer found* | The printer is off, or not on a USB host port: it must appear in **List USB devices**. If it does, type its `VVVV:PPPP` in the port field |
 | Test print says *waiting for permission* | Press OK on Android's dialog (tick *Use by default*) and press Test print again. No dialog: leave the kiosk lock in setup first, then try again |
@@ -283,7 +293,50 @@ the launcher. The icon and a logo for stickers and documents are in
 | A kiosk is lost or replaced | Users → Kiosk devices → select it → **Revoke**. It is signed out at once |
 | A kiosk is gone for good, or was a test | Users → Kiosk devices → select it → **Delete**. It is signed out and leaves the list. Cash it took stays in the reports. A kiosk with a payment still open cannot be deleted: resolve it under Kiosk exceptions first |
 
-**Kiosk lock** (only on a freshly reset board with no accounts): make the
-app device owner once so it pins itself on screen and starts on boot:
-`adb shell dpm set-device-owner com.zirp.kiosk/.system.KioskAdminReceiver`.
-Setup has *Leave kiosk lock until restart* for maintenance.
+## 6. Lock the kiosk
+
+A locked kiosk shows only Zirp Kiosk: no Home button, no other apps, and it
+starts by itself after a power cut. While a kiosk is **not** locked, a yellow
+line at the bottom of its screen and a box at the top of setup say so. It works,
+but never leave it alone in public like that.
+
+Do this once per kiosk, best before anything else is added to the board:
+
+1. On a Windows PC with Zirp, open **Start menu → Zirp → Lock a payment kiosk**.
+   (For a laptop without Zirp, copy `Zirp-KioskLock.cmd` and
+   `Zirp-KioskLock.ps1` from `C:\Program Files\Zirp\bin` and double-click the
+   first.)
+2. Follow it. The first time it needs Google's free *Platform-Tools* and opens
+   their page for you. It then says how to switch on USB debugging on the kiosk,
+   checks that the kiosk is ready, asks once, and locks it.
+3. Let it switch USB debugging off again at the end.
+
+It changes nothing on a kiosk that is not ready, and says why:
+
+| It says | What to do |
+| --- | --- |
+| *has not allowed this computer yet* | Press OK on the kiosk's own question, start again |
+| *account(s) on it* | Android Settings → Accounts: remove them, also Google |
+| *a test build of the app* | See the next section |
+| *already managed by another app* | Only a factory reset of the board frees it |
+
+**Without a USB cable for now:** in setup switch on **Home button comes back to
+the kiosk** and choose *Zirp Kiosk*, *Always*. It keeps honest drivers in the
+app and starts it after a power cut, but it is not a lock.
+
+**For maintenance:** setup → *Leave kiosk lock until restart*. **For good**
+(before uninstalling, or another job for the board): setup → *Remove the kiosk
+lock for good…*.
+
+### Kiosks that still have the test build
+
+Kiosks installed before with `app-debug.apk` must change once to the released
+app. Android removes the app's data with it, so do it when no driver is paying
+and nothing is waiting under *Kiosk exceptions*:
+
+1. Write down the choices in setup (ports, channels, printer).
+2. A kiosk that is locked: the test build has no button to remove the lock if
+   it is older than this guide. Install the newest test build over it first, or
+   reset the board to factory settings.
+3. Uninstall *Zirp Kiosk*, install the released file, and connect it again
+   (steps 2 to 4). On the Zirp PC, **Revoke** the kiosk's old entry.

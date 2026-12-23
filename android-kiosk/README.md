@@ -114,11 +114,14 @@ mark and `branding/` by `tools/make_icons.py` (from `app/assets/zirp-logo.png`).
 
 Step by step, for whoever installs it: [`docs/kiosk-install.md`](../docs/kiosk-install.md).
 
-In short: on the kiosk, setup → type the Zirp PC's address and a name →
-*Connect*; on the PC, desktop app → Users → Kiosk devices → the kiosk is
+In short: on the PC, desktop app → Users → Kiosk devices → *Show setup code…*;
+on the kiosk, setup → *Scan the code on the Zirp PC* (or type its address), a
+name, *Connect*; on the PC, desktop app → Users → Kiosk devices → the kiosk is
 under *Kiosks waiting for approval* → check the 4-digit number matches →
 *Approve*. The kiosk collects its device id and credential by itself
-(`/kiosk/v1/pairing`, `app/services/kiosk_pairing.py`). Nothing is copied.
+(`/kiosk/v1/pairing`, `app/services/kiosk_pairing.py`). The code
+(`setup_code` in `app/services/kiosk_enrolment.py`, read by `SetupCode.kt`)
+holds addresses and the certificate pin, no secret.
 *Enrol kiosk…* on the PC still gives a device id and credential for the
 kiosk's *Advanced* fields, for when pairing is not possible.
 
@@ -130,9 +133,11 @@ It keeps its plain port for the desktop app and gates and adds a TLS port for
 kiosks, with a self-signed certificate created once under
 `%ProgramData%\SmartParkEdge\kiosk-tls` (or your own pair via
 `SMARTPARK_KIOSK_TLS_CERT` / `SMARTPARK_KIOSK_TLS_KEY`). Kiosks trust only that
-certificate's key (the pin, which the kiosk receives when it is approved), so keep the key file: a new
-key means re-enrolling the kiosks. Open the port in the Windows firewall for
-the kiosk subnet.
+certificate's key (the pin, which the kiosk reads from the setup code or receives when it is approved), so keep the key file: a new
+key means re-enrolling the kiosks. Then open the port:
+Kiosk devices → *Allow another network…* → *Open the secure kiosk port*, or
+`zirpctl kiosk-network apply -TlsPort 8761` as administrator. Kiosks on other
+networks then reach only this port.
 
 ## Bring up the kiosk board
 
@@ -190,14 +195,19 @@ adb shell getevent -l                                           # scan a QR: key
 adb pull /sdcard/Android/data/com.zirp.kiosk/files/hardware-check.txt
 ```
 
-**Kiosk lock.** On a freshly reset board with no accounts, make the app device
-owner once; it then pins itself with lock task and starts on boot:
+**Kiosk lock.** `packaging/installer/bin/Zirp-KioskLock.cmd` (Start menu →
+Zirp → Lock a payment kiosk) makes the app device owner step by step; the app
+then locks itself with lock task and starts on boot. It refuses a debug build,
+because a device owner cannot be uninstalled and a debug build cannot update to
+the release one. On an emulator, for a debug build:
 
 ```sh
 adb shell dpm set-device-owner com.zirp.kiosk/.system.KioskAdminReceiver
 ```
 
-Setup has *Leave kiosk lock until restart* for bench work.
+While the app is not device owner it says so on the start screen and in setup
+(`KioskLock.kt`). Setup has *Leave kiosk lock until restart* for bench work and
+*Remove the kiosk lock for good…*.
 
 ## Release signing
 
