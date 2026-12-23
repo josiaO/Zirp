@@ -400,6 +400,7 @@ class Settings(BaseSettings):
     alerts_africastalking_sender_id: str = ""
     alerts_africastalking_base_url: str = "https://api.africastalking.com/version1/messaging"
     alerts_webhook_secret: str = ""
+    alerts_lan_addresses: str = ""            # LAN hosts alerts may be sent to (app/services/outbound.py)
     site_timezone: str = "Africa/Dar_es_Salaam"
     site_locale: str = "en"
     site_language: str = "en"

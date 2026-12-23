@@ -133,6 +133,8 @@ FIELDS: dict[str, Field] = {field.name: field for field in (
     *_fields("webhook",
         _f("alerts_webhook_secret", "Signing key", "Your system checks the X-Zirp-Signature header with it", scope="server", live=True)),
     *_fields("delivery",
+        _f("alerts_lan_addresses", "Devices on this network", "Names or numbers separated by commas; empty: internet only",
+           caution="Zirp will send requests to these devices on your own network."),
         _f("alerts_http_timeout_seconds", "Give up on one attempt after (seconds)", low=1, high=60),
         _f("alerts_max_attempts", "Attempts before giving up", low=1, high=50),
         _f("alerts_poll_seconds", "Check for waiting alerts every (seconds)", low=1, high=300),
@@ -325,6 +327,15 @@ RETIRED: frozenset[str] = frozenset({
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _URLS = {"alerts_africastalking_base_url", "alerts_sms_custom_url", "gemini_base_url", "hvx_host_url", "mediamtx_browser_base_url"}
+# A saved key is sent to its address, so a new address needs the key typed again:
+# otherwise anybody who may change settings could have the key sent to themselves.
+_KEY_OF_ADDRESS = {
+    "alerts_smtp_host": "alerts_smtp_password",
+    "alerts_sms_custom_url": "alerts_sms_custom_token",
+    "alerts_africastalking_base_url": "alerts_africastalking_api_key",
+    "gemini_base_url": "gemini_api_key",
+}
+_GUARDED = ("alerts_sms_custom_url", "alerts_africastalking_base_url", "gemini_base_url")
 _lock = threading.Lock()
 _install: dict[str, Any] = {}      # zirp.env / built-in value of every setting this process replaced
 
@@ -399,10 +410,31 @@ def _together(values: dict[str, Any]) -> None:
     if float(values["recognition_medium_confidence"]) > float(values["recognition_high_confidence"]):
         raise ValueError("Medium confidence can't be higher than high confidence.")
     if values["alerts_sms_provider"] == "custom" and str(values["alerts_sms_custom_url"] or "").startswith("http://"):
-        from urllib.parse import urlsplit
-
-        if values["alerts_sms_custom_token"] and urlsplit(values["alerts_sms_custom_url"]).hostname not in {"localhost", "127.0.0.1"}:
+        if values["alerts_sms_custom_token"]:
             raise ValueError("The custom SMS address must start with https:// when a key is sent with it.")
+
+
+def _addresses(wanted: dict[str, Any], changes: dict[str, Any], before: dict[str, Any], after: dict[str, Any]) -> None:
+    from app.services import outbound
+
+    for name, key in _KEY_OF_ADDRESS.items():
+        value = wanted.get(name)
+        if not value or value == default_of(name) or outbound.same_host(value, before[name]):
+            continue
+        if before[key] and after[key] and not str(changes.get(key) or "").strip():
+            raise ValueError(f"{FIELDS[name].label}: type the {FIELDS[key].label} again too. It would be sent to the new address.")
+    for host in str(wanted.get("alerts_lan_addresses") or "").replace(";", ",").split(","):
+        if host.strip() and not re.fullmatch(r"[A-Za-z0-9._:\[\]-]+", host.strip()):
+            raise ValueError("Devices on this network: write only names or numbers, separated by commas.")
+    if wanted.get("gemini_base_url") and not wanted["gemini_base_url"].startswith("https://"):
+        raise ValueError("Gemini address: must start with https:// because the key is sent with every question.")
+    for name in _GUARDED:
+        if wanted.get(name):
+            try:
+                with outbound.lan_also(after["alerts_lan_addresses"]):
+                    outbound.check_when_saving(wanted[name])
+            except outbound.OutboundRefused as exc:
+                raise ValueError(f"{FIELDS[name].label}: {exc}") from exc
 
 
 def _video_rules(switches: dict[str, Any]) -> None:
@@ -525,6 +557,7 @@ def save(db, changes: dict[str, Any], *, confirmed: bool = False, env_path=None)
     if not wanted:
         return []
     _together(after)
+    _addresses(wanted, changes, before, after)
     if any(FIELDS[n].scope == "flags" for n in wanted):
         _video_rules(after)
     cautions = [f"{FIELDS[n].label}: {FIELDS[n].caution}" for n in wanted if FIELDS[n].caution and after[n] != before[n]

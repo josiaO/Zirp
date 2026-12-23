@@ -137,13 +137,13 @@ def test_custom_sms_fills_the_message_without_changing_its_shape():
 
 
 def test_custom_sms_is_sent_and_a_refusal_is_reported(monkeypatch):
-    import httpx
+    from app.services import outbound
 
     sent = {}
     monkeypatch.setattr(settings, "alerts_sms_provider", "custom")
     monkeypatch.setattr(settings, "alerts_sms_custom_url", "https://sms.example.com/send")
     monkeypatch.setattr(settings, "alerts_sms_custom_token", "Bearer abc")
-    monkeypatch.setattr(httpx, "post", lambda url, **kw: sent.update(url=url, **kw) or SimpleNamespace(status_code=sent["code"], text="no credit"))
+    monkeypatch.setattr(outbound, "post", lambda url, **kw: sent.update(url=url, **kw) or SimpleNamespace(status_code=sent["code"], text="no credit"))
     sent["code"] = 202
     assert alerts.send_test("sms", "+255700000000")["ok"]
     assert sent["headers"]["Authorization"] == "Bearer abc" and json.dumps(sent["json"])

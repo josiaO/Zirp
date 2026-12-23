@@ -75,6 +75,47 @@ def _collect_qt_garbage_on_main_thread():
         gc.collect()
 
 
+_LIVE_PORTS = {8760, 8765}      # the Site Service and the camera host, which can move barriers
+
+
+@pytest.fixture(autouse=True)
+def _never_the_live_services(monkeypatch):
+    """No test connects to a Zirp that is really running on this PC.
+
+    A development PC can also be a site PC. A test once sent a request to the
+    real camera host on 127.0.0.1:8765; it was refused there, but a test must
+    never depend on that. Covers plain sockets and Windows' asyncio.
+    """
+    import asyncio
+    import socket
+
+    def refuse(address):
+        if isinstance(address, tuple) and len(address) >= 2 and address[1] in _LIVE_PORTS:
+            raise ConnectionRefusedError(f"tests may not connect to a live Zirp service ({address[0]}:{address[1]})")
+
+    class GuardedSocket(socket.socket):
+        def connect(self, address):
+            refuse(address)
+            return super().connect(address)
+
+        def connect_ex(self, address):
+            refuse(address)
+            return super().connect_ex(address)
+
+    monkeypatch.setattr(socket, "socket", GuardedSocket)
+    loops = [asyncio.selector_events.BaseSelectorEventLoop]
+    if hasattr(asyncio, "proactor_events"):
+        loops.append(asyncio.proactor_events.BaseProactorEventLoop)
+    for loop in loops:
+        original = loop.sock_connect
+
+        async def sock_connect(self, sock, address, _original=original):
+            refuse(address)
+            return await _original(self, sock, address)
+
+        monkeypatch.setattr(loop, "sock_connect", sock_connect)
+
+
 @pytest.fixture(autouse=True)
 def _secrets_never_touch_the_site():
     r"""Keep test credentials out of the real secret store.

@@ -88,12 +88,17 @@ def save_alert_settings(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         if flag in payload:
             current[flag] = bool(payload[flag])
     if "recipients" in payload:
+        from app.services import outbound
+
+        known = {r.get("to") for r in current["recipients"] if r.get("channel") == "webhook"}
         seen: set[tuple[str, str]] = set()
         recipients = []
         for item in payload.get("recipients") or []:
             rec = normalize_recipient(item if isinstance(item, dict) else {})
             if (rec["channel"], rec["to"]) not in seen:
                 seen.add((rec["channel"], rec["to"]))
+                if rec["channel"] == "webhook" and rec["to"] not in known:
+                    outbound.check_when_saving(rec["to"])
                 recipients.append(rec)
         current["recipients"] = recipients
     if "boom_inputs" in payload:
@@ -312,9 +317,17 @@ def custom_sms_body(template: str, to: str, text: str, sender: str) -> Any:
     return fill(shape)
 
 
-def _send_custom_sms(to: str, text: str) -> str:
-    import httpx
+def _post(url: str, **request: Any):
+    """POST to an address from the settings; every failure in words for the screen."""
+    from app.services import outbound
 
+    try:
+        return outbound.post(url, timeout=float(settings.alerts_http_timeout_seconds or 8.0), **request)
+    except (outbound.OutboundRefused, outbound.OutboundFailed) as exc:
+        raise AlertSendError(str(exc)) from exc
+
+
+def _send_custom_sms(to: str, text: str) -> str:
     url = (settings.alerts_sms_custom_url or "").strip()
     if not url:
         raise AlertSendError("SMS provider not configured (Settings, Integrations, SMS)")
@@ -322,14 +335,14 @@ def _send_custom_sms(to: str, text: str) -> str:
     if (settings.alerts_sms_custom_token or "").strip():
         headers["Authorization"] = settings.alerts_sms_custom_token.strip()
     body = custom_sms_body(settings.alerts_sms_custom_body, to, text, settings.alerts_africastalking_sender_id or "")
-    response = httpx.post(url, json=body, headers=headers, timeout=float(settings.alerts_http_timeout_seconds or 8.0))
+    response = _post(url, json=body, headers=headers)
     if response.status_code >= 300:             # a redirect did not deliver anything either
         raise AlertSendError(f"SMS HTTP {response.status_code}: {response.text[:200]}")
     return f"accepted ({response.status_code})"
 
 
 def send_sms(to: str, text: str) -> str:
-    import httpx
+    from urllib.parse import urlencode
 
     if str(settings.alerts_sms_provider or "").lower() == "custom":
         return _send_custom_sms(to, text)
@@ -340,13 +353,12 @@ def send_sms(to: str, text: str) -> str:
     data = {"username": username, "to": to, "message": text}
     if settings.alerts_africastalking_sender_id:
         data["from"] = settings.alerts_africastalking_sender_id
-    response = httpx.post(
+    response = _post(
         settings.alerts_africastalking_base_url,
-        data=data,
-        headers={"apiKey": api_key, "Accept": "application/json"},
-        timeout=float(settings.alerts_http_timeout_seconds or 8.0),
+        content=urlencode(data).encode("ascii"),
+        headers={"apiKey": api_key, "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
     )
-    if response.status_code >= 400:
+    if response.status_code >= 300:
         raise AlertSendError(f"SMS HTTP {response.status_code}: {response.text[:200]}")
     try:
         recipients = (response.json().get("SMSMessageData") or {}).get("Recipients") or []
@@ -370,14 +382,14 @@ def send_email(to: str, subject: str, text: str, photo: bytes = b"", *, referenc
 
 
 def send_webhook(url: str, payload: dict[str, Any]) -> str:
-    import httpx
-
     body = json.dumps(payload, default=str, separators=(",", ":")).encode("utf-8")
     headers = {"Content-Type": "application/json", "User-Agent": "Zirp-Alerts/1"}
     secret = (settings.alerts_webhook_secret or "").strip()
     if secret:
         headers["X-Zirp-Signature"] = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    response = httpx.post(url, content=body, headers=headers, timeout=float(settings.alerts_http_timeout_seconds or 8.0))
+    response = _post(url, content=body, headers=headers)
+    if 300 <= response.status_code < 400:
+        raise AlertSendError(f"Webhook HTTP {response.status_code}: the address redirects. Enter the final address.")
     if response.status_code >= 400:
         raise AlertSendError(f"Webhook HTTP {response.status_code}")
     return str(response.status_code)

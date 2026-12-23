@@ -41,6 +41,8 @@ HELP: dict[str, str] = {
     # ------------------------------------------------- webhook, delivery --
     "alerts_webhook_secret": "A long random text that you also put in the system receiving the alerts. Zirp signs every message with it, so "
         "your system can refuse fakes. Empty: messages are not signed.",
+    "alerts_lan_addresses": "Zirp sends alerts and custom SMS only to the internet. If the receiving system is a device on your own network, write its "
+        "name or number here, separated by commas. Zirp never sends to its own computer.",
     "alerts_http_timeout_seconds": "How long Zirp waits for the SMS, e-mail or webhook service to answer once. Raise it on a slow internet "
         "connection. E-mail gets twice this time.",
     "alerts_max_attempts": "A message that fails is tried again after 15 seconds, then 30, and so on up to every hour. After this many tries "

@@ -158,6 +158,14 @@ finds no keys: mobile money and alerts stop until the keys are typed in again
 under Settings. Parking, cash and the barriers are not affected. Upgrading again
 moves the re-typed keys back to the secret store.
 
+## Alerts to a system on your own network
+
+Webhook alerts and custom SMS go to the internet only. An address on this
+computer is always refused, and one on the local network is refused until its
+name or number is listed under **Settings → Integrations → Delivery → Devices on
+this network**. A site that already sent alerts to a LAN system must add it there
+after upgrading; until then those alerts fail with a message that says so.
+
 ## Recovering by hand
 
 ```powershell

@@ -26,6 +26,7 @@ from app.models import User
 from app.security import require
 
 MOBILE_PROVIDERS = ("simulated", "clickpesa")
+DEFAULT_CLICKPESA_URL = "https://api.clickpesa.com/third-parties"
 
 
 class PaymentSettingsUpdate(BaseModel):
@@ -209,13 +210,17 @@ def save_payment_settings(data: dict[str, Any], *, env_path=None, db: Session | 
             updates[key] = _clean(key, data[key])
     base_url = updates.get("clickpesa_base_url")
     if base_url:
-        from app.infrastructure.payments.clickpesa import is_mock_host
+        from app.services.outbound import clickpesa_address_problem, same_host
 
-        if not base_url.startswith(("http://", "https://")):
-            raise ValueError("ClickPesa address must start with https://")
-        # The API key travels with every request: plain http only to a local test server.
-        if base_url.startswith("http://") and not is_mock_host(base_url):
-            raise ValueError("ClickPesa address must start with https:// (http:// is only for a local test server).")
+        problem = clickpesa_address_problem(base_url)
+        if problem or not base_url.startswith(("http://", "https://")):
+            raise ValueError(problem or "ClickPesa address must start with https://")
+        # The API key travels to this address: a new one needs the key typed again,
+        # or anybody who may change settings could have it sent to themselves.
+        moved = not same_host(base_url, settings.clickpesa_base_url or DEFAULT_CLICKPESA_URL)
+        if moved and not same_host(base_url, DEFAULT_CLICKPESA_URL) and (settings.clickpesa_api_key or "").strip() \
+                and not str(data.get("clickpesa_api_key") or "").strip():
+            raise ValueError("Type the API key again too: it would be sent to the new ClickPesa address.")
     # Secrets: empty means "keep what is stored".
     for key in ("clickpesa_api_key", "clickpesa_checksum_key"):
         value = data.get(key)
