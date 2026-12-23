@@ -115,6 +115,8 @@ def public_route_category(path: str, method: str | None = None) -> str | None:
         return "payment-status"
     if path in PUBLIC_PROVIDER_WEBHOOKS and (not verb or verb == "POST"):
         return "provider-webhook"
+    if len(parts) == 4 and parts[:3] == ["api", "public", "reach"] and (not verb or verb in {"GET", "HEAD"}):
+        return "reach-check"
     # Subscriptions: applying, the applicant's status page, and the account
     # payment page. Every lookup takes a secret token from a link, never a plate.
     if path == "/api/public/subscription-plans" and (not verb or verb in {"GET", "HEAD"}):
@@ -266,6 +268,7 @@ def describe() -> dict:
             "GET /p/{token}/qr.png",
             "POST /api/public/payment-intents",
             "GET /api/public/payment-status/{token}",
+            "GET /api/public/reach/{question}",
             "GET /api/public/subscription-plans",
             "POST /api/public/subscription-applications",
             "GET /api/public/subscription-applications/{token}",
@@ -292,6 +295,7 @@ PUBLIC_RATE_LIMITS: dict[str, tuple[int, float]] = {
     "provider-webhook": (120, 60.0),
     "payment-status": (120, 60.0),
     "alert-photo": (30, 60.0),
+    "reach-check": (20, 60.0),
 }
 DEFAULT_PUBLIC_RATE_LIMIT: tuple[int, float] = (180, 60.0)
 

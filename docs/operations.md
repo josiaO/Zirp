@@ -112,7 +112,7 @@ Settings > Integrations > E-mail. Save, then press **Send a test e-mail**.
 A site that already used a mail server keeps using it after an update. If its
 certificate isn't valid, e-mail now stops with a message that says so.
 
-Who receives the messages is under Settings > Alerts.
+Who receives the messages is under Settings > Integrations > Alert recipients.
 
 ### Setting up the AI second opinion
 
@@ -268,7 +268,7 @@ they can no longer be checked.
 
 ## What the owner is told
 
-Everyone under **Settings → Alerts** also gets a message when somebody changes
+Everyone under **Settings → Integrations → Alert recipients** also gets a message when somebody changes
 mobile-money settings, switches real money on or off, changes alert settings or
 other protected settings, changes the public address or the barrier switch in
 Developer Playground, adds, changes or removes an administrator, changes anybody's

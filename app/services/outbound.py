@@ -132,7 +132,7 @@ def check_when_saving(url: str) -> None:
         pass
 
 
-def _send(url: str, body: bytes, headers: dict[str, str], timeout: float) -> Reply:
+def _send(method: str, url: str, body: bytes, headers: dict[str, str], timeout: float) -> Reply:
     import httpx
 
     parsed, host, _port = _parts(url)
@@ -143,7 +143,7 @@ def _send(url: str, body: bytes, headers: dict[str, str], timeout: float) -> Rep
         for left, address in zip(range(len(addresses) - 1, -1, -1), addresses):
             try:
                 # The certificate is still checked against the name, not the number.
-                with client.stream("POST", parsed.copy_with(host=address), content=body, headers=headers,
+                with client.stream(method, parsed.copy_with(host=address), content=body, headers=headers,
                                    extensions={"sni_hostname": host}) as response:
                     data = b""
                     for chunk in response.iter_bytes(8192):
@@ -168,11 +168,17 @@ def post(url: str, *, content: bytes | None = None, json: Any = None, headers: d
     if json is not None:
         content = jsonlib.dumps(json).encode("utf-8")
         headers.setdefault("Content-Type", "application/json")
+    return request("POST", url, content=content, headers=headers, timeout=timeout)
+
+
+def request(method: str, url: str, *, content: bytes | None = None, headers: dict[str, str] | None = None,
+            timeout: float = 8.0) -> Reply:
+    """Any method to a typed address, with the same checks and limits."""
     result: dict[str, Any] = {}
 
     def work() -> None:
         try:
-            result["reply"] = _send(url, content or b"", headers, timeout)
+            result["reply"] = _send(method, url, content or b"", dict(headers or {}), timeout)
         except BaseException as exc:  # noqa: BLE001 - handed to the caller below
             result["error"] = exc
 

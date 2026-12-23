@@ -127,6 +127,9 @@ export async function proxy(req: Request, path: string, opts: { auth?: boolean }
     if (!token) return Response.json({ detail: "Not signed in" }, { status: 401 });
     headers.set("authorization", `Bearer ${token}`);
     headers.set("x-forwarded-for", visitorChain(req.headers));
+    // Staff may use the public name too (proxy.ts let them in by their address). Naming it here would
+    // make the server treat this as a driver's request and refuse it; it still checks every address above.
+    headers.delete("x-forwarded-host");
   }
   const body = ["GET", "HEAD"].includes(req.method) ? undefined : await req.arrayBuffer();
   let upstream: Response;

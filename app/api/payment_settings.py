@@ -71,6 +71,8 @@ def _mask(value: str) -> str:
 def payment_settings_view(db: Session | None = None) -> dict[str, Any]:
     from app.services.integration_secrets import fingerprint
     from app.infrastructure.payments import payment_provider_for
+    from app.services.integrations_overview import money_badge
+    from app.services.public_access import last_check
 
     provider = payment_provider_for("clickpesa")
     health = provider.health() if hasattr(provider, "health") else {}
@@ -88,13 +90,14 @@ def payment_settings_view(db: Session | None = None) -> dict[str, Any]:
         "clickpesa_live_enabled": bool(settings.clickpesa_live_enabled),
         "payments_live_provider_confirmed": bool(settings.payments_live_provider_confirmed),
         "mode": health.get("mode"),
+        "badge": money_badge(str(health.get("mode") or "")),
         "available": health.get("available"),
         "reason": health.get("reason") or "",
         # A value set in the Site Server's own process environment wins over
         # .env after a restart; the desktop warns about these.
         "overridden_by_environment": _environment_overrides(),
         "webhook_url": webhook,
-        "checklist": setup_checklist(health, webhook),
+        "checklist": setup_checklist(health, webhook, last_check(db)),
     }
 
 
@@ -109,7 +112,8 @@ def _webhook_url(db: Session | None = None) -> str:
     return f"{base}/api/webhooks/clickpesa" if base else ""
 
 
-def setup_checklist(health: dict[str, Any] | None = None, webhook: str = "") -> list[dict[str, Any]]:
+def setup_checklist(health: dict[str, Any] | None = None, webhook: str = "",
+                    reached: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Plain-language steps for whoever sets up mobile money, each ``done`` or not.
 
     Written for a site manager, not a developer: no setting names, one action each.
@@ -131,8 +135,13 @@ def setup_checklist(health: dict[str, Any] | None = None, webhook: str = "") -> 
         {
             "step": "public_address",
             "done": bool(webhook),
-            "text": "Set the public pay-page address (Settings → Site → Public receipt URL) so drivers' phones and "
-                    "ClickPesa can reach this site.",
+            "text": "Set the public address under Internet access, so drivers' phones and ClickPesa can reach this site. "
+                    "The guide there shows how.",
+        },
+        {
+            "step": "reachable",
+            "done": bool(reached and reached.get("ok")),
+            "text": "Press 'Check from the internet' under Internet access. It tests the callback address too.",
         },
         {
             "step": "webhook",

@@ -2,7 +2,7 @@
 
 A notification is stored first (staff see it in the desktop and portal
 whatever happens to delivery), then one delivery row per alert recipient (the
-recipients set in Settings -> Alerts) is queued and sent by the alert delivery
+recipients set in Settings -> Integrations) is queued and sent by the alert delivery
 loop with the same SMS / email / webhook senders and backoff. A message to an
 applicant (approved / declined) is a delivery to that applicant's phone.
 

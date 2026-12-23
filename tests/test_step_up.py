@@ -42,6 +42,7 @@ def session():
 PROTECTED = [
     ("patch", "/settings/payments", {"clickpesa_api_key": "new-key"}),
     ("put", "/settings/alerts", {"recipients": []}),
+    ("post", "/settings/public-access/lock", {}),
     ("post", "/settings/alerts/test", {"channel": "email", "to": "owner@example.com"}),
     ("patch", "/settings/control", {"changes": {"alerts_smtp_password": "x"}}),
     ("patch", "/settings/control", {"changes": {"gate_physical_control_enabled": True}}),

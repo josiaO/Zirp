@@ -88,12 +88,12 @@ MAIL_PRESETS = (
 )
 
 GROUPS = (
-    Group("email", "integrations", "E-mail", "How Zirp sends e-mail. Who receives it is under Alerts.",
+    Group("email", "integrations", "E-mail", "How Zirp sends e-mail. Who receives it is under Alert recipients.",
           "Send a test e-mail", "E-mail address", MAIL_PRESETS),
-    Group("sms", "integrations", "SMS", "Text messages for alerts. Who receives them is under Alerts.",
+    Group("sms", "integrations", "SMS", "Text messages for alerts. Who receives them is under Alert recipients.",
           "Send a test SMS", "Phone number"),
     Group("webhook", "integrations", "Webhook", "Sends alerts to your own system, signed so it can trust them. "
-          "The addresses are recipients under Alerts.", "Send a test webhook", "https:// address"),
+          "The addresses are under Alert recipients.", "Send a test webhook", "https:// address"),
     Group("delivery", "integrations", "Delivery", "Shared by every alert channel."),
     Group("ai", "integrations", "AI second opinion", "Optional. Asks a cloud model about uncertain plates. "
           "It never opens a barrier, and parking works without it. The answers are on the Detections page.",
@@ -101,7 +101,7 @@ GROUPS = (
     Group("printer", "integrations", "Network printer", "For a receipt printer with its own network address. "
           "Choose it under Parking rules, where USB and Windows printers are too.", "Print a test ticket"),
     Group("payments", "integrations", "Payment timing", "ClickPesa keys are under Mobile money."),
-    Group("public", "integrations", "Public access and kiosks", "How phones and kiosks reach this server."),
+    Group("public", "integrations", "Network and kiosk ports", "How phones and kiosks reach this server. The guide is under Internet access."),
     Group("plates", "advanced", "Plate reading", "Each camera's zone and trigger line are set in its calibration."),
     Group("capture", "advanced", "Captures and repeats", "When reads count as the same car, and how long photos are kept."),
     Group("video", "advanced", "Video", "Defaults for every camera."),
@@ -195,7 +195,7 @@ FIELDS: dict[str, Field] = {field.name: field for field in (
         ),
     *_fields("public",
         _f("public_ingress_hosts", "Public host names",
-           "Names a tunnel forwards here, separated by commas. They reach the payment pages only."),
+           "Names a tunnel forwards here, separated by commas. They reach the payment pages only.", live=True),
         _f("admin_networks", "Networks for staff screens", "For example 192.168.1.0/24. Empty: this site's private network"),
         _f("kiosk_tls_port", "Secure port for Android kiosks", "0 switches it off", low=0, high=65535),
         _f("kiosk_tls_host", "Secure port listens on"),
@@ -313,7 +313,7 @@ FIELDS: dict[str, Field] = {field.name: field for field in (
         scope="server"),
 )}
 
-_SITE, _MONEY, _PARKING = "Settings → Site", "Settings → Mobile money", "Settings → Parking rules"
+_SITE, _MONEY, _PARKING = "Settings → Site", "Settings → Integrations → Mobile money", "Settings → Parking rules"
 _RECOGNITION, _TICKETS = "Settings → Recognition", "Settings → Tickets"
 ELSEWHERE: dict[str, str] = {
     **dict.fromkeys(("site_name", "site_timezone", "site_language", "site_locale", "fee_currency", "plate_validation",

@@ -92,6 +92,7 @@ PUBLIC = {
     "GET /health", "GET /manual-opens/{event_id}/photo.jpg",       # the photo link carries its own signature
     "GET /p/{token}", "GET /p/{token}/crop.jpg", "GET /p/{token}/qr.png", "GET /p/{token}/snapshot.jpg",
     "GET /p/{token}/status", "GET /s/{token}",
+    "GET /api/public/reach/{question}",                            # answers only a question this server just asked itself
     "GET /api/public/payment-status/{token}", "POST /api/public/payment-intents",
     "GET /api/public/subscription-plans", "POST /api/public/subscription-applications",
     "GET /api/public/subscription-applications/{token}", "POST /api/public/subscription-links",
