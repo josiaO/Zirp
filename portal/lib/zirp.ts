@@ -39,18 +39,21 @@ export async function secureCookies(): Promise<boolean> {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  /** info: what the API said besides the words, such as `code: "reauth_required"`. */
+  constructor(public status: number, message: string, public info: Record<string, unknown> = {}) {
     super(message);
   }
 }
 
-async function detail(res: Response): Promise<string> {
+async function failure(res: Response): Promise<ApiError> {
   try {
-    const body = await res.json();
-    return typeof body?.detail === "string" ? body.detail : JSON.stringify(body?.detail ?? body);
-  } catch {
-    return res.statusText || `HTTP ${res.status}`;
-  }
+    const { detail } = await res.json();
+    if (typeof detail === "string") return new ApiError(res.status, detail);
+    if (typeof detail?.message === "string") return new ApiError(res.status, detail.message, detail);
+    // A form error from FastAPI: the first one, in its own words.
+    if (Array.isArray(detail) && typeof detail[0]?.msg === "string") return new ApiError(res.status, detail[0].msg);
+  } catch { /* not JSON */ }
+  return new ApiError(res.status, res.statusText || `HTTP ${res.status}`);
 }
 
 /** GET/POST JSON from the API, optionally as the signed-in operator. */
@@ -69,7 +72,7 @@ export async function api<T>(path: string, init: RequestInit & { auth?: boolean 
   } catch {
     throw new ApiError(503, "The parking server is not reachable right now.");
   }
-  if (!res.ok) throw new ApiError(res.status, await detail(res));
+  if (!res.ok) throw await failure(res);
   return (await res.json()) as T;
 }
 

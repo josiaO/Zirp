@@ -3,7 +3,7 @@
 A separate Next.js front end for the existing Zirp Site Service (FastAPI). Nothing in the lane runtime depends on it.
 
 - **Public pay page** (`/p/<ticket code>`, `/s/<code>` from the receipt QR): mobile first, English/Swahili. Drivers pay with mobile money (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa), then the page follows the payment live until it's confirmed. A banner shows when the site uses a test provider.
-- **Back office** (`/admin`): sign in with a Zirp account. It shows today's overview, lanes, sessions, the payment ledger, the payment provider's health (including the "MOCK" badge), pending-payment reconciliation, reports and CSV exports.
+- **Back office** (`/admin`): sign in with a Zirp account. It shows today's overview, lanes, sessions, the payment ledger, the payment provider's health (including the "MOCK" badge), pending-payment reconciliation, reports and CSV exports. People who may change settings also get **Integrations**: mobile money, internet access, e-mail, SMS and alert recipients, the same as in the desktop app. Saving asks for the password again.
 
 The portal holds no data and no secrets. It calls the Site Service API from the server side. The operator's API token lives in an httpOnly cookie and is never visible to page scripts. Provider webhooks pass through byte for byte, so the Site Service still verifies their checksums.
 

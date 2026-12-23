@@ -39,6 +39,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
             { href: "/admin/sessions", label: "Sessions" },
             { href: "/admin/payments", label: "Payments" },
             { href: "/admin/reports", label: "Reports" },
+            ...(me.permissions.some((p) => p === "*" || p === "settings.manage") ? [{ href: "/admin/integrations", label: "Integrations" }] : []),
           ]} />
           <form action={logout} className="flex shrink-0 items-center gap-3">
             <span className="hidden items-center gap-2 text-xs text-white/75 md:flex">
