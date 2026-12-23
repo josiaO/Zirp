@@ -27,6 +27,12 @@
             <androidx.appcompat.widget.SwitchCompat android:id="@+id/homeScreen" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="8dp" android:text="@string/home_screen_switch" android:textColor="@color/ink" android:textSize="16sp" />
         </LinearLayout>
 
+        <!-- Shown for as long as this kiosk talks to the Zirp PC without encryption. -->
+        <LinearLayout android:id="@+id/plainCard" style="@style/SetupCard" android:visibility="gone">
+            <TextView style="@style/SetupHeading" android:text="@string/not_encrypted_title" android:textColor="@color/test" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/not_encrypted_text" android:textColor="@color/ink" android:textSize="16sp" />
+        </LinearLayout>
+
         <!-- 1. Connect: scan the PC's setup code (or type its address) and give a name; the PC approves it. -->
         <LinearLayout style="@style/SetupCard">
             <TextView style="@style/SetupHeading" android:text="@string/connect_title" />

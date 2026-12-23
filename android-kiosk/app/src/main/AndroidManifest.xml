@@ -76,14 +76,16 @@
             android:exported="false"
             android:theme="@style/Theme.ZirpKiosk.Setup" />
 
+        <!-- Android itself delivers this one; other apps have no business starting the kiosk. -->
         <receiver
             android:name=".system.BootReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 
+        <!-- Exported because Android's device-policy service calls it; the permission keeps everyone else out. -->
         <!-- Lets the kiosk become device owner once (the "Lock a payment kiosk" helper on the Zirp PC) and pin itself with lock task. -->
         <receiver
             android:name=".system.KioskAdminReceiver"

@@ -131,6 +131,8 @@
     <!-- Setup (attendant only, English) -->
     <string translatable="false" name="setup">Setup</string>
     <string translatable="false" name="setup_title">Kiosk setup</string>
+    <string translatable="false" name="not_encrypted_title">Not encrypted</string>
+    <string translatable="false" name="not_encrypted_text">This kiosk talks to the Zirp PC in plain text: anyone on the site\'s network could read or change what is paid, and copy this kiosk\'s key. To fix it: on the Zirp PC open Users → Kiosk devices → Show setup code, press the button below and scan it, then approve this kiosk there. If the code brings no encryption, set Settings → Integrations → Secure port for Android kiosks to 8761 on the Zirp PC and restart its Site Service.</string>
     <string translatable="false" name="connect_title">1. Connect to the Zirp PC</string>
     <string translatable="false" name="scan_code">Scan the code on the Zirp PC</string>
     <string translatable="false" name="scan_code_stop">Stop scanning</string>

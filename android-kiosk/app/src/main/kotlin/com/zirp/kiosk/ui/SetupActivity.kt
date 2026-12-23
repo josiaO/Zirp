@@ -24,6 +24,7 @@ import com.zirp.kiosk.api.HttpKioskApi
 import com.zirp.kiosk.api.KioskPairing
 import com.zirp.kiosk.api.PairingStatus
 import com.zirp.kiosk.api.PinnedTls
+import com.zirp.kiosk.api.SecurePortClosed
 import com.zirp.kiosk.api.ServerAddress
 import com.zirp.kiosk.api.SetupCode
 import com.zirp.kiosk.audio.Prompt
@@ -207,6 +208,7 @@ class SetupActivity : AppCompatActivity() {
         binding.credential.setText("")
         binding.credential.hint = if (store.hasCredential()) "saved" else "not set"
         binding.serverPin.setText(c.serverPin)
+        renderEncryption()
 
         binding.usage.check(if (c.usage == UsageMode.CHECK_ONLY) binding.usageCheck.id else binding.usageCash.id)
         binding.payElsewhere.setText(c.payElsewhereText)
@@ -489,7 +491,9 @@ class SetupActivity : AppCompatActivity() {
                 )
             } catch (e: Exception) {
                 stopPairing(
-                    if (e is SSLException) "The PC at $address is not the one this code came from, or its certificate was renewed. " +
+                    if (e is SecurePortClosed) "The Zirp PC answers, but not on its secure kiosk port ${e.port}. On the Site Server: Users → Kiosk devices → " +
+                        "Allow another network… → Open the secure kiosk port. Then press Connect again."
+                    else if (e is SSLException) "The PC at $address is not the one this code came from, or its certificate was renewed. " +
                         "Nothing was sent to it. Show the setup code on the Zirp PC again and scan it. (${e.message})"
                     else unreachable(addresses.joinToString(" or "), e),
                 )
@@ -505,6 +509,7 @@ class SetupActivity : AppCompatActivity() {
         binding.serverPin.setText(pairing.pinFor(status))
         binding.kioskName.setText(status.name.ifBlank { name })
         store.save(read(), status.credential)
+        renderEncryption()
         binding.credential.setText("")
         binding.credential.hint = "saved"
         setPairing(waiting = false)
@@ -512,6 +517,11 @@ class SetupActivity : AppCompatActivity() {
         container.audio.sounds.play(Sound.SUCCESS, force = true)
         binding.pairingStatus.text = "Connected as \"${status.name.ifBlank { name }}\" (${status.deviceId}).\n" +
             (if (store.hasSetupPin()) "" else "Choose a setup PIN below, ") + "check the hardware, then press Save."
+    }
+
+    /** The saved connection, not what is being typed: that is what the kiosk uses now. */
+    private fun renderEncryption() {
+        binding.plainCard.visibility = if (store.load().isUnencrypted) View.VISIBLE else View.GONE
     }
 
     private fun stopPairing(message: String) {
@@ -532,7 +542,7 @@ class SetupActivity : AppCompatActivity() {
     private fun unreachable(url: String, e: Exception): String =
         "Cannot reach the Zirp PC at $url (${e.message ?: e.javaClass.simpleName}).\n" +
             "Check: this kiosk and the PC are on the same network; the address is the PC's (see Users → Kiosk devices on the PC); " +
-            "the Zirp Site Service is running; the PC's firewall allows port ${ServerAddress.DEFAULT_PORT} from this kiosk."
+            "the Zirp Site Service is running; the PC's firewall allows port ${Regex(":(\\d+)$").find(url)?.groupValues?.get(1) ?: ServerAddress.DEFAULT_PORT} from this kiosk."
 
     // --- checks and save ------------------------------------------------------------
 

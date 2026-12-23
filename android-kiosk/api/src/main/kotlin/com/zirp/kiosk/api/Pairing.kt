@@ -18,9 +18,10 @@ import javax.net.ssl.SSLException
  * Pairing by approval: the kiosk asks the Site Service to be enrolled, someone
  * approves it in the desktop app (Users → Kiosk devices) after checking the
  * 4-digit number on both screens, and the kiosk collects its device id and
- * credential. The address is typed, or scanned from the PC ([SetupCode]); a scanned
- * code may bring the server's certificate [pin], and then the first message is already
- * encrypted and goes to that server only.
+ * credential. The address is typed, or scanned from the PC ([SetupCode]). A scanned
+ * code brings the server's certificate [pin]: the first message is already encrypted
+ * and goes to that server only. For a typed address [startAny] asks the server for
+ * its pin first, so that no secret crosses the network in plain text either.
  */
 class KioskPairing(serverAddress: String, pin: String = "") {
     val baseUrl: String = ServerAddress.normalize(serverAddress)
@@ -35,12 +36,19 @@ class KioskPairing(serverAddress: String, pin: String = "") {
     suspend fun start(name: String, appVersion: String): PairingStart {
         val body = KioskJson.encodeToString(PairingRequestBody.serializer(), PairingRequestBody(name, secret, appVersion))
         val request = Request.Builder().url(url("kiosk/v1/pairing")).post(body.toRequestBody(JSON)).build()
-        return KioskJson.decodeFromString(PairingStart.serializer(), call(request))
+        return KioskJson.decodeFromString(PairingStart.serializer(), call(request, secret))
     }
 
     suspend fun poll(requestId: String): PairingStatus {
         val request = Request.Builder().url(url("kiosk/v1/pairing", requestId)).header("X-Pairing-Secret", secret).get().build()
-        return KioskJson.decodeFromString(PairingStatus.serializer(), call(request))
+        return KioskJson.decodeFromString(PairingStatus.serializer(), call(request, secret))
+    }
+
+    /** The server's encrypted port for kiosks, asked over the plain one; null when the site switched it off or is older. */
+    private suspend fun encryption(): PairingTls? = try {
+        KioskJson.decodeFromString(ServerInfo.serializer(), call(Request.Builder().url(url("kiosk/v1/pairing/server")).get().build())).tls
+    } catch (e: ApiException) {
+        if (e.status == 404) null else throw e
     }
 
     /** Where the kiosk talks after pairing: the same address, or https on the TLS port when the server has kiosk TLS on. */
@@ -59,10 +67,10 @@ class KioskPairing(serverAddress: String, pin: String = "") {
         return builder.build()
     }
 
-    private suspend fun call(request: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun call(request: Request, sent: String = ""): String = withContext(Dispatchers.IO) {
         client.newCall(request).execute().use { response ->
             val body = response.body?.string() ?: ""
-            if (!response.isSuccessful) throw HttpKioskApi.errorFor(response.code, body)
+            if (!response.isSuccessful) throw HttpKioskApi.errorFor(response.code, body, sent)
             body
         }
     }
@@ -79,9 +87,18 @@ class KioskPairing(serverAddress: String, pin: String = "") {
             require(addresses.isNotEmpty()) { "no address" }
             var reason: Exception? = null
             for (address in addresses) {
-                val pairing = KioskPairing(address, pin)
+                var pairing = KioskPairing(address, pin)
                 try {
-                    return pairing to pairing.start(name, appVersion)
+                    if (pairing.baseUrl.startsWith("http://")) pairing.encryption()?.let { tls ->
+                        pairing = KioskPairing(pairing.base.newBuilder().scheme("https").port(tls.port).build().toString(), tls.pin)
+                    }
+                    val start = try {
+                        pairing.start(name, appVersion)
+                    } catch (e: IOException) {
+                        if (e is SSLException || pairing.baseUrl == ServerAddress.normalize(address)) throw e
+                        throw SecurePortClosed(pairing.base.port, e)
+                    }
+                    return pairing to start
                 } catch (e: ApiException) {
                     if (reason !is ApiException) reason = e
                 } catch (e: IOException) {
@@ -98,6 +115,9 @@ class KioskPairing(serverAddress: String, pin: String = "") {
         }
     }
 }
+
+/** The server answers on its plain port and has kiosk encryption on, but its secure port cannot be reached. */
+class SecurePortClosed(val port: Int, cause: IOException) : IOException("the secure kiosk port $port does not answer", cause)
 
 /** What an attendant types: "192.168.1.10", "192.168.1.10:9000", "zirp-pc" or a full URL. */
 object ServerAddress {
@@ -116,11 +136,16 @@ object ServerAddress {
 }
 
 @Serializable
+internal data class ServerInfo(val tls: PairingTls? = null)
+
+@Serializable
 internal data class PairingRequestBody(
     val name: String,
     val secret: String,
     @SerialName("app_version") val appVersion: String,
-)
+) {
+    override fun toString() = "PairingRequestBody($name, $appVersion)"      // never the secret
+}
 
 @Serializable
 data class PairingStart(
@@ -141,4 +166,6 @@ data class PairingStatus(
     val credential: String = "",
     val name: String = "",
     val tls: PairingTls? = null,
-)
+) {
+    override fun toString() = "PairingStatus($status, $deviceId, $name)"    // never the credential
+}
