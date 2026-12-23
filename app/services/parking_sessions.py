@@ -660,6 +660,24 @@ def mark_vehicle_passed(db: Session, row: ParkingSession, *, policy: LanePolicy 
     raise InvalidTransition(f"{current} -> VEHICLE_PASSED is not allowed")
 
 
+# An exit read that stopped half way (the database went away, a restart) leaves the visit in one of these.
+EXIT_UNDER_WAY = frozenset({ACTIVE, EXIT_VEHICLE_DETECTED, SESSION_RESOLVED, TARIFF_CALCULATED, AUTHORIZATION_DECISION})
+EXIT_ABANDONED_AFTER_SECONDS = 5.0
+
+
+def _abandoned_exit(row: ParkingSession) -> bool:
+    """Did an earlier exit attempt stop before it reached a decision?
+
+    A decision takes milliseconds. One that has not moved for seconds and never
+    got as far as a barrier command is over; without this, a paid car would be
+    told "another exit event is in progress" for ever.
+    """
+    if _current(row) not in EXIT_UNDER_WAY or row.exit_open_command_uuid:
+        return False
+    moved = as_utc(row.updated_at)
+    return moved is None or (utcnow() - moved).total_seconds() >= EXIT_ABANDONED_AFTER_SECONDS
+
+
 def start_exit(
     db: Session,
     *,
@@ -686,12 +704,13 @@ def start_exit(
                 ParkingSession.site_id == site_id, ParkingSession.exit_event_id == event_id
             )
         )
-        if by_exit is not None:
+        if by_exit is not None and not _abandoned_exit(by_exit):
             return by_exit, _current(by_exit)
     row = active_for_plate(db, plate, site_id=site_id, for_update=True)
     if row is None:
         return None, ""
-    if row.exit_event_id and event_id and row.exit_event_id == event_id:
+    abandoned = bool(row.exit_event_id) and _abandoned_exit(row)
+    if row.exit_event_id and event_id and row.exit_event_id == event_id and not abandoned:
         return row, _current(row)
     if _current(row) in {GATE_OPEN_REQUESTED, VEHICLE_PASSED}:
         # The car is at an exit, so it went through the entry barrier: complete
@@ -711,10 +730,12 @@ def start_exit(
         and row.exit_event_id != event_id
         and current != DENIED_PAYMENT_REQUIRED
         and not stalled_after_gate_failure
+        and not abandoned
     ):
         # One event owns an in-flight exit attempt. A different event may only
         # take over after a payment denial, when a new approach is expected,
-        # or after the barrier failed to open for the authorized attempt.
+        # after the barrier failed to open for the authorized attempt, or
+        # when the earlier attempt stopped before its decision.
         return row, current
     if current == CLOSED:
         return row, CLOSED
@@ -727,6 +748,7 @@ def start_exit(
     if gate_id is not None:
         row.exit_gate_id = gate_id
     row.lane_direction = "EXIT"
+    row.updated_at = utcnow()
     try:
         db.commit()
     except IntegrityError:
