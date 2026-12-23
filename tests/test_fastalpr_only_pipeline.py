@@ -200,7 +200,7 @@ def test_bundled_models_crop_and_read_real_vehicle_stills(tmp_path, monkeypatch)
                 await api._maybe_watch_local_alpr(camera.id, 7)
                 assert not ocr_shapes
                 persist.assert_not_awaited()
-                await asyncio.sleep(.6)
+                await asyncio.sleep(.9)          # past candidate_seconds (0.8 s), also on a fast PC
                 await api._maybe_watch_local_alpr(camera.id, 7)
                 persist.assert_awaited_once()
                 assert persist.await_args.args[2]["plate"] == expected["plate"]
