@@ -1,12 +1,11 @@
 """Mobile-money (ClickPesa) configuration over HTTP, for the desktop Settings page.
 
-ClickPesa is configured through ``SMARTPARK_*`` settings that live in the
-install's ``.env`` file. Before this endpoint a technician had to edit that
-file by hand on the Site Server. The desktop now reads and changes it here:
+The desktop reads and changes the ClickPesa settings here:
 
-- secrets (API key, checksum key) are write-only: GET reports only whether
-  they are set; an empty value in PATCH keeps the stored secret;
-- changes are written to ``.env`` (so they survive a restart) and applied to
+- secrets (API key, checksum key) are kept in the secret store and are
+  write-only: GET reports whether they are set and a short fingerprint; an
+  empty value in PATCH keeps the stored secret;
+- the other changes are written to ``zirp.env`` (so they survive a restart) and applied to
   the running Site Service at once;
 - real-money collection still needs both explicit switches (ClickPesa has no
   sandbox), exactly as before.
@@ -66,6 +65,7 @@ def _mask(value: str) -> str:
 
 
 def payment_settings_view(db: Session | None = None) -> dict[str, Any]:
+    from app.services.integration_secrets import fingerprint
     from app.infrastructure.payments import payment_provider_for
 
     provider = payment_provider_for("clickpesa")
@@ -78,6 +78,8 @@ def payment_settings_view(db: Session | None = None) -> dict[str, Any]:
         "clickpesa_client_id_masked": _mask(settings.clickpesa_client_id),
         "clickpesa_api_key_set": bool((settings.clickpesa_api_key or "").strip()),
         "clickpesa_checksum_key_set": bool((settings.clickpesa_checksum_key or "").strip()),
+        "clickpesa_api_key_fingerprint": fingerprint((settings.clickpesa_api_key or "").strip()),
+        "clickpesa_checksum_key_fingerprint": fingerprint((settings.clickpesa_checksum_key or "").strip()),
         "clickpesa_base_url": str(settings.clickpesa_base_url or ""),
         "clickpesa_live_enabled": bool(settings.clickpesa_live_enabled),
         "payments_live_provider_confirmed": bool(settings.payments_live_provider_confirmed),

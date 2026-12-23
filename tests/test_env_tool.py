@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from app import env_tool
+from app.services import integration_secrets
 
 
 @pytest.fixture()
@@ -42,13 +43,17 @@ def test_mock_payment_preset_is_mock_and_keeps_its_credentials(env_file):
     first = env_tool.read_env(env_file)
     assert first["SMARTPARK_PAYMENTS_MOBILE_PROVIDER"] == "clickpesa"
     assert first["SMARTPARK_CLICKPESA_BASE_URL"] == "http://192.168.10.240:9100/third-parties"
-    assert first["SMARTPARK_CLICKPESA_CHECKSUM_KEY"].startswith("mock-checksum-")
+    assert "SMARTPARK_CLICKPESA_CHECKSUM_KEY" not in first          # keys never go into the file
+    key = integration_secrets.read("clickpesa_api_key")
+    assert key.startswith("mock-key-") and integration_secrets.read("clickpesa_checksum_key").startswith("mock-checksum-")
     env_tool.cmd_preset_mock_payments(env_file, lan_ip="192.168.10.240")
-    assert env_tool.read_env(env_file)["SMARTPARK_CLICKPESA_API_KEY"] == first["SMARTPARK_CLICKPESA_API_KEY"]
+    assert integration_secrets.read("clickpesa_api_key") == key
 
     from app.config import Settings
 
-    summary = env_tool.payment_summary(Settings(_env_file=str(env_file)))
+    effective = Settings(_env_file=str(env_file))
+    integration_secrets.load(effective)
+    summary = env_tool.payment_summary(effective)
     assert (summary["mode"], summary["real_money"]) == ("MOCK", False)
 
 

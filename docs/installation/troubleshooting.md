@@ -149,6 +149,15 @@ removed them.
 | *purge-data deletes every Zirp database ... Add -Force* | Safety check | Add `-Force` only for a deliberate factory reset. |
 | *The site database still references the photos on this PC* | `purge-data` on an Edge Node whose photos the site still uses | Reset the site from its Site Server first. |
 
+### Keys after a rollback
+
+The keys for ClickPesa, e-mail, SMS, webhooks and the AI are kept in the secret
+store (`%ProgramData%\SmartParkEdge\secrets`), not in `zirp.env`. A version from
+before that change looks only in `zirp.env`, so after rolling back to one it
+finds no keys: mobile money and alerts stop until the keys are typed in again
+under Settings. Parking, cash and the barriers are not affected. Upgrading again
+moves the re-typed keys back to the secret store.
+
 ## Recovering by hand
 
 ```powershell

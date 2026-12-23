@@ -12,8 +12,8 @@ a test fails when a new setting is added without a home here:
 Where a value is kept (``scope``):
 
 * ``site``   in the site database, so every Zirp PC uses it;
-* ``server`` in this server's ``zirp.env``: secrets (the folder is readable by
-  SYSTEM and Administrators only) and values needed before the database opens;
+* ``server`` on this server: secrets in its secret store (``integration_secrets``),
+  and values needed before the database opens in its ``zirp.env``;
 * ``flags``  the existing video/recognition flags row.
 
 One rule decides which value counts: the screen wins, ``zirp.env`` is the
@@ -458,6 +458,8 @@ def default_of(name: str) -> Any:
 
 
 def view(db) -> dict[str, Any]:
+    from app.services.integration_secrets import fingerprint
+
     values, saved, switched = in_force(db), stored(db), _flags_stored(db)
     rows = []
     for name, field in FIELDS.items():
@@ -466,12 +468,13 @@ def view(db) -> dict[str, Any]:
         if name == "alerts_email_provider":
             default = value if name not in saved else "resend"
         source = "screen" if name in saved or (field.scope == "flags" and name in switched) else (
-            "default" if value == default else "server file")
+            "default" if value == default else "secret store" if secret else "server file")
         rows.append({
             "name": name, "group": field.group, "label": field.label, "help": field.help,
             "more": HELP[name], "when": list(field.when), "kind": kind_of(name),
             "choices": [{"value": v, "label": label} for v, label in field.choices],
             "low": field.low, "high": field.high, "secret": secret, "set": bool(value) if secret else None,
+            "fingerprint": fingerprint(value) if secret else None,
             "value": None if secret else value, "default": None if secret else default,
             "changed": value != default, "source": source, "scope": field.scope,
             "restart": not field.live and field.scope != "flags", "caution": field.caution,
@@ -607,7 +610,9 @@ def apply(db, *, starting: bool = False) -> list[str]:
 def load_at_start(service: str) -> None:
     """Called once by each service, before it starts its cameras and loops."""
     from app.db import SessionLocal
+    from app.services import integration_secrets
 
+    integration_secrets.start(service, move=service == "site-service")
     try:
         with SessionLocal() as db:
             changed = apply(db, starting=True)

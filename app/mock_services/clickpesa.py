@@ -182,6 +182,10 @@ class MockClickPesa:
 
 
 def create_app(mock: MockClickPesa | None = None) -> FastAPI:
+    if mock is None:
+        from app.services import integration_secrets
+
+        integration_secrets.load()
     mock = mock or MockClickPesa(
         webhook_url=default_webhook_url(),
         client_id=(settings.clickpesa_client_id or "").strip(),

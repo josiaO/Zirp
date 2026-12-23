@@ -10,7 +10,7 @@ import pytest
 from app.config import Settings, settings
 from app.desktop.control_center import decimals_for, provider_test_text
 from app.models import AuditLog, SiteSetting
-from app.services import alerts, control_center as cc
+from app.services import alerts, control_center as cc, integration_secrets
 from tests.test_runtime_settings import site  # noqa: F401  (fixture)
 
 
@@ -77,7 +77,8 @@ def test_secrets_are_never_shown_or_written_to_the_audit(site, clean_process):  
     reply = client.patch("/settings/control", headers=headers, json={"changes": {"alerts_smtp_password": "hush-hush"}})
     row = field(reply.json(), "alerts_smtp_password")
     assert "hush-hush" not in reply.text and row["value"] is None and row["set"] is True
-    assert settings.alerts_smtp_password == "hush-hush" and "hush-hush" in clean_process.read_text()
+    assert settings.alerts_smtp_password == "hush-hush" and integration_secrets.read("alerts_smtp_password") == "hush-hush"
+    assert not clean_process.exists() or "hush-hush" not in clean_process.read_text()
     import app.db
     with app.db.SessionLocal() as db:
         details = " ".join(entry.detail for entry in db.query(AuditLog))
