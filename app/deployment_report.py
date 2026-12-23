@@ -439,7 +439,11 @@ def collect(*, probes: Probes | None = None, deployment=None, data_dir: Path | N
 
     root = install_directory()
     packaged = root.parent.name == "versions"
-    missing = [p for p in ("app/__init__.py",) + (("python64/python.exe",) if packaged else ()) if not (root / p).exists()]
+    # Installed releases ship compiled modules (app/__init__.pyc), a checkout the source.
+    has_app = (root / "app" / "__init__.py").exists() or (root / "app" / "__init__.pyc").exists()
+    missing = ([] if has_app else ["app/__init__.py"]) + [
+        p for p in (("python64/python.exe",) if packaged else ()) if not (root / p).exists()
+    ]
     add("installation", "Installation files", FAIL if missing else (PASS if packaged else WARN),
         f"missing: {', '.join(missing)}" if missing else (str(root) if packaged else f"{root} (development checkout, not an installed release)"),
         "Run the installer again and choose Repair." if missing else "")
@@ -472,6 +476,10 @@ def collect(*, probes: Probes | None = None, deployment=None, data_dir: Path | N
                 add("installation", f"Service {name}", PASS, "not part of this release (optional)")
             elif state == "NOT INSTALLED":
                 add("installation", f"Service {name}", FAIL, "not registered", "Run the installer again (Repair).")
+            elif state == "START_PENDING":
+                # The report runs seconds after activation started the services.
+                add("operation", f"Service {name}", WARN, "still starting",
+                    f"If it is not running in a minute, read logs\\services\\{name}*.log.")
             else:
                 add("operation", f"Service {name}", PASS if state == "RUNNING" else FAIL, state.lower(),
                     "" if state == "RUNNING" else f"Start it (zirpctl services start) and read logs\\services\\{name}*.log if it stops.")

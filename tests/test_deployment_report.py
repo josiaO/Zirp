@@ -333,8 +333,9 @@ def test_zirpctl_has_report_and_activation_marker():
     assert '"report" { Invoke-DeploymentReport }' in text
     assert "activation-in-progress.json" in text
     assert "interrupted-activation-detected" in text
-    # The marker is removed on success, on a recorded failure and after a healthy rollback.
-    assert text.count("Remove-Item $ActivationMarker") == 3
+    # The marker is removed on success, on a recorded failure, when a pre-check
+    # stops activation before the switch, and after a healthy rollback.
+    assert text.count("Remove-Item $ActivationMarker") == 4
 
 
 def test_zirpctl_parses():
@@ -348,3 +349,25 @@ def test_zirpctl_parses():
     result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
                             text=True, timeout=60, stdin=subprocess.DEVNULL)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+
+def test_compiled_release_counts_as_installed(tmp_path, db, quiet_payments, monkeypatch):
+    """Installed releases ship app/__init__.pyc only; that is not "missing files"."""
+    root = tmp_path / "versions" / "9.9.9"
+    (root / "app").mkdir(parents=True)
+    (root / "app" / "__init__.pyc").write_bytes(b"")
+    (root / "python64").mkdir()
+    (root / "python64" / "python.exe").write_bytes(b"")
+    monkeypatch.setattr("app.config.install_directory", lambda: root)
+    report = dr.collect(probes=_probes(db), deployment=_server_deployment(tmp_path), data_dir=tmp_path)
+    files = next(c for c in report["checks"] if c["name"] == "Installation files")
+    assert files["status"] == dr.PASS, files
+
+
+def test_a_service_still_starting_is_a_warning_not_a_failure(tmp_path, db, quiet_payments):
+    """The report runs seconds after activation starts the services."""
+    report = dr.collect(probes=_probes(db, services={dr.SERVICE_SITE: "START_PENDING"}),
+                        deployment=_server_deployment(tmp_path), data_dir=tmp_path)
+    site = next(c for c in report["checks"] if c["name"] == f"Service {dr.SERVICE_SITE}")
+    assert site["status"] == dr.WARN and site["detail"] == "still starting"

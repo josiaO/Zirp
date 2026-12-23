@@ -100,7 +100,7 @@ When an Edge Node can't connect, its wizard tells you which of these it is:
 
 Pointing the wizard at a database that already holds Zirp data keeps that
 data. If its schema is older than this version, **Apply first writes a full
-backup** to `C:\ProgramData\SmartParkEdgeackups\pre-setup` (with `pg_dump`
+backup** to `C:\ProgramData\SmartParkEdge\backups\pre-setup` (with `pg_dump`
 from the PostgreSQL installation) and only then upgrades it. If the backup
 can't be written, setup stops and nothing changes, including the saved
 configuration.
