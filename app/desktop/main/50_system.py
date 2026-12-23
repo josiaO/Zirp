@@ -668,9 +668,7 @@ class SettingsPage(QWidget):
         if manage:
             self._build_tickets()
             self._build_recognition()
-            self._build_payments()
-            self._build_alerts()
-            self.integrations=ControlCenter("integrations"); self.tabs.addTab(self.integrations, "Integrations")
+            self._build_integrations()
             self.kiosk_site=KioskSitePage(); self.tabs.addTab(self._scroll(self.kiosk_site), "Kiosks")
             self._build_admin_tools()
             self.advanced=ControlCenter("advanced"); self.tabs.addTab(self.advanced, "Advanced")
@@ -981,6 +979,23 @@ class SettingsPage(QWidget):
         self._cal_window=open_calibration(cam.get("id"), cameras=cams, parent=self.window,
                                           on_closed=self.load_calibration)
 
+    # -------------------------------------------------------- integrations --
+    def _build_integrations(self):
+        """One page for every connection to the outside; mobile money's live/test badge stays on top of it."""
+        self.money_badge=MoneyBadge()
+        self.overview=Overview(lambda key: self.integrations.open_section(key), self.money_badge.show_badge)
+        self.access=InternetAccess(self._public_address_saved)
+        self.integrations=ControlCenter("integrations", top=self.money_badge, extras=(
+            ("overview", "Overview", self._scroll(self.overview)),
+            ("payments-setup", "Mobile money", self._build_payments()),
+            ("access", "Internet access", self._scroll(self.access)),
+            ("alerts", "Alert recipients", self._build_alerts())))
+        self.tabs.addTab(self.integrations, "Integrations")
+
+    def _public_address_saved(self, address):
+        """The Site tab shows the same address: keep it from saving the old one back."""
+        self.public_base_url.setText(address); self._public_address=address
+
     # ------------------------------------------------------------ payments --
     def _build_payments(self):
         page=QWidget(); v=QVBoxLayout(page)
@@ -1002,6 +1017,8 @@ class SettingsPage(QWidget):
         form.addRow("API key", self.cp_key)
         form.addRow("Checksum key (webhooks)", self.cp_checksum)
         form.addRow("ClickPesa address", self.cp_url)
+        self.cp_callback=CopyLine("Callback address for ClickPesa", "Set a public address under Internet access first")
+        form.addRow("Callback address for ClickPesa", self.cp_callback)
         form.addRow("", self.cp_live)
         form.addRow("", self.cp_confirm)
         add_help(form, SETTINGS_HELP["payments"])
@@ -1018,31 +1035,26 @@ class SettingsPage(QWidget):
         self.pay_steps=self._status_label(); self.pay_steps.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         v.addWidget(self.pay_steps)
         v.addStretch()
-        self.tabs.addTab(self._scroll(page), "Mobile money")
+        return self._scroll(page)
 
     # -------------------------------------------------------------- alerts --
     def _build_alerts(self):
         page=QWidget(); v=QVBoxLayout(page)
         v.addWidget(self._note("Who is told when a barrier is opened by hand, a free exit happens, or a gate command fails. "
-                               "The SMS, e-mail and webhook connections are under Integrations."))
+                               "Set up SMS and e-mail in their own sections first."))
         self.al_enabled=QCheckBox("Send alerts")
         self.al_zero=QCheckBox("Also alert on free (zero-fee) exits")
         self.al_failed=QCheckBox("Also alert when a gate command fails")
         for box in (self.al_enabled, self.al_zero, self.al_failed):
             v.addWidget(with_help(box, box.text(), SETTINGS_HELP["alerts"]))
-        self.al_recipients=QPlainTextEdit(); self.al_recipients.setPlaceholderText("sms, +255700000000, Supervisor\nemail, manager@example.com, Manager")
-        self.al_recipients.setMaximumHeight(140); self.al_recipients.setAccessibleName("Recipients")
-        v.addWidget(with_help(QLabel("Recipients, one per line: channel, address, name   (channel = sms, email or webhook)"),
-                              "Recipients", SETTINGS_HELP["alerts"]))
-        v.addWidget(self.al_recipients)
+        v.addWidget(with_help(QLabel("Recipients"), "Recipients", SETTINGS_HELP["alerts"]))
+        self.al_recipients=RecipientTable(self.test_alert); v.addWidget(self.al_recipients)
         row=QHBoxLayout()
         self.al_save=QPushButton("Save alerts"); self.al_save.clicked.connect(self.save_alerts)
-        self.al_test=QPushButton("Send test to first recipient"); self.al_test.setObjectName("secondary"); self.al_test.clicked.connect(self.test_alert)
-        row.addWidget(self.al_save); row.addWidget(self.al_test); row.addStretch(); v.addLayout(row)
+        row.addWidget(self.al_save); row.addStretch(); v.addLayout(row)
         self.al_status=self._status_label(); v.addWidget(self.al_status)
-        self._alerts_extra={}
         v.addStretch()
-        self.tabs.addTab(self._scroll(page), "Alerts")
+        return self._scroll(page)
 
     # --------------------------------------------------------- recognition --
     def _build_recognition(self):
@@ -1159,7 +1171,7 @@ class SettingsPage(QWidget):
             if hasattr(self, "rec_save"):
                 self.load_recognition()
             if hasattr(self, "integrations"):
-                self.integrations.load(); self.advanced.load(); self.kiosk_site.load()
+                self.integrations.load(); self.overview.load(); self.access.load(); self.advanced.load(); self.kiosk_site.load()
             if hasattr(self, "dev_save"):
                 self.load_developer()
                 self.dev_data.refresh()
@@ -1182,6 +1194,7 @@ class SettingsPage(QWidget):
         self.timezone.setText(str(data.get("timezone") or _settings.site_timezone))
         self.currency.setText(str(data.get("currency") or ""))
         self.public_base_url.setText(str(data.get("public_base_url") or ""))
+        self._public_address=self.public_base_url.text()
         idx=self.language.findData(str(data.get("language") or "en"))
         if idx>=0: self.language.setCurrentIndex(idx)
         idx=self.plate_validation.findData(str(data.get("plate_validation") or "NONE").upper())
@@ -1213,8 +1226,10 @@ class SettingsPage(QWidget):
             payload.update({
                 "currency": self.currency.text().strip().upper(),
                 "plate_validation": self.plate_validation.currentData() or "NONE",
-                "public_base_url": self.public_base_url.text().strip().rstrip("/"),
             })
+            address=self.public_base_url.text().strip().rstrip("/")
+            if address != getattr(self, "_public_address", None):      # also set under Integrations: send only a change made here
+                payload["public_base_url"]=address
             if getattr(self, "site_name", None) is not None and self.site_name.text().strip():
                 payload["name"]=self.site_name.text().strip()
             if getattr(self, "currency_precision", None) is not None:
@@ -1229,6 +1244,7 @@ class SettingsPage(QWidget):
         def done(saved):
             saved=saved or {}
             self.site_status.setText(f"Saved. Timezone {saved.get('timezone')} · currency {saved.get('currency')}.")
+            self._public_address=saved.get("public_base_url", getattr(self, "_public_address", None))
             show_status(self, "Site settings saved.")
         run_task(self, lambda: api.patch("/settings/site", payload), done,
                  buttons=getattr(self, "site_save", None), busy_text="Saving…",
@@ -1342,8 +1358,8 @@ class SettingsPage(QWidget):
         for number, step in enumerate(data.get("checklist") or [], 1):
             mark={True: "✓", False: "○"}.get(step.get("done"), "•")
             steps.append(f"{mark} {number}. {step.get('text') or ''}")
-        if data.get("webhook_url"):
-            steps.append(f"\nCallback (webhook) address for ClickPesa: {data['webhook_url']}")
+        self.cp_callback.show_address(str(data.get("webhook_url") or ""))
+        self.money_badge.show_badge(data.get("badge"))
         self.pay_steps.setText("\n".join(steps) if len(steps) > 1 else "")
     def save_payments(self):
         payload={
@@ -1425,9 +1441,7 @@ class SettingsPage(QWidget):
         self.al_enabled.setChecked(bool(data.get("enabled")))
         self.al_zero.setChecked(bool(data.get("notify_zero_fee")))
         self.al_failed.setChecked(bool(data.get("notify_failed_commands")))
-        lines=[", ".join(x for x in (r.get("channel") or "", r.get("to") or "", r.get("name") or "") if x)
-               for r in data.get("recipients") or []]
-        self.al_recipients.setPlainText("\n".join(lines))
+        self.al_recipients.show_rows(data.get("recipients"))
         providers=data.get("providers") or {}
         def _ready(row):
             # The server reports either {"sms": True} or {"sms": {"configured": True}}.
@@ -1436,41 +1450,22 @@ class SettingsPage(QWidget):
             return bool(row)
         ready=[name for name, row in providers.items() if _ready(row)] if isinstance(providers, dict) else []
         self.al_status.setText(f"Channels ready on the Site Server: {', '.join(ready)}." if ready else "")
-    def _alert_recipients(self):
-        recipients=[]
-        for number, line in enumerate(self.al_recipients.toPlainText().splitlines(), 1):
-            if not line.strip():
-                continue
-            parts=[part.strip() for part in line.split(",")]
-            if len(parts) < 2:
-                raise ValueError(f"Line {number}: write channel, address (for example: sms, +255700000000)")
-            recipients.append({"channel": parts[0].lower(), "to": parts[1], "name": ", ".join(parts[2:])})
-        return recipients
     def save_alerts(self):
-        try:
-            recipients=self._alert_recipients()
-        except ValueError as exc:
-            self.al_status.setText(str(exc)); return
+        if not self.al_recipients.check():
+            self.al_status.setText("Correct the marked recipients first."); return
         payload={"enabled": self.al_enabled.isChecked(), "notify_zero_fee": self.al_zero.isChecked(),
-                 "notify_failed_commands": self.al_failed.isChecked(), "recipients": recipients}
+                 "notify_failed_commands": self.al_failed.isChecked(), "recipients": self.al_recipients.rows()}
         self.al_status.setText("Saving…")
         def done(data):
             self._show_alerts(data)
             show_status(self, "Alert settings saved.")
         run_task(self, lambda: api.put("/settings/alerts", payload), done, buttons=self.al_save, busy_text="Saving…",
                  on_error=lambda message, _e: self.al_status.setText(message))
-    def test_alert(self):
-        try:
-            recipients=self._alert_recipients()
-        except ValueError as exc:
-            self.al_status.setText(str(exc)); return
-        if not recipients:
-            self.al_status.setText("Add a recipient first."); return
-        first=recipients[0]
-        self.al_status.setText(f"Sending a test to {first['to']}…")
-        run_task(self, lambda: api.post("/settings/alerts/test", {"channel": first["channel"], "to": first["to"]}, timeout=30),
+    def test_alert(self, recipient, button):
+        self.al_status.setText(f"Sending a test to {recipient['to']}…")
+        run_task(self, lambda: api.post("/settings/alerts/test", {"channel": recipient["channel"], "to": recipient["to"]}, timeout=30),
                  lambda result: self.al_status.setText(provider_test_text(result)),
-                 buttons=self.al_test, busy_text="Sending…", on_error=lambda message, _e: self.al_status.setText(message))
+                 buttons=button, busy_text="Sending…", on_error=lambda message, _e: self.al_status.setText(message))
 
     # ----------------------------------------------------------- developer --
     def load_developer(self):

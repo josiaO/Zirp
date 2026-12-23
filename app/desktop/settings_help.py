@@ -180,6 +180,9 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
             "Huiwezesha Zirp kuthibitisha kwamba ujumbe wa malipo unatoka ClickPesa kweli. Washa checksum kwenye ClickPesa na ubandike ufunguo hapa."),
         "ClickPesa address": ("The web address of ClickPesa. Leave it unless ClickPesa tells you to change it.",
                               "Anwani ya wavuti ya ClickPesa. Iache isipokuwa ClickPesa wakikuambia uibadilishe."),
+        "Callback address for ClickPesa": (
+            "Copy it into the ClickPesa dashboard, as the payment webhook. It appears when a public address is saved under Internet access.",
+            "Inakili kwenye dashibodi ya ClickPesa kama webhook ya malipo. Huonekana baada ya kuhifadhi anwani ya umma chini ya Internet access."),
         "Collect real money with ClickPesa": (
             "Off: the keys are saved but no driver is charged. ClickPesa has no practice mode, so on means real money.",
             "Ikizimwa: funguo zimehifadhiwa lakini hakuna dereva anayetozwa. ClickPesa haina hali ya majaribio, hivyo kuwasha ni fedha halisi."),
@@ -198,10 +201,20 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
             "When Zirp or a person tried to open a barrier and it did not react. Useful for whoever repairs the lanes.",
             "Zirp au mtu alipojaribu kufungua kizuizi na hakikuitikia. Inafaa kwa anayetengeneza njia."),
         "Recipients": (
-            "Who receives the messages, one person per line: sms, email or webhook, then the number or address, then a name. How SMS and e-mail are sent is under "
-            "Integrations; set that up first, then send a test here. These people also hear about new subscription applications.",
-            "Nani anapokea ujumbe, mtu mmoja kwa kila mstari: sms, email au webhook, kisha namba au anwani, kisha jina. Jinsi SMS na barua pepe zinavyotumwa iko "
-            "chini ya Miunganisho; iweke kwanza, kisha tuma jaribio hapa. Watu hawa pia huarifiwa kuhusu maombi mapya ya uanachama."),
+            "Who receives the messages. Choose how, then type the number or address and a name. Switch one off to pause it without losing it. "
+            "Send test uses what is typed in the row. These people also hear about new subscription applications.",
+            "Nani anapokea ujumbe. Chagua njia, kisha andika namba au anwani na jina. Zima mstari ili kuusitisha bila kuufuta. "
+            "Jaribio hutumia kilichoandikwa kwenye mstari. Watu hawa pia huarifiwa kuhusu maombi mapya ya uanachama."),
+    },
+    "access": {
+        "Public address": (
+            "The internet name of your payment pages, starting with https://. Tickets and payment links use it. Leave it as it is when drivers only pay "
+            "at a kiosk or with cash.",
+            "Jina la intaneti la kurasa zako za malipo, likianza na https://. Tiketi na viungo vya malipo hulitumia. Liache kama lilivyo ikiwa madereva "
+            "hulipa kwenye kioski au kwa taslimu tu."),
+        "ClickPesa callback address": (
+            "Copy it into the ClickPesa dashboard, as the payment webhook. ClickPesa reports each payment there, and Zirp checks every report with ClickPesa.",
+            "Inakili kwenye dashibodi ya ClickPesa kama webhook ya malipo. ClickPesa huripoti kila malipo hapo, na Zirp huthibitisha kila ripoti na ClickPesa."),
     },
     "kiosks": {
         "Look": ("Cyber is dark with bright lines. Light is easier to read when the sun shines on the kiosk.",

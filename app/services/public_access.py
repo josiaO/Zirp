@@ -296,7 +296,8 @@ def summary(db: Session) -> dict[str, str]:
     if not base:
         return {"state": "off", "text": "Not set up. Cash and kiosks work without it."}
     if problem(base):
-        return {"state": "attention", "text": problem(base)}
+        # A site that only serves its own Wi-Fi is complete, not broken.
+        return {"state": "off", "text": f"{base} works on the site's own network only."}
     if checked is None:
         return {"state": "attention", "text": f"{host_of(base)} was not checked yet."}
     when = re.sub(r"T(\d\d:\d\d).*", r" \1 UTC", checked["at"])

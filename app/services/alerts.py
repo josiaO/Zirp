@@ -22,11 +22,11 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import MANUAL_SOURCE_UNCOMMANDED, AlertDelivery, ManualOpenEvent, SiteSetting
+from app.services.recipient_check import checked_address
 
 log = logging.getLogger("smartpark")
 
 SETTING_KEY = "alerts"
-CHANNELS = ("sms", "email", "webhook")
 PENDING, RETRY, SENDING, SENT, DEAD = "PENDING", "RETRY", "SENDING", "SENT", "DEAD"
 CLAIM_TIMEOUT = timedelta(minutes=5)
 
@@ -37,8 +37,6 @@ DEFAULT_ALERT_SETTINGS: dict[str, Any] = {
     "notify_failed_commands": False,
     "boom_inputs": {},            # {"<camera_id>": {"index": 5, "active": 1}}
 }
-
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _now() -> datetime:
@@ -70,21 +68,7 @@ def normalize_recipient(item: dict[str, Any]) -> dict[str, Any]:
     channel = str(item.get("channel") or "").strip().lower()
     to = str(item.get("to") or "").strip()
     name = str(item.get("name") or "").strip()[:80]
-    if channel not in CHANNELS:
-        raise ValueError("choose SMS, E-mail or Webhook")
-    if channel == "sms":
-        from app.infrastructure.payments.common import normalize_msisdn
-
-        try:
-            to = normalize_msisdn(to)
-        except ValueError:
-            raise ValueError(f"{to!r} is not a phone number. Write for example +255700000000") from None
-    elif channel == "email":
-        if not _EMAIL.match(to):
-            raise ValueError(f"{to!r} is not an e-mail address. Write for example manager@example.com")
-    else:
-        if not re.match(r"^https?://[^\s]+$", to):
-            raise ValueError("a webhook address must start with https:// (or http://)")
+    to = checked_address(channel, to)
     return {"channel": channel, "to": to[:300], "name": name, "enabled": bool(item.get("enabled", True))}
 
 

@@ -143,6 +143,18 @@ class Setting(QFrame):
             return editor.text().strip()
         return editor.value()
 
+    def put(self, value):
+        """Fill in *value* as if the person had typed it."""
+        editor = self.editor
+        if isinstance(editor, QCheckBox):
+            editor.setChecked(bool(value))
+        elif isinstance(editor, QComboBox):
+            editor.setCurrentIndex(max(0, editor.findData(value)))
+        elif isinstance(editor, QLineEdit):
+            editor.setText(str(value))
+        else:
+            editor.setValue(value)
+
     def on_change(self, call):
         """*call* runs whenever the person changes this setting."""
         editor = self.editor
@@ -174,15 +186,21 @@ class Setting(QFrame):
 
 
 class ControlCenter(QWidget):
-    def __init__(self, area: str, parent=None):
+    """*extras*: (id, title, widget) of sections that are more than a list of settings. They come first."""
+
+    def __init__(self, area: str, parent=None, *, extras=(), top: QWidget | None = None):
         super().__init__(parent)
         self.area = area
+        self.extras = {key: (title, widget) for key, title, widget in extras}
+        self.presets: dict[str, QComboBox] = {}
         self.settings: dict[str, Setting] = {}
         self.data: dict = {}
         box = QVBoxLayout(self)
         intro = QLabel("Connections to other services. Test each one before you rely on it." if area == "integrations" else
                        "For developers and technicians. Every value here works out of the box; change one at a time.")
         intro.setObjectName("muted"); intro.setWordWrap(True); box.addWidget(intro)
+        if top is not None:
+            box.addWidget(top, 0, Qt.AlignmentFlag.AlignLeft)
         self.search = QLineEdit(); self.search.setPlaceholderText("Find a setting"); self.search.setClearButtonEnabled(True)
         self.search.setAccessibleName("Find a setting"); self.search.setMaximumWidth(420)
         self.search.textChanged.connect(self._filter); box.addWidget(self.search)
@@ -194,6 +212,8 @@ class ControlCenter(QWidget):
         self.area_scroll = QScrollArea(); self.area_scroll.setWidgetResizable(True); self.area_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.body = QWidget(); self.lines = QVBoxLayout(self.body); self.lines.setContentsMargins(0, 0, 8, 0); self.lines.setSpacing(4)
         self.area_scroll.setWidget(self.body); middle.addWidget(self.area_scroll, 1)
+        for _title, widget in self.extras.values():
+            widget.hide(); middle.addWidget(widget, 1)
         box.addLayout(middle, 1)
         row = QHBoxLayout()
         self.save_button = QPushButton("Save changes"); self.save_button.setProperty("primary", True); self.save_button.clicked.connect(lambda: self.save())
@@ -202,6 +222,14 @@ class ControlCenter(QWidget):
         self.status = QLabel(""); self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); box.addWidget(self.status)
         self.setMinimumHeight(420)
+        if self.extras:
+            self.show_data({})
+
+    def open_section(self, key: str):
+        self.search.clear()
+        for row in range(self.groups.count()):
+            if self.groups.item(row).data(Qt.ItemDataRole.UserRole) == key:
+                self.groups.setCurrentRow(row)
 
     # ----------------------------------------------------------- loading --
     def load(self):
@@ -216,8 +244,10 @@ class ControlCenter(QWidget):
             item = self.lines.takeAt(0)
             if item.widget():
                 item.widget().hide(); item.widget().deleteLater()
-        self.settings, self.sections, self.tests = {}, {}, {}
+        self.settings, self.sections, self.tests, self.presets = {}, {}, {}, {}
         self.groups.blockSignals(True); self.groups.clear()
+        for key, (title, _widget) in self.extras.items():
+            item = QListWidgetItem(title); item.setData(Qt.ItemDataRole.UserRole, key); self.groups.addItem(item)
         for group in self.data.get("groups") or []:
             if group["area"] != self.area:
                 continue
@@ -226,6 +256,8 @@ class ControlCenter(QWidget):
             section = QWidget(); lines = QVBoxLayout(section); lines.setContentsMargins(0, 0, 0, 8); lines.setSpacing(2)
             title = QLabel(group["title"]); title.setObjectName("brand"); lines.addWidget(title)
             note = QLabel(group["note"]); note.setObjectName("muted"); note.setWordWrap(True); lines.addWidget(note)
+            if group.get("presets"):
+                lines.addWidget(self._preset_row(group))
             for field in fields:
                 self.settings[field["name"]] = line = Setting(field)
                 line.on_change(lambda: self._filter(self.search.text()))
@@ -258,6 +290,28 @@ class ControlCenter(QWidget):
         self.tests[group["id"]] = (to, button)
         return holder
 
+    def _preset_row(self, group: dict) -> QWidget:
+        """Ready-made values for the usual providers. Nothing is saved until "Save changes"."""
+        holder = QWidget(); lines = QVBoxLayout(holder); lines.setContentsMargins(0, 4, 0, 4); lines.setSpacing(2)
+        lines.addWidget(QLabel("Fill in for"))
+        pick = QComboBox(); pick.setAccessibleName(f"{group['title']}: fill in for"); pick.addItem("Choose your mail provider", None)
+        for preset in group["presets"]:
+            pick.addItem(preset["label"], preset)
+        note = QLabel(""); note.setObjectName("muted"); note.setWordWrap(True); note.hide()
+        pick.setFocusPolicy(Qt.FocusPolicy.StrongFocus); pick.wheelEvent = lambda event: event.ignore()
+
+        def fill(_index):
+            preset = pick.currentData() or {}
+            for name, value in (preset.get("values") or {}).items():
+                if name in self.settings:
+                    self.settings[name].put(value)
+            note.setText(preset.get("note") or ""); note.setVisible(bool(note.text()))
+
+        pick.currentIndexChanged.connect(fill)
+        row = QHBoxLayout(); row.addWidget(pick); row.addStretch(1); lines.addLayout(row); lines.addWidget(note)
+        self.presets[group["id"]] = pick
+        return holder
+
     def _in_use(self, field: dict) -> bool:
         """False for a setting that belongs to a choice that is not made, such as
         the mail server's password while Resend sends the mail."""
@@ -273,6 +327,11 @@ class ControlCenter(QWidget):
         item = self.groups.currentItem()
         chosen = item.data(Qt.ItemDataRole.UserRole) if item else None
         self.groups.setEnabled(not words)          # a search looks in every group
+        extra = chosen in self.extras and not words
+        for key, (_title, widget) in self.extras.items():
+            widget.setVisible(extra and key == chosen)
+        for part in (self.area_scroll, self.save_button, self.reload_button):
+            part.setVisible(not extra)             # those sections have their own buttons
         for group, section in getattr(self, "sections", {}).items():
             hits = 0
             for line in section.findChildren(Setting):
@@ -294,7 +353,7 @@ class ControlCenter(QWidget):
                 if all(word in entry["name"].replace("_", " ") for word in words):
                     found.append(f"{entry['name'].replace('_', ' ')}: {entry['reason']}")
         here_too = any(not section.isHidden() for section in getattr(self, "sections", {}).values())
-        self.pointer.setText("Found on another page\n" + "\n".join(found[:8]) if found else "" if here_too else "No setting matches.")
+        self.pointer.setText("Found on another page\n" + "\n".join(found[:8]) if found else "" if here_too or extra else "No setting matches." if words else "")
         self.pointer.setVisible(bool(self.pointer.text()))
 
     # ------------------------------------------------------------ saving --

@@ -118,6 +118,8 @@ def setup_checklist(health: dict[str, Any] | None = None, webhook: str = "",
 
     Written for a site manager, not a developer: no setting names, one action each.
     """
+    from app.services.public_access import problem
+
     health = health or {}
     mode = str(health.get("mode") or "")
     steps = [
@@ -134,7 +136,7 @@ def setup_checklist(health: dict[str, Any] | None = None, webhook: str = "",
         },
         {
             "step": "public_address",
-            "done": bool(webhook),
+            "done": bool(webhook) and not problem(webhook.removesuffix("/api/webhooks/clickpesa")),
             "text": "Set the public address under Internet access, so drivers' phones and ClickPesa can reach this site. "
                     "The guide there shows how.",
         },

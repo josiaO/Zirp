@@ -32,6 +32,7 @@ from app.desktop.desk import ReportsPage, clock_summary, health_sentences, link_
 
 from app.desktop.kiosk_site import KioskSitePage
 from app.desktop.control_center import ControlCenter, provider_test_text
+from app.desktop.integrations import CopyLine, InternetAccess, MoneyBadge, Overview, RecipientTable
 from app.desktop.fold_help import add_help, all_help_button, with_help
 from app.desktop.settings_help import HELP as SETTINGS_HELP
 from app.desktop.cyber import ACCENTS, NAME as CYBER
