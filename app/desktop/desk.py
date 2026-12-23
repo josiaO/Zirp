@@ -178,6 +178,20 @@ def print_text(parent, title: str, body: str) -> None:
         QMessageBox.warning(parent, title, f"Printing is not available on this computer.\n\n{exc}")
 
 
+def backup_lines(status: dict) -> list[str]:
+    """What the Backup part says about each kind of copy, problems first."""
+    lines = list(status.get("warnings") or [])
+    lines.append(f"{status.get('offline_message') or ''} {status.get('cloud_message') or ''}".strip())
+    if status.get("copy_enabled"):
+        when = str(status.get("last_copy_at") or "")[:10]
+        lines.append(f"Copied to {status.get('copy_folder')} on {when}." if when else "Not copied to the other place yet.")
+        if status.get("last_copy_error"):
+            lines.append(status["last_copy_error"])
+    if status.get("last_test_message") and status.get("last_test_ok") is not False:
+        lines.append(f"{str(status.get('last_test_at') or '')[:10]}: {status['last_test_message']}")
+    return [line for line in lines if line]
+
+
 class ReportsPage(QWidget):
     def __init__(self):
         super().__init__()
@@ -239,7 +253,6 @@ class ReportsPage(QWidget):
         self.url.setPlaceholderText("https://backup.example/smartpark")
         self.token = QLineEdit()
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
-        self.token.setPlaceholderText("Leave blank to keep the saved token")
         self.hours = QLineEdit("24")
         self.enabled = QComboBox()
         self.enabled.addItem("Off", False)
@@ -249,6 +262,19 @@ class ReportsPage(QWidget):
         form.addRow("Cloud token", self.token)
         form.addRow("Cloud every (hours)", self.hours)
         form.addRow("Cloud backup", self.enabled)
+        self.copy_folder = QLineEdit()
+        self.copy_folder.setPlaceholderText(r"\\computer\share\Zirp   or   E:\Zirp")
+        self.copy_user = QLineEdit()
+        self.copy_user.setPlaceholderText("Only if the network folder asks for one")
+        self.copy_password = QLineEdit()
+        self.copy_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.copy_enabled = QComboBox()
+        self.copy_enabled.addItem("Off", False)
+        self.copy_enabled.addItem("On", True)
+        form.addRow("Copy every night to (another computer or disk)", self.copy_folder)
+        form.addRow("User name for that folder", self.copy_user)
+        form.addRow("Password for that folder", self.copy_password)
+        form.addRow("Nightly copy", self.copy_enabled)
         layout.addLayout(form)
         actions = QHBoxLayout()
         save = QPushButton("Save backup schedule")
@@ -257,11 +283,13 @@ class ReportsPage(QWidget):
         offline.clicked.connect(self.download_backup)
         cloud = QPushButton("Run cloud backup now")
         cloud.clicked.connect(self.run_cloud)
+        copy_now = QPushButton("Copy now")
+        copy_now.clicked.connect(self.run_copy)
         snooze = QPushButton("Remind me tomorrow")
         snooze.clicked.connect(self.snooze)
         manage = api.can("settings.manage")
-        self.save_btn, self.offline_btn, self.cloud_btn, self.snooze_btn = save, offline, cloud, snooze
-        for button in (save, offline, cloud):
+        self.save_btn, self.offline_btn, self.cloud_btn, self.copy_btn, self.snooze_btn = save, offline, cloud, copy_now, snooze
+        for button in (save, offline, copy_now, cloud):
             button.setVisible(manage)
             actions.addWidget(button)
         actions.addWidget(snooze)
@@ -324,12 +352,17 @@ class ReportsPage(QWidget):
 
     def _apply_backup(self, status: dict):
         status = status or {}
-        self.backup_status.setText(f"{status.get('offline_message') or ''} {status.get('cloud_message') or ''}".strip())
+        self.backup_status.setText("\n".join(backup_lines(status)))
         self.backup_type = status.get("file_type") or self.backup_type
         self.days.setText(str(status.get("reminder_days") or 7))
         self.url.setText(status.get("cloud_url") or "")
         self.hours.setText(str(status.get("cloud_interval_hours") or 24))
         self.enabled.setCurrentIndex(1 if status.get("cloud_enabled") else 0)
+        self.copy_folder.setText(status.get("copy_folder") or "")
+        self.copy_user.setText(status.get("copy_user") or "")
+        self.copy_enabled.setCurrentIndex(1 if status.get("copy_enabled") else 0)
+        for field, known in ((self.token, "cloud_token_set"), (self.copy_password, "copy_password_set")):
+            field.setPlaceholderText("Saved. Leave blank to keep it" if status.get(known) else "")
 
     def _load_backup(self):
         run_task(self, lambda: api.get("/backup"), self._apply_backup,
@@ -341,12 +374,18 @@ class ReportsPage(QWidget):
             "cloud_url": self.url.text().strip(),
             "cloud_interval_hours": int(self.hours.text() or "24"),
             "cloud_enabled": self.enabled.currentIndex() == 1,
+            "copy_folder": self.copy_folder.text().strip(),
+            "copy_user": self.copy_user.text().strip(),
+            "copy_enabled": self.copy_enabled.currentIndex() == 1,
         }
+        if self.copy_password.text():
+            payload["copy_password"] = self.copy_password.text()
         if self.token.text():
             payload["cloud_token"] = self.token.text()
         def done(status):
             self._apply_backup(status)
             self.token.clear()
+            self.copy_password.clear()
             show_status(self, "Backup schedule saved.")
         run_task(self, lambda: api.patch("/backup", payload), done, buttons=self.save_btn, busy_text="Saving…", title="Backup")
 
@@ -365,6 +404,14 @@ class ReportsPage(QWidget):
     def run_cloud(self):
         run_task(self, lambda: api.post("/backup/cloud", {}, timeout=BACKUP_TIMEOUT), self._apply_backup,
                  buttons=self.cloud_btn, busy_text="Uploading…", title="Backup")
+
+    def run_copy(self):
+        run_task(self, lambda: api.post("/backup/copy", {}, timeout=BACKUP_TIMEOUT), self._apply_backup,
+                 buttons=self.copy_btn, busy_text="Copying…", title="Backup", on_error=self._copy_failed)
+
+    def _copy_failed(self, message, _exc):
+        QMessageBox.warning(self, "Backup", message)
+        self._load_backup()
 
     def snooze(self):
         run_task(self, lambda: api.post("/backup/snooze", {}), self._apply_backup,

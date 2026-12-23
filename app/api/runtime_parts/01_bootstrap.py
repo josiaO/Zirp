@@ -538,6 +538,12 @@ async def lifespan(app: FastAPI):
             _supervise_background_loop("manual-open-alerts", manual_open_alerts.delivery_loop),
             name="manual-open-alerts",
         )
+        from app.services import backup as site_backup
+
+        backup_task = asyncio.create_task(
+            _supervise_background_loop("backup-copies", site_backup.due_loop),
+            name="backup-copies",
+        )
         from app.services import lane_sweeper
 
         sweeper_task = asyncio.create_task(
@@ -546,6 +552,7 @@ async def lifespan(app: FastAPI):
         )
     else:
         alerts_task = asyncio.create_task(asyncio.sleep(0), name="manual-open-alerts-disabled")
+        backup_task = asyncio.create_task(asyncio.sleep(0), name="backup-copies-disabled")
         # An Edge Node heartbeats so the Site Server leaves its gates alone;
         # if it stops, the Site Server takes them over after 45 s.
         from app.services.node_scope import node_heartbeat_loop
@@ -585,7 +592,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        tasks = (ingest, outbox, hvx_watch, fusion_flush, payments_reconcile, onvif_events, diagnostics, watchdog_task, link_probe, alerts_task, sweeper_task, loop_task, board_task, media_transfer_task)
+        tasks = (ingest, outbox, hvx_watch, fusion_flush, payments_reconcile, onvif_events, diagnostics, watchdog_task, link_probe, alerts_task, backup_task, sweeper_task, loop_task, board_task, media_transfer_task)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

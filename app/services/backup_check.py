@@ -140,13 +140,24 @@ def check_backup(backup: Path, *, scratch_dir: Path | None = None) -> dict[str, 
     if room < need:
         raise RuntimeError(f"Not enough free disk space to test the backup ({need // 1024**2} MB needed).")
     if postgres:
-        with scratch_server(scratch_dir) as url:
-            try:
-                with script_from(backup) as script:
-                    load_script(url, script)
-            except RuntimeError as exc:
-                raise BackupCheckError(f"The backup could not be restored: {exc}") from exc
-            return _look(url, backup)
+        need_tool("pg_restore")
+        need_tool("psql")              # a missing program says nothing about the backup
+        readable = False
+        try:
+            with script_from(backup) as script:
+                readable = True        # a damaged file is found before a server is started
+                with scratch_server(scratch_dir) as url:
+                    try:
+                        load_script(url, script)
+                    except RuntimeError as exc:
+                        raise BackupCheckError(f"The backup could not be restored: {exc}") from exc
+                    return _look(url, backup)
+        except BackupCheckError:
+            raise
+        except RuntimeError as exc:
+            if readable:
+                raise
+            raise BackupCheckError(f"The backup could not be read: {exc}") from exc
     folder = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX, dir=scratch_dir))
     try:
         conn = sqlite3.connect(folder / "scratch.db")

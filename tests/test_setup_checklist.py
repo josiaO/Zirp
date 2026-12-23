@@ -119,7 +119,7 @@ def test_backup_and_disk(site, db, monkeypatch):  # noqa: F811
     db.add(row); db.commit()
     assert rows(client, headers)[0]["backup"]["state"] == "ready"
     # A cloud copy that failed is not a backup.
-    row.value = {"last_offline_at": (NOW - timedelta(days=3)).isoformat(), "last_cloud_at": NOW.isoformat(), "last_cloud_ok": False}
+    row.value = {"last_offline_at": (NOW - timedelta(days=3)).isoformat(), "last_cloud_at": NOW.isoformat(), "last_cloud_ok": False}   # as earlier versions wrote it
     db.commit()
     assert rows(client, headers)[0]["backup"]["state"] == "attention"
     # The nightly task's own copies count, and one that stopped is said even when a hand-made one is fresh.

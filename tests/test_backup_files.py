@@ -174,14 +174,18 @@ def test_a_damaged_backup_changes_nothing(site, tmp_path, damage):
         backup_check.check_backup(made)
 
 
-def test_the_restore_test_reports_what_it_found(site, tmp_path):
+def test_the_restore_test_reports_what_it_found(site, tmp_path, monkeypatch, capsys):
     made = Path(release_tool.backup(tmp_path / "x")["path"])
     found = backup_check.check_backup(made, scratch_dir=tmp_path)
     assert found["visits"] == 1 and found["schema_revision"] == "0027"
     assert not list(tmp_path.glob(f"{backup_check.SCRATCH_PREFIX}*"))
+    # As the nightly task does it: written down, and a bad one is reported to the caller.
+    monkeypatch.setattr(release_tool, "_configure_database", lambda: None)
+    ask = ["restore-test", "--in", str(made), "--if-due"]
+    assert release_tool.main(ask) == 0 and "1 visits" in capsys.readouterr().out
+    assert release_tool.main(ask) == 0 and "not due" in capsys.readouterr().out
     Path(f"{made}.json").write_text('{"schema_revision": "0031"}', encoding="utf-8")
-    with pytest.raises(backup_check.BackupCheckError, match="0031"):
-        backup_check.check_backup(made)
+    assert release_tool.main(ask[:3]) == 4 and "0031" in capsys.readouterr().out
 
 
 def test_the_restore_test_of_an_sqlite_backup(tmp_path):

@@ -4,6 +4,8 @@ from app.desktop.charts import (
     CRITICAL, GOOD, WARNING, ChartCard, ChartData, ColumnChart, LineChart, MeterList, Series, StatTile,
 )
 
+from app.desktop.theme import state_colour
+
 # Lane states arrive as codes ("states") and are worded here, in the
 # desktop's language; the words the server sends follow the site language.
 LANE_STATE_WORDS = {
@@ -100,6 +102,8 @@ class Dashboard(QWidget):
         self.lanes.setMinimumHeight(110)
         self.layout.addWidget(self.lanes)
         self.alert=QLabel(""); self.alert.setWordWrap(True); self.layout.addWidget(self.alert)
+        self.backup_problem=QLabel(""); self.backup_problem.setWordWrap(True); self.backup_problem.setVisible(False)
+        self.layout.addWidget(self.backup_problem)
         self.backup=QLabel(""); self.backup.setWordWrap(True); self.layout.addWidget(self.backup)
         backup_row=QHBoxLayout()
         self.open_reports=QPushButton("Open reports"); self.open_reports.clicked.connect(self._open_reports); self.open_reports.setVisible(False)
@@ -330,6 +334,7 @@ class Dashboard(QWidget):
     def _load_backup(self):
         def failed(_message, _exc):
             self.backup.setText("")
+            self.backup_problem.setVisible(False)
             self.open_reports.setVisible(False)
             self.snooze_backup.setVisible(False)
         run_task(self, lambda: api.get("/backup"), self._show_backup, on_error=failed)
@@ -342,7 +347,12 @@ class Dashboard(QWidget):
         if status.get("cloud_due"):
             bits.append(status.get("cloud_message") or "Cloud backup is due.")
         self.backup.setText(" ".join(bit for bit in bits if bit))
-        self.open_reports.setVisible(due)
+        # A missing or bad backup stays on the screen: "Remind me tomorrow" is for the hand-made copy.
+        problems=list(status.get("warnings") or [])
+        self.backup_problem.setText("\n".join(problems))
+        self.backup_problem.setStyleSheet(f"color:{state_colour('bad')};font-weight:700")
+        self.backup_problem.setVisible(bool(problems))
+        self.open_reports.setVisible(due or bool(problems))
         self.snooze_backup.setVisible(due)
     def _open_reports(self):
         window=self.window()

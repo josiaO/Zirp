@@ -3,6 +3,7 @@
     python -m app.release_tool revision
     python -m app.release_tool backup  --out FILE
     python -m app.release_tool restore --in  FILE --yes
+    python -m app.release_tool restore-test --in FILE [--if-due]      (into a scratch database, never the site's)
     python -m app.release_tool version
     python -m app.release_tool kiosk-tls      (the secure kiosk port; makes its certificate if there is none)
 
@@ -196,6 +197,9 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("restore")
     r.add_argument("--in", dest="src", required=True)
     r.add_argument("--yes", action="store_true", help="confirm: this replaces the current database")
+    t = sub.add_parser("restore-test")
+    t.add_argument("--in", dest="src", required=True)
+    t.add_argument("--if-due", action="store_true", help="only when the last good test is a month old")
     args = parser.parse_args(argv)
     if args.command == "health":
         # Plain HTTP GET with every proxy disabled: what the installer uses to
@@ -231,6 +235,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "backup":
         print(json.dumps(backup(Path(args.out))))
         return 0
+    if args.command == "restore-test":
+        from app.db import SessionLocal
+        from app.services.backup import restore_test_due, run_restore_test
+
+        with SessionLocal() as db:
+            if args.if_due and not restore_test_due(db):
+                print(json.dumps({"ok": True, "message": "not due"}))
+                return 0
+            result = run_restore_test(db, Path(args.src))
+        print(json.dumps(result))
+        return 4 if result["ok"] is False else 0
     if not args.yes:
         print("Refusing to restore without --yes (this replaces the current database).", file=sys.stderr)
         return 2

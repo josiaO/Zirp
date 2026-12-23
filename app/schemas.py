@@ -404,6 +404,10 @@ class BackupSettingsUpdate(BaseModel):
     cloud_url: str | None = None
     cloud_token: str | None = None
     cloud_interval_hours: int | None = None
+    copy_enabled: bool | None = None
+    copy_folder: str | None = Field(default=None, max_length=400)
+    copy_user: str | None = Field(default=None, max_length=200)
+    copy_password: str | None = Field(default=None, max_length=300)
 
 
 class VehicleUpdate(BaseModel):

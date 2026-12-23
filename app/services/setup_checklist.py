@@ -24,7 +24,7 @@ log = logging.getLogger("smartpark.setup_checklist")
 
 ANSWERS_KEY = "setup_barrier_tests"
 SIDES = ("ENTRY", "EXIT")
-BACKUP_WITHIN = timedelta(hours=36)     # one night missed is still seen the next day
+BACKUP_WITHIN = timedelta(hours=36)     # as STALE_AFTER in app/services/backup.py
 COPY_ELSEWHERE_WITHIN = timedelta(days=7)
 LOW_DISK_PERCENT = 20
 LOW_DISK_BYTES = 2 * 1024**3
@@ -151,10 +151,10 @@ def _card(name: str) -> Callable[[Session, list], dict[str, Any]]:
 
 
 def _backup(db: Session, _devices: list) -> dict[str, Any]:
-    from app.services.backup import public_backup_status
+    from app.services.backup import last_nightly, public_backup_status
 
     status = public_backup_status(db)
-    times = [status.get("last_offline_at"), status.get("last_cloud_at") if status.get("last_cloud_ok") else None]
+    times = [status.get("last_offline_at"), status.get("last_cloud_at"), status.get("last_copy_at")]
     done = []
     for value in times:
         try:
@@ -163,7 +163,7 @@ def _backup(db: Session, _devices: list) -> dict[str, Any]:
             continue
         done.append(when if when.tzinfo else when.replace(tzinfo=timezone.utc))
     now = datetime.now(timezone.utc)
-    nightly = _last_nightly()
+    nightly = last_nightly()
     saved = max(done) if done else None
     elsewhere = "Save one outside this computer too, under Reports: a broken disk takes the nightly copies with it."
     if nightly and now - nightly <= BACKUP_WITHIN:
@@ -176,15 +176,6 @@ def _backup(db: Session, _devices: list) -> dict[str, Any]:
     if saved and now - saved <= BACKUP_WITHIN:
         return _row(READY, f"Last saved by hand on {saved.date().isoformat()}. {first}")
     return _row(ATTENTION, f"{first} Save one now under Reports.")
-
-
-def _last_nightly() -> datetime | None:
-    """When the newest copy of the "Zirp Nightly Backup" task (zirpctl backup -Daily) was finished."""
-    from app.services.database_dump import backup_files
-
-    # No files either when the folder cannot be read: it is for the services and administrators only.
-    files = backup_files(Path(settings.data_dir) / "backups" / "daily")
-    return datetime.fromtimestamp(files[0].stat().st_mtime, timezone.utc) if files else None
 
 
 def _disk(_db: Session, _devices: list) -> dict[str, Any]:

@@ -58,8 +58,12 @@ def backup_update(
     payload: BackupSettingsUpdate,
     db: Session = Depends(get_db),
     user: User = Depends(require("settings.manage")),
+    token: str | None = Depends(oauth2_scheme),
 ):
-    from app.services.backup import public_backup_status, save_backup_settings
+    from app.services import step_up
+    from app.services.backup import changes_a_destination, public_backup_status, save_backup_settings
+    if changes_a_destination(db, payload.model_dump(exclude_unset=True)):
+        step_up.demand(db, token, user)       # the whole database would go to a new place
     try:
         save_backup_settings(db, payload.model_dump(exclude_unset=True))
     except ValueError as exc:
@@ -118,6 +122,21 @@ def backup_cloud(db: Session = Depends(get_db), user: User = Depends(require("se
     except Exception as exc:
         raise HTTPException(502, str(exc)) from exc
     write_audit(db, user, "backup.cloud", "site", "backup", "ok")
+    db.commit()
+    return status
+
+
+@app.post("/backup/copy")
+def backup_copy_now(db: Session = Depends(get_db), user: User = Depends(require("settings.manage"))):
+    from app.services.backup import copy_newest
+    from app.services.backup_copy import CopyFailed
+    try:
+        status = copy_newest(db)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except CopyFailed as exc:
+        raise HTTPException(502, str(exc)) from exc
+    write_audit(db, user, "backup.copy", "site", "backup", "ok")
     db.commit()
     return status
 

@@ -808,7 +808,7 @@ function Register-BackupTask {
         -WorkingDirectory (Join-Path $Root "bin")
     $trigger = New-ScheduledTaskTrigger -Daily -At "02:30"
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-        -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
+        -ExecutionTimeLimit (New-TimeSpan -Hours 6) -MultipleInstances IgnoreNew
     $principal = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $BackupTask -Action $taskAction -Trigger $trigger -Settings $settings `
         -Principal $principal -Force | Out-Null
@@ -1458,9 +1458,19 @@ try {
             if (-not (Test-Path (Join-Path $DataDir "deployment.json"))) {
                 Write-Host "This computer is not set up yet (no deployment.json): nothing to back up."
             } elseif ($Daily) {
-                Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) $DailyBackupDir | Out-Null
+                $made = Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) $DailyBackupDir
                 Remove-OldBackups $DailyBackupDir $DailyBackupsKept
                 Add-History "backup-daily" @{ label = $Label }
+                # Once a month: does it restore? Into a scratch database of its own, never the site's.
+                $test = Invoke-ReleaseTool $Current @("restore-test", "--in", $made, "--if-due")
+                $said = Get-ToolAnswer $test.Output "message"
+                if ($test.Code -ne 0) {
+                    Add-History "backup-test-failed" @{ file = $made; error = $said }
+                    Write-Warning "The backup $made did not pass its restore test. $said"
+                } elseif ($said -and $said -ne "not due") {
+                    Add-History "backup-test" @{ file = $made; result = $said }
+                    Write-Host $said
+                }
             } else {
                 Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) | Out-Null
             }

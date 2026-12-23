@@ -151,7 +151,9 @@ to the previous version if the new one doesn't come up healthy.
 | Backup | When | Where |
 |---|---|---|
 | Pre-update dump | Automatically before every update | `C:\ProgramData\SmartParkEdge\backups\pre-upgrade` (last 5 kept) |
-| Manual dump | `zirpctl backup` | same folder |
+| Nightly backup | Every night at 02:30, by the Windows task *Zirp Nightly Backup* | `C:\ProgramData\SmartParkEdge\backups\daily` (last 7 kept) |
+| Nightly copy | Optional: after each nightly backup, **Backup** page | Another disk or a network folder you choose (last 14 kept) |
+| Manual dump | `zirpctl backup` | same folder as the pre-update dumps |
 | Offline copy | Desktop **Backup** page: save to a USB drive; Zirp reminds you when it's overdue | where you save it |
 | Cloud copy | Optional, scheduled (24 h by default), **Backup** page | your backup URL |
 
@@ -164,6 +166,39 @@ Manual backup from an administrator PowerShell:
 
 ```powershell
 & "C:\Program Files\Zirp\bin\zirpctl.ps1" backup -Label before-maintenance
+```
+
+### Copies in another place
+
+A broken disk or a stolen computer takes the nightly backups with it. Under
+**Reports → Backup** set a folder on another disk (`E:\Zirp`) or another
+computer (`\\computer\share\Zirp`). For a network folder also give the user
+name and password of an account that may write there: the Site Service has no
+Windows user of its own that another computer would know. Use an account that
+can do nothing else. The password is kept with the site's other secrets, never
+in the database.
+
+Each copy is read back before it counts. If the other computer is off, Zirp
+tries again every hour. It removes only its own oldest copies
+(`zirp-<date>-<time>-…`); other files in the folder are left alone. A backup
+holds everything in the site database: let only the owner read the folder.
+
+### Is there a good backup?
+
+The dashboard says so when the last good backup is older than 36 hours, when
+the nightly copy has not worked for as long, and when a restore test failed.
+"Remind me tomorrow" does not hide these.
+
+Once a month the nightly task restores the new backup in a test: into a
+PostgreSQL server that exists only for that test, with its own folder and port,
+and not into the site's server. It needs the PostgreSQL programs on the Site
+Server and free disk space of about 12 times the backup's size; the Backup page
+says when it could not be tried. A test that did not pass is repeated the next
+night. To run it by hand (administrator PowerShell):
+
+```powershell
+cd "C:\Program Files\Zirp\current"
+.\python64\python.exe -m app.release_tool restore-test --in "C:\ProgramData\SmartParkEdge\backups\daily\<file>.dump"
 ```
 
 ### Restoring
