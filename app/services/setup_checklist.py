@@ -25,6 +25,7 @@ log = logging.getLogger("smartpark.setup_checklist")
 ANSWERS_KEY = "setup_barrier_tests"
 SIDES = ("ENTRY", "EXIT")
 BACKUP_WITHIN = timedelta(hours=36)     # one night missed is still seen the next day
+COPY_ELSEWHERE_WITHIN = timedelta(days=7)
 LOW_DISK_PERCENT = 20
 LOW_DISK_BYTES = 2 * 1024**3
 
@@ -161,14 +162,29 @@ def _backup(db: Session, _devices: list) -> dict[str, Any]:
         except ValueError:
             continue
         done.append(when if when.tzinfo else when.replace(tzinfo=timezone.utc))
-    # Honest until Zirp has a nightly backup of its own.
-    by_hand = "Zirp does not make one by itself at night yet: save one every day under Reports."
-    if not done:
-        return _row(ATTENTION, f"No backup has been saved yet. {by_hand}")
-    last = max(done)
-    if datetime.now(timezone.utc) - last > BACKUP_WITHIN:
-        return _row(ATTENTION, f"The last backup is from {last.date().isoformat()}. {by_hand}")
-    return _row(READY, f"Last saved {last.date().isoformat()}. {by_hand}")
+    now = datetime.now(timezone.utc)
+    nightly = _last_nightly()
+    saved = max(done) if done else None
+    elsewhere = "Save one outside this computer too, under Reports: a broken disk takes the nightly copies with it."
+    if nightly and now - nightly <= BACKUP_WITHIN:
+        text_ = f"Zirp made its last nightly copy on {nightly.date().isoformat()}."
+        return _row(READY, text_ if saved and now - saved <= COPY_ELSEWHERE_WITHIN else f"{text_} {elsewhere}")
+    if nightly:
+        return _row(ATTENTION, f"The last nightly copy is from {nightly.date().isoformat()}. Zirp should make one every night at 02:30: "
+                               "is this computer on, and is there room on the disk?")
+    first = "Zirp makes one by itself every night at 02:30; there is none on this computer yet."
+    if saved and now - saved <= BACKUP_WITHIN:
+        return _row(READY, f"Last saved by hand on {saved.date().isoformat()}. {first}")
+    return _row(ATTENTION, f"{first} Save one now under Reports.")
+
+
+def _last_nightly() -> datetime | None:
+    """When the newest copy of the "Zirp Nightly Backup" task (zirpctl backup -Daily) was finished."""
+    try:
+        times = [f.stat().st_mtime for f in (Path(settings.data_dir) / "backups" / "daily").glob("*.sql")]
+    except OSError:     # the folder is for the services and administrators only
+        return None
+    return datetime.fromtimestamp(max(times), timezone.utc) if times else None
 
 
 def _disk(_db: Session, _devices: list) -> dict[str, Any]:

@@ -49,7 +49,7 @@ def test_an_empty_site(site):  # noqa: F811
     assert found["database"]["state"] == "ready"
     assert (found["cameras"]["state"], found["backup"]["state"]) == ("attention", "attention")
     assert (found["barriers"]["state"], found["printer"]["state"], found["kiosks"]["state"], found["payments"]["state"]) == ("off",) * 4
-    assert "does not make one by itself" in found["backup"]["text"]
+    assert "by itself every night" in found["backup"]["text"]
     assert todo == sum(row["state"] == "attention" for row in found.values())
 
 
@@ -115,6 +115,20 @@ def test_backup_and_disk(site, db, monkeypatch):  # noqa: F811
     row.value = {"last_offline_at": (NOW - timedelta(days=3)).isoformat(), "last_cloud_at": NOW.isoformat(), "last_cloud_ok": False}
     db.commit()
     assert rows(client, headers)[0]["backup"]["state"] == "attention"
+    # The nightly task's own copies count, and one that stopped is said even when a hand-made one is fresh.
+    daily = sc.Path(sc.settings.data_dir) / "backups" / "daily"
+    daily.mkdir(parents=True)
+    copy = daily / "20260101-023000-nightly.sql"
+    copy.write_text("-- made up")
+    found = rows(client, headers)[0]["backup"]
+    assert found["state"] == "ready" and "outside this computer" not in found["text"]      # saved by hand 3 days ago
+    row.value = {}; db.commit()
+    assert "outside this computer" in rows(client, headers)[0]["backup"]["text"]
+    row.value = {"last_offline_at": NOW.isoformat()}; db.commit()
+    old = (NOW - timedelta(days=4)).timestamp()
+    os.utime(copy, (old, old))
+    found = rows(client, headers)[0]["backup"]
+    assert found["state"] == "attention" and "last nightly copy" in found["text"]
     Usage = namedtuple("Usage", "total used free")
     for free, state in ((50, "ready"), (15, "attention")):
         monkeypatch.setattr(sc.shutil, "disk_usage", lambda _p, free=free: Usage(100 * 1024**3, 0, free * 1024**3))
