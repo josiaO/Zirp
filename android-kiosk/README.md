@@ -205,13 +205,26 @@ Create the one release key once, back it up offline, and never lose it (a
 kiosk only accepts updates signed with the same key):
 
 ```powershell
-powershell -File tools\make-release-key.ps1 -KeyStore C:\keys\zirp-kiosk.jks
-.\gradlew.bat :app:assembleRelease
+powershell -ExecutionPolicy Bypass -File tools\make-release-key.ps1 -KeyStore C:\keys\zirp-kiosk.jks
 ```
 
 (`sh tools/make-release-key.sh ~/keys/zirp-kiosk.jks` on Ubuntu.) The script
-writes the git-ignored `keystore.properties`; without it release builds are
-unsigned.
+asks for a password and writes the git-ignored `keystore.properties`, which
+says where the key is. The password is in no file: keep it in a password
+manager, and a copy of the key and the password offline in two places.
+
+For every release, raise `versionCode` and `versionName` in
+`app/build.gradle.kts`, set `JAVA_HOME` to the JDK 17 folder, and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build-release.ps1
+```
+
+It runs the tests, builds, and refuses anything unsigned, signed with a debug
+key or built for debugging. The result is `release/Zirp-Kiosk-<version>.apk`
+with its `.sha256`: the files to put on the release page. It prints the key's
+fingerprint, which must be the same every time. Without the key,
+`gradlew :app:assembleRelease` stops and says so.
 
 ## What only the bench can confirm
 

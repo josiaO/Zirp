@@ -175,4 +175,10 @@ For a debugging build that keeps the source, add `-IncludeSource`.
      dist\installer\Zirp-Setup-1.0.0-rc5.BUILD-INFO.json
    ```
 
+   Add the kiosk app when it changed:
+   `android-kiosk\release\Zirp-Kiosk-<version>.apk` and its `.sha256`, made by
+   `android-kiosk\tools\build-release.ps1` (see
+   [Release signing](../android-kiosk/README.md#release-signing)). Never publish
+   `app-debug.apk`: a kiosk that has it cannot be updated to the signed app.
+
 The installer is about 230 MB, so the upload takes a while on a slow line.

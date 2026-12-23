@@ -12,3 +12,4 @@ captures/
 keystore.properties
 /app/release/
 !gradle/wrapper/gradle-wrapper.jar
+/release/
