@@ -19,7 +19,9 @@ from PySide6.QtWidgets import (
 
 from .api import api
 from .common import Worker, _stop_thread, run_task
+from .fold_help import add_help, with_help
 from .frame_mailbox import FrameOrderGuard
+from .settings_help import HELP as SETTINGS_HELP
 from .streams import MjpegStream
 from .video import VideoCanvas
 
@@ -335,6 +337,7 @@ class CalibrationWindow(QDialog):
         form.addRow("Most glare / black allowed", self.max_clip)
         form.addRow("Best of up to", self.frames)
         form.addRow("…within", self.window_s)
+        add_help(form, SETTINGS_HELP["calibration"])
         for widget in (self.enabled, self.min_w, self.min_h, self.min_det, self.min_ocr, self.min_sharp,
                        self.min_bright, self.max_bright, self.max_clip, self.frames, self.window_s):
             signal = getattr(widget, "valueChanged", None) or getattr(widget, "toggled")
@@ -348,13 +351,11 @@ class CalibrationWindow(QDialog):
         self.rule_checks = {}
         for rule, label in RULE_LABELS:
             check = QCheckBox(label)
-            check.setToolTip(RULE_HELP.get(rule, "") + "\n\nTicked: a read that breaks this rule is not stored "
-                             "(no session, no barrier).\nNot ticked: the rule only helps choose the best picture; "
-                             "the car is always stored.")
             check.toggled.connect(self._mark_dirty)
-            rules_form.addWidget(check)
+            rules_form.addWidget(with_help(check, rule, RULE_HELP))
             self.rule_checks[rule] = check
-        hint = QLabel("Not ticked = only used to choose the best picture; the car is still stored.")
+        hint = QLabel("Ticked: a car that breaks the rule is not stored, so it gets no visit and no barrier. "
+                      "Not ticked: the rule only helps to choose the best picture; the car is still stored.")
         hint.setObjectName("muted"); hint.setWordWrap(True)
         rules_form.addWidget(hint)
         rv.addWidget(rules_box)

@@ -154,14 +154,14 @@ def sample_document(db: Session | None, overrides: dict[str, Any] | None = None)
 
     from app.domain.receipt_engine import render_entry_receipt
     from app.infrastructure.hardware.printers import ReceiptDocument, qr_png_bytes
-    from app.services.site_policy import as_site_local, site_policy
+    from app.services.site_policy import format_when, site_policy
 
     cfg = validate(overrides or {}, ticket_settings(db))
-    when = as_site_local(datetime.now(timezone.utc), site_policy(db) if db is not None else None)
+    when = format_when(datetime.now(timezone.utc), site_policy(db) if db is not None else None, zone=True)
     content = render_entry_receipt(
         site_name=ticket_site_name(db),
         plate="T123ABC",
-        entry_time=when.strftime("%d %b %Y %H:%M %Z"),
+        entry_time=when,
         entry_lane="Entry 1",
         human_reference="8Q7K-4M2P",
         qr_payload="SAMPLE-TICKET",

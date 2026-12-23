@@ -181,13 +181,31 @@ reader and **To a file** printer. Switch to the real ones when that works.
 
 ## Voice and sounds
 
+**For every kiosk at once, from the PC.** In the desktop app open
+**Settings → Kiosks** (needs permission to manage settings):
+
+1. Choose **English voice**, **Kiswahili voice** or **Alert sounds**.
+2. Select a line and press **Upload…**, or **Upload a folder…** to add many
+   files named as in the table below. MP3, M4A/AAC, OGG, WAV, 3GP and AMR,
+   up to 3 MB each. **Play** lets you hear it, **Remove** goes back.
+3. Choose the look (Cyber, or Light for a screen in direct sun), the volume,
+   the texts and what drivers may do, then **Save kiosk options**. An option
+   left on *Each kiosk's own setup* is decided by the kiosk itself.
+
+Kiosks collect changes by themselves within about a minute, only while no
+driver is using them, and keep them when the PC is off. The page shows which
+kiosks are up to date; kiosk app 0.3.0 or newer is needed.
+A recording made on a kiosk itself (below) is used before the one from the PC.
+
+**On one kiosk only**, in its setup:
+
 The kiosk talks drivers through each step in their language ("Please insert
 your notes", "Paid. Please take your receipt", the amounts) and plays short
 sounds: a tap, a note taken, paid, a problem, help.
 
 - **Your own voice.** In setup, **Record or import voice…** lists every
   sentence in English and Kiswahili. Press **Record**, speak, press
-  **Stop**; **Play** to hear it. **Use device voice** goes back.
+  **Stop**; **Play** to hear it. **Remove my recording** goes back.
   Or put recordings on a USB stick and press **Import from a folder…**:
 
   ```text

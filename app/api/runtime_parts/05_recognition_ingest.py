@@ -47,7 +47,7 @@ def _show_camera_read(
         return
     if overlay:
         remember_plate_box(camera_id, overlay)
-    from app.services.captures import _crop_from_bbox, detection_zone_jpeg
+    from app.services.captures import _crop_from_bbox, detection_zone_jpeg, plate_picture
 
     # Keep the immediate live evidence consistent with persisted captures.
     # The raw callback frame is still used for processing, but the operator
@@ -55,7 +55,7 @@ def _show_camera_read(
     snapshot = detection_zone_jpeg(
         jpeg, detect_roi=detect_roi, detect_zoom=detect_zoom,
     ) or jpeg
-    zone_crop = _crop_from_bbox(jpeg, overlay) if overlay else b""
+    zone_crop = (plate_picture(jpeg, overlay) or _crop_from_bbox(jpeg, overlay)) if overlay else b""
     crop = zone_crop or crop
     snapshot_url = _publish_live_still(camera_id, "snapshots", snapshot)
     crop_url = _publish_live_still(camera_id, "crops", crop)
@@ -495,7 +495,7 @@ async def _drain_camera_events(
 async def _poll_coil_and_read(camera_id: int, handle: int, *, background: bool = False) -> None:
     """Read camera GPIO IN (ground loop) and trigger a plate read on a rising edge."""
     hvx = HVXHostClient()
-    active = int(getattr(settings, "coil_active_value", 1) or 1)
+    active = int(getattr(settings, "coil_active_value", 1))
     rising = False
     last_edge = None
     from app.services.manual_open import boom_indexes_cached

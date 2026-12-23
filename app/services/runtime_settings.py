@@ -81,6 +81,13 @@ def _read_stored() -> tuple[dict[str, Any], str | None]:
         row = db.get(SiteSetting, KEY)
         stored = dict(row.value) if row is not None and isinstance(row.value, dict) else {}
         validation = str(site_policy(db).get("plate_validation") or "")
+        # Settings -> Integrations / Advanced: those that apply without a restart.
+        from app.services import control_center
+
+        control_center.apply(db)
+        from app.services.developer import apply_log_level
+
+        apply_log_level(db)                    # Settings -> Developer -> Detailed logging
     return stored, validation
 
 

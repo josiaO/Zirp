@@ -482,3 +482,58 @@ button kbd {
   .ob-steps { gap: 5px; margin-bottom: 18px; }
   .ob-step .bar { width: 18px; }
 }
+
+/* Cyber: raised slabs lit from above, sunken fields, a floor in perspective. */
+[data-theme="cyber"] {
+  color-scheme: dark;
+  --bg: #060B16; --surface: #0E1A2E; --surface-alt: #15273F; --surface-alt-2: #1B3350;
+  --text-primary: #E8F6FF; --text-secondary: #A3BFD6; --text-tertiary: #86A5BE;
+  --border: #23425F; --border-strong: #3A6A8C;
+  --accent: #22D3EE; --accent-strong: #67E3F6; --accent-fg: #03131B;
+  --success: #4ADE80; --warning: #FFC861; --danger: #FF8F87; --info: #7CC4FF;
+  --overlay: rgba(2,5,10,.7);
+  --slab: linear-gradient(180deg, #22324A 0%, #12203A 46%, #0A1424 100%);
+  --key: linear-gradient(180deg, #3E4F66 0%, #1C2C45 48%, #0C1728 100%);
+  --lit: linear-gradient(180deg, #90E9F6 0%, #22D3EE 48%, #1DB1C8 100%);
+  --side: #0C4C56;
+  --shadow-1: inset 0 1px 0 #54657C, 0 4px 0 var(--side), 0 12px 22px rgba(0,0,0,.55);
+  --shadow-2: inset 0 1px 0 #54657C, 0 5px 0 var(--side), 0 26px 60px rgba(0,0,0,.75);
+}
+[data-theme="cyber"] body {
+  background:
+    radial-gradient(70% 30% at 50% 74%, rgba(34,211,238,.16), transparent 70%), var(--bg);
+}
+[data-theme="cyber"] :is(#login-view, .app, main) { background: transparent; }
+[data-theme="cyber"] #hdr { background: var(--slab); }
+[data-theme="cyber"] .sitem:is(.on, .active) .sl-ico { color: inherit; }
+[data-theme="cyber"] body::before {
+  content: ""; position: fixed; left: -50%; right: -50%; bottom: 0; height: 70%; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(rgba(34,211,238,.30) 1px, transparent 1px) 0 0 / 100% 46px,
+    linear-gradient(90deg, rgba(34,211,238,.30) 1px, transparent 1px) 50% 0 / 72px 100%;
+  transform: perspective(420px) rotateX(62deg); transform-origin: 50% 100%;
+  -webkit-mask-image: linear-gradient(transparent, #000); mask-image: linear-gradient(transparent, #000);
+}
+[data-theme="cyber"] :is(.card, .stat-grid, .statband, dialog) { background: var(--slab); border-color: var(--border-strong); }
+[data-theme="cyber"] dialog .card { background: transparent; }
+[data-theme="cyber"] #sidebar { background: var(--slab); }
+[data-theme="cyber"] :is(.toolbar button, .pane-actions button, .ob-foot button, .btn-prim, .btn-sec, #login-btn,
+  dialog button, button.secondary):not(.icobtn) {
+  background: var(--key); color: var(--text-primary); border: 1px solid var(--border-strong);
+  box-shadow: inset 0 1px 0 #7D8DA2, 0 3px 0 var(--side); transition: transform .06s, box-shadow .06s;
+}
+[data-theme="cyber"] :is(.toolbar button:not(.secondary):not(.danger), .btn-prim, #login-btn, dialog button[type="submit"]):not(.icobtn),
+[data-theme="cyber"] .sitem:is(.on, .active) {
+  background: var(--lit); color: var(--accent-fg); border-color: var(--accent); box-shadow: inset 0 1px 0 #D5F7FC, 0 3px 0 var(--side);
+}
+[data-theme="cyber"] :is(.toolbar button, .pane-actions button, .ob-foot button, .btn-prim, .btn-sec, #login-btn,
+  dialog button, button.secondary):not(.icobtn):not(:disabled):active {
+  transform: translateY(3px); box-shadow: inset 0 2px 4px rgba(0,0,0,.6), 0 0 0 var(--side);
+}
+[data-theme="cyber"] :is(.danger, button.danger) { color: var(--danger); }
+[data-theme="cyber"] :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  background: #030812; border-color: var(--border-strong); box-shadow: inset 0 2px 4px #000, 0 1px 0 #3A4B63;
+}
+[data-theme="cyber"] :focus-visible { outline-color: #FF5FD2; }
+@media (prefers-reduced-motion: reduce) { [data-theme="cyber"] * { transition: none !important; } }
+@media (forced-colors: active) { [data-theme="cyber"] body::before { display: none; } }

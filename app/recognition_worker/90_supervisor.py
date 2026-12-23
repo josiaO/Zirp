@@ -12,6 +12,9 @@ def main() -> int:
         return 0
     if not _configure_worker_runtime():
         return 2
+    from app.services.control_center import load_at_start
+
+    load_at_start("recognition-worker")
     print("Recognition worker reads MediaMTX cam{id}_detect when fastalpr_new_pipeline_enabled=true.")
     asyncio.run(_loop())
     return 0

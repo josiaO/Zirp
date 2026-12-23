@@ -179,7 +179,7 @@ def _hits_from_detections(engine, bgr, detections, *, save_crops: bool = False,
         crop, _xy = _crop_bgr(
             bgr,
             bbox,
-            pad_ratio=float(getattr(settings, "alpr_crop_padding_ratio", 0.18) or 0.18),
+            pad_ratio=float(getattr(settings, "alpr_crop_padding_ratio", 0.18)),
         )
         if crop is None or getattr(crop, "size", 0) == 0:
             continue

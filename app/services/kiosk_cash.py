@@ -25,6 +25,7 @@ The kiosk never sends an amount owed and never decides that a visit is paid.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 import re
 from typing import Any
@@ -519,16 +520,17 @@ def receipt_for(db: Session, intent: PaymentIntent) -> dict[str, Any]:
     if row is not None and remaining == 0 and credited == 0:
         kind = "NO_CHARGE"
     currency = (intent.currency or "TZS").upper()
-    from app.services.site_policy import site_policy
+    from app.services.site_policy import format_when, site_policy
 
-    site = str(site_policy(db).get("name") or "").strip()
+    policy = site_policy(db)
+    site = str(policy.get("name") or "").strip()
     lines = ([site.upper()[:32]] if site else []) + ["PARKING PAYMENT", f"Vehicle: {row.plate if row else '-'}"]
     entry = _site_local(db, row.entry_time) if row else None
     if entry:
-        lines.append(f"Entry: {entry.strftime('%d %b %Y %H:%M')}")
+        lines.append(f"Entry: {format_when(entry, policy, local=True)}")
     paid_at = _site_local(db, max((_aware(n.created_at) for n in notes if n.created_at), default=None))
     if paid_at:
-        lines.append(f"Paid:  {paid_at.strftime('%d %b %Y %H:%M')}")
+        lines.append(f"Paid:  {format_when(paid_at, policy, local=True)}")
     lines += [
         f"Cash inserted: {currency} {inserted:,}",
         f"Paid for parking: {currency} {credited:,}",
@@ -584,7 +586,18 @@ def heartbeat(db: Session, device: KioskDevice, payload: dict[str, Any]) -> dict
     device.health = health
     db.commit()
     return {"ok": True, "disabled": device.status != "ACTIVE", "server_time": now.isoformat(),
-            "attended": bool(device.attended), "update": None}
+            "attended": bool(device.attended), "update": None, "site_version": _site_version(db)}
+
+
+def _site_version(db: Session) -> str | None:
+    """Changes when Settings -> Kiosks changes. Never a reason for a heartbeat to fail."""
+    from app.services import kiosk_site
+
+    try:
+        return kiosk_site.version(db)
+    except Exception:
+        logging.getLogger("smartpark").warning("kiosk voice and options could not be read", exc_info=True)
+        return None
 
 
 # ---------------------------------------------------------------------------

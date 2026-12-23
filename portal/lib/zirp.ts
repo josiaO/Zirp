@@ -148,6 +148,10 @@ export type Receipt = {
   plate: string;
   entry_gate: string | null;
   entry_time: string | null;
+  /** Written the way the site's settings say. */
+  entry_time_label?: string;
+  /** Phone or e-mail from the site's settings. */
+  support_contact?: string;
   exit_time: string | null;
   currency: string;
   amount_due: number;

@@ -37,7 +37,7 @@ def publish_recognition(event: dict) -> dict:
 
 def _publish_frame(event: dict, jpeg: bytes) -> dict:
     """Archive evidence once per consensus event, not on each decoder frame."""
-    from app.services.captures import detection_zone_jpeg, _crop_from_bbox, _enhance_crop_jpeg, _write_jpeg
+    from app.services.captures import detection_zone_jpeg, _crop_from_bbox, _enhance_crop_jpeg, _write_jpeg, plate_picture
 
     if not event.get("vehicle_detected", True) or not event.get("normalized_plate"):
         raise ValueError("recognition event has no vehicle plate")
@@ -57,7 +57,7 @@ def _publish_frame(event: dict, jpeg: bytes) -> dict:
     saved = _write_jpeg("snapshots", relative, snapshot)
     event["image_ref"] = f"/media/{saved}"
     event["snapshot_zone"] = True
-    crop = _crop_from_bbox(jpeg, event.get("bbox"))
+    crop = plate_picture(jpeg, event.get("bbox")) or _crop_from_bbox(jpeg, event.get("bbox"))
     crop = _enhance_crop_jpeg(crop) or crop
     if crop:
         relative_crop = f"recognition-{identifier}.jpg"

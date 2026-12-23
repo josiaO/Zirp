@@ -97,17 +97,9 @@ by default), so a down internet link only delays them. An alert also isn't lost
 if the server stops right after the opening: the delivery loop picks up any
 opening whose alerts weren't queued yet.
 
-SMS goes through Africa's Talking and email through your SMTP server. Set them
-in `zirp.env`:
-
-```
-SMARTPARK_ALERTS_AFRICASTALKING_USERNAME=...
-SMARTPARK_ALERTS_AFRICASTALKING_API_KEY=...
-SMARTPARK_ALERTS_SMTP_HOST=smtp.example.com
-SMARTPARK_ALERTS_SMTP_USERNAME=...
-SMARTPARK_ALERTS_SMTP_PASSWORD=...
-SMARTPARK_ALERTS_SMTP_FROM=parking@example.com
-```
+Set up SMS (Africa's Talking, or any provider with an HTTP API), your mail
+server and the webhook signing key under **Settings → Integrations**, then use
+the test button there. They apply without a restart.
 
 ## Linked vehicles and fleets
 

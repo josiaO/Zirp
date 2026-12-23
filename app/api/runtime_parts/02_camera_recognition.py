@@ -140,7 +140,7 @@ def _coil_indexes(camera_id: int | None = None) -> list[int]:
     if camera_id is not None:
         now = time.monotonic()
         if now - _coil_full_scan_at.get(int(camera_id), float("-inf")) < COIL_FULL_SCAN_SECONDS:
-            default = int(getattr(settings, "coil_gpio_index", 1) or 1)
+            default = int(getattr(settings, "coil_gpio_index", 1))
             return [default]
         _coil_full_scan_at[int(camera_id)] = now
     raw = str(getattr(settings, "coil_poll_indexes", "1,2,3,4,5,6,7") or "1,2,3,4,5,6,7")
@@ -155,14 +155,14 @@ def _coil_indexes(camera_id: int | None = None) -> list[int]:
             continue
         if value not in indexes:
             indexes.append(value)
-    default = int(getattr(settings, "coil_gpio_index", 1) or 1)
+    default = int(getattr(settings, "coil_gpio_index", 1))
     if default != barrier and default not in indexes:
         indexes.insert(0, default)
     return indexes or [1]
 
 
 def _local_alpr_due(camera_id: int) -> bool:
-    wait = float(getattr(settings, "local_alpr_cooldown_seconds", 2.0) or 2.0)
+    wait = float(getattr(settings, "local_alpr_cooldown_seconds", 2.0))
     return time.monotonic() - _local_alpr_at.get(camera_id, 0.0) >= wait
 
 

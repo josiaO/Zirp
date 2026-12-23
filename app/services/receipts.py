@@ -80,10 +80,10 @@ def _base_from_public_url(public_url: str) -> str:
 
 def build_document(row: ParkingSession, *, gate: Gate | None, public_url: str) -> ReceiptDocument:
     from sqlalchemy.orm import object_session
-    from app.services.site_policy import as_site_local, site_policy
+    from app.services.site_policy import format_when, site_policy
     from app.services.ticket_settings import apply_to_document, ticket_settings
     db = object_session(row)
-    when = as_site_local(row.entry_time or utcnow(), site_policy(db) if db is not None else None).strftime("%d %b %Y %H:%M %Z")
+    when = format_when(row.entry_time or utcnow(), site_policy(db) if db is not None else None, zone=True)
     lane = gate.name if gate else (row.lane_direction or "")
     token = row.public_token or ""
     qr_payload = session_qr_payload(token, base_url=_base_from_public_url(public_url) or resolve_public_base_url())

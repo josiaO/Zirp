@@ -38,7 +38,7 @@ def engine_kwargs(url: str) -> dict:
     else:
         kwargs["poolclass"] = QueuePool
         kwargs["pool_size"] = max(1, int(getattr(settings, "db_pool_size", 5) or 5))
-        kwargs["max_overflow"] = max(0, int(getattr(settings, "db_max_overflow", 5) or 5))
+        kwargs["max_overflow"] = max(0, int(getattr(settings, "db_max_overflow", 5)))
         kwargs["pool_timeout"] = float(getattr(settings, "db_pool_timeout_seconds", 5) or 5)
         # Recycle before NAT/firewalls silently drop idle connections.
         kwargs["pool_recycle"] = 1800

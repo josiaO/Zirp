@@ -99,7 +99,10 @@ def _new_application():
     font = QFont()
     font.setPointSize(10)
     app.setFont(font)
-    apply_appearance(app, "Light")
+    from PySide6.QtCore import QSettings
+
+    from app.desktop.theme import saved_appearance
+    apply_appearance(app, *saved_appearance(QSettings("SmartPark", "OperatorDesktop")))
     # Screen language: this computer's choice, or the site's (last seen) until signed in.
     screen_language.install(app, screen_language.resolve())
     return app

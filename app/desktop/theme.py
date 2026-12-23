@@ -1,8 +1,10 @@
 """Presentation tokens for the native operator desktop; no service dependencies."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PySide6.QtGui import QColor, QPalette
+
+from . import cyber
 
 
 @dataclass(frozen=True)
@@ -22,8 +24,9 @@ PALETTES = {
     "Light": Colors("#ecebe7", "#fafaf8", "#f0f1f3", "#182638", "#475467", "#adb3bc", "#244a79", "#ffffff", "#005fcc"),
     "Dark": Colors("#141d26", "#1e2b36", "#263643", "#edf3f7", "#b4c5d2", "#63798b", "#93dece", "#102b26", "#84bcff"),
     "High contrast": Colors("#000000", "#000000", "#151515", "#ffffff", "#ffffff", "#ffffff", "#ffff00", "#000000", "#00ffff"),
+    cyber.NAME: Colors("#060b16", "#0e1a2e", "#15273f", "#e8f6ff", "#a3bfd6", "#2f5273", "#22d3ee", "#03131b", "#ff5fd2"),
 }
-APPEARANCES = ("System", "Light", "Dark", "High contrast")
+APPEARANCES = ("System", cyber.NAME, "Light", "Dark", "High contrast")
 
 
 def stylesheet(colors: Colors) -> str:
@@ -63,6 +66,11 @@ QMenuBar, QMenu, QToolBar, QStatusBar {{ background:{colors.surface}; color:{col
 QMenu::item:selected, QMenuBar::item:selected {{ background:{colors.accent}; color:{colors.selected_text}; }}
 QToolBar {{ border:0; border-bottom:1px solid {colors.border}; spacing:6px; padding:4px; }}
 QToolButton {{ padding:5px 8px; border:1px solid transparent; }}
+QToolButton#help {{ padding:0; border:1px solid {colors.border}; border-radius:13px; color:{colors.muted}; font-weight:700; }}
+QToolButton#help:checked {{ background:{colors.accent}; color:{colors.selected_text}; border-color:{colors.accent}; }}
+QToolButton#help:focus {{ border:2px solid {colors.focus}; }}
+QToolButton#helpAll {{ border:1px solid {colors.border}; border-radius:3px; }}
+QLabel#helpText {{ background:{colors.alternate}; border-left:3px solid {colors.accent}; padding:6px 10px; margin-bottom:4px; }}
 QSplitter::handle {{ background:{colors.border}; }}
 QScrollArea {{ border:0; background:transparent; }}
 QGroupBox {{ border:1px solid {colors.border}; border-radius:3px; margin-top:12px; padding-top:10px; }}
@@ -72,14 +80,45 @@ QToolTip {{ background:{colors.surface}; color:{colors.text}; border:1px solid {
 """
 
 
-def apply_appearance(application, name: str):
+# Meaning in words is always shown too; the colour only has to be readable.
+_STATES = {"good": ("#1a7f37", "#4ade80"), "warning": ("#b54708", "#ffc861"), "bad": ("#b42318", "#ff8f87")}
+
+
+def state_colour(state: str) -> str:
+    """Good / warning / bad, readable on the current light or dark appearance."""
+    from PySide6.QtWidgets import QApplication
+
+    dark = QApplication.palette().color(QPalette.ColorRole.Base).lightness() < 128
+    return _STATES[state][dark]
+
+
+def saved_appearance(settings) -> tuple[str, str]:
+    """This computer's (appearance, Cyber accent).
+
+    Cyber is the default. A computer still on the old default (Light, which was
+    stored even when nobody chose it) moves over once; any other choice, High
+    contrast above all, is kept, and choosing Light again sticks.
+    """
+    name = str(settings.value("appearance") or "")
+    if name not in APPEARANCES or (name == "Light" and not settings.value("cyberOffered")):
+        name = cyber.NAME
+        settings.setValue("appearance", name)
+    settings.setValue("cyberOffered", 1)
+    accent = str(settings.value("cyberAccent") or "")
+    return name, accent if accent in cyber.ACCENTS else cyber.DEFAULT_ACCENT
+
+
+def apply_appearance(application, name: str, accent: str = cyber.DEFAULT_ACCENT):
     if not hasattr(application, "_desktop_system_palette"):
         application._desktop_system_palette = QPalette(application.palette())
+    application.setProperty("cyberAccent", cyber.ACCENTS.get(accent, "#22d3ee") if name == cyber.NAME else None)
     if name == "System":
         application.setStyleSheet("")
         application.setPalette(application._desktop_system_palette)
         return
     colors = PALETTES[name]
+    if name == cyber.NAME:
+        colors = replace(colors, accent=application.property("cyberAccent"))
     palette = QPalette(application._desktop_system_palette)
     for role, color in (
         (QPalette.ColorRole.Window, colors.workspace),
@@ -95,7 +134,7 @@ def apply_appearance(application, name: str):
     ):
         palette.setColor(role, QColor(color))
     application.setPalette(palette)
-    application.setStyleSheet(stylesheet(colors))
+    application.setStyleSheet(stylesheet(colors) + (cyber.stylesheet(colors) if name == cyber.NAME else ""))
 
 
 LIGHT = stylesheet(PALETTES["Light"])

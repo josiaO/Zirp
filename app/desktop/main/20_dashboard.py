@@ -13,7 +13,7 @@ LANE_STATE_WORDS = {
 DASHBOARD_REFRESH_MS = 15000
 DASHBOARD_PERIOD_REFRESH_MS = 60000     # yesterday / 7 / 30 days change slowly
 BACKUP_RECHECK_SECONDS = 300
-LANE_STATE_COLOURS = {"online": "#1a7f37", "ready": "#1a7f37", "degraded": "#b54708", "offline": "#b42318"}
+LANE_STATE_COLOURS = {"online": "good", "ready": "good", "degraded": "warning", "offline": "bad"}
 DASHBOARD_PERIODS = (("today", "Today"), ("yesterday", "Yesterday"), ("7d", "Last 7 days"), ("30d", "Last 30 days"))
 COMPARED_WITH = {"today": "vs yesterday so far", "yesterday": "vs the day before",
                  "7d": "vs the 7 days before", "30d": "vs the 30 days before"}
@@ -232,7 +232,7 @@ class Dashboard(QWidget):
                 item=QTableWidgetItem(str(value))
                 code=states.get(("camera", "live_video", "plate_recognition", "barrier")[c-1]) if 1 <= c <= 4 else None
                 if code in LANE_STATE_COLOURS:
-                    item.setForeground(QColor(LANE_STATE_COLOURS[code]))
+                    item.setForeground(QColor(state_colour(LANE_STATE_COLOURS[code])))
                 self.lanes.setItem(r,c,item)
         self.lanes.setVisible(bool(lanes))
         rows_height=self.lanes.verticalHeader().defaultSectionSize() * max(1, len(lanes))

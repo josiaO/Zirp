@@ -22,7 +22,26 @@ def parking_settings(db: Session) -> dict:
         db.info["smartpark.parking_settings"] = dict(merged)
     return merged
 
+def fixed_parking_rules() -> dict[str, str]:
+    """Rules an installed site can't switch off, so the screen says so instead of
+    offering a choice that changes nothing."""
+    if str(getattr(app_settings, "deployment_profile", "DEVELOPMENT") or "DEVELOPMENT").upper() == "DEVELOPMENT":
+        return {}
+    return {
+        "receipt_policy": "REQUIRE_TAKEN_BEFORE_OPEN",
+        "exit_requires_payment": True,
+    }
+
+def check_pay_prompt(text: str) -> str:
+    """The words with {amount} and {currency} filled in, or ValueError."""
+    try:
+        return str(text).format(amount="1000", currency="TZS")
+    except (KeyError, IndexError, ValueError, AttributeError):
+        raise ValueError("Text on the exit display: only {amount} and {currency} can be filled in.") from None
+
 def save_parking_settings(db: Session, payload: dict) -> dict:
+    if payload.get("pay_prompt"):
+        check_pay_prompt(payload["pay_prompt"])
     current = parking_settings(db)
     keys = set(DEFAULT_PARKING_SETTINGS) | {"receipt_policy"}
     for key in keys:

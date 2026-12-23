@@ -42,17 +42,24 @@ let hdrHealthTimer = null;
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
 
+// Theme -> colour of the browser's own bar. The button steps through them.
+const THEMES = { cyber: "#060B16", light: "#F2F4F6", dark: "#0D1117" };
 function applyTheme(theme) {
-  const t = theme === "dark" ? "dark" : "light";
+  const t = THEMES[theme] ? theme : "light";
   document.documentElement.dataset.theme = t;
   lsSet("smartpark_theme", t);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", t === "dark" ? "#0D1117" : "#F2F4F6");
+  if (meta) meta.setAttribute("content", THEMES[t]);
 }
 function cycleTheme() {
-  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+  const order = Object.keys(THEMES);
+  applyTheme(order[(order.indexOf(document.documentElement.dataset.theme) + 1) % order.length]);
 }
-applyTheme(lsGet("smartpark_theme") || "light");
+// Cyber is the default. Someone still on the old default (light) is moved once;
+// a theme chosen after that is kept.
+const themeSaved = lsGet("smartpark_theme");
+applyTheme(!lsGet("smartpark_cyber_offered") && themeSaved !== "dark" ? "cyber" : themeSaved);
+lsSet("smartpark_cyber_offered", "1");
 localizeShortcutKeys();
 
 function toast(msg, tone) {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.zirp.kiosk.api.SiteOptions
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -125,6 +126,21 @@ data class KioskConfig(
         ).joinToString(", ")
 
     fun lines(text: String): List<String> = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** What this kiosk really does: the PC's options (Settings → Kiosks) on top of its own setup. Never saved. */
+    fun withSite(o: SiteOptions): KioskConfig = copy(
+        welcomeText = o.welcomeText ?: welcomeText,
+        payElsewhereText = o.payElsewhereText ?: payElsewhereText,
+        receiptHeader = o.receiptHeader ?: receiptHeader,
+        receiptFooter = o.receiptFooter ?: receiptFooter,
+        voiceEnabled = o.voiceEnabled ?: voiceEnabled,
+        soundsEnabled = o.soundsEnabled ?: soundsEnabled,
+        volume = o.volume ?: volume,
+        speechRate = o.speechRate ?: speechRate,
+        helpEnabled = o.helpEnabled ?: helpEnabled,
+        showPhotos = o.showPhotos ?: showPhotos,
+        allowPlateEntry = o.allowPlateEntry ?: allowPlateEntry,
+    )
 
     /**
      * The payment kiosk's own hardware in one step, as the original kiosk app drives it:

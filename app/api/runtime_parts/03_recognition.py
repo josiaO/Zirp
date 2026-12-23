@@ -101,7 +101,7 @@ async def ai_review_capture(capture_id: int, db: Session = Depends(get_db), user
     """Operator-requested second opinion on a stored capture. Stores the verdict; never edits the plate."""
     from app.services import ai_review
     if not await run_db(ai_review.enabled, db):
-        raise HTTPException(409, "AI review is disabled (SMARTPARK_AI_ENABLED=false)")
+        raise HTTPException(409, "AI second opinions are switched off. Switch them on under Settings, Integrations, AI.")
     try:
         review = await ai_review.review_capture(db, capture_id)
     except LookupError:
@@ -116,7 +116,7 @@ async def ai_incident_summary(payload: AIIncidentSummaryRequest, db: Session = D
         db, capture_ids=payload.capture_ids, plate=payload.plate, limit=payload.limit, question=payload.question or "",
     )
     if not body.get("ok") and body.get("reason") == "ai_disabled":
-        raise HTTPException(409, "AI review is disabled (SMARTPARK_AI_ENABLED=false)")
+        raise HTTPException(409, "AI second opinions are switched off. Switch them on under Settings, Integrations, AI.")
     return body
 
 

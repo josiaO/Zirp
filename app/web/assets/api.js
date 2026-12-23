@@ -1,3 +1,6 @@
+// The printer choice that is a network address, not a Windows printer name.
+const NETWORK_PRINTER = "::network";
+
 function can(permission) {
   return state.permissions.includes("*") || state.permissions.includes(permission);
 }
@@ -116,14 +119,19 @@ async function loadSim() {
     if (can("simulation.run")) {
       box.classList.remove("hidden");
       const cfg = await api("/settings/parking");
-      document.getElementById("park-receipt").checked = Boolean(cfg.receipt_required_before_open);
+      const fixed = cfg.fixed || [];
+      document.getElementById("park-policy").disabled = fixed.includes("receipt_policy");
+      document.getElementById("park-pay").disabled = fixed.includes("exit_requires_payment");
+      document.getElementById("park-fixed").classList.toggle("hidden", !fixed.length);
       document.getElementById("park-policy").value = cfg.receipt_policy || "PRINT_AND_OPEN";
       document.getElementById("park-pay").checked = Boolean(cfg.exit_requires_payment);
       document.getElementById("park-prompt").value = cfg.pay_prompt || "";
       const select = document.getElementById("park-printer");
       const printers = await api("/printers/status");
-      const chosen = cfg.printer_name || printers.printer_name || "";
-      const options = [`<option value="">File only (no paper)</option>`];
+      const network = ["escpos", "network"].includes(String(cfg.printer_adapter || "").toLowerCase());
+      const chosen = network ? NETWORK_PRINTER : cfg.printer_name || printers.printer_name || "";
+      const options = [`<option value="">File only (no paper)</option>`,
+        `<option value="${NETWORK_PRINTER}">Network printer (address under Integrations)</option>`];
       (printers.printers || []).forEach((row) => {
         const bits = [];
         if (row.is_usb) bits.push("USB");
@@ -131,7 +139,7 @@ async function loadSim() {
         const label = bits.length ? `${row.name} (${bits.join(", ")})` : row.name;
         options.push(`<option value="${row.name}">${label}</option>`);
       });
-      if (chosen && !(printers.printers || []).some((row) => row.name === chosen)) {
+      if (chosen && !network && !(printers.printers || []).some((row) => row.name === chosen)) {
         options.push(`<option value="${chosen}">${chosen}</option>`);
       }
       select.innerHTML = options.join("");

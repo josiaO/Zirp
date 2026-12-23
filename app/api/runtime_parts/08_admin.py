@@ -237,6 +237,7 @@ async def printer_status(
 
 @app.post("/printers/test")
 async def printer_test(
+    payload: dict = Body(default_factory=dict),
     db: Session = Depends(get_db),
     user: User = Depends(require_any("hardware.view", "simulation.run")),
 ):
@@ -244,6 +245,10 @@ async def printer_test(
     from app.services.receipts import _qr_png, public_receipt_url, resolve_public_base_url
     def _settings():
         cfg = parking_settings(db)
+        if "printer_adapter" in (payload or {}):
+            # The printer picked on the screen, tried before it is saved.
+            cfg = {**cfg, "printer_adapter": str(payload["printer_adapter"] or "simulated"),
+                   "printer_name": str(payload.get("printer_name") or "")}
         base_url = resolve_public_base_url(db)
         release_connection(db)
         return cfg, base_url
@@ -252,7 +257,7 @@ async def printer_test(
     token = "TEST"
     public_url = public_receipt_url(token, base_url=base_url)
     document = ReceiptDocument(
-        site_name=settings.site_name or settings.app_name,
+        site_name="Zirp",
         plate="T000TST",
         entry_time="Test print",
         entry_gate="Simulation",

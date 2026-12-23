@@ -10,4 +10,16 @@
     <color name="ink_soft">#374151</color>
     <color name="muted">#5B6472</color>
     <color name="surface">#F3F5F9</color>
+    <!-- Named by use, so values-night (the Cyber look) can replace each one. -->
+    <color name="page">#FFFFFF</color>
+    <color name="on_brand">#FFFFFF</color>
+    <color name="on_accent">#091B3F</color>
+    <color name="heading">#091B3F</color>
+    <color name="placeholder">#6B7484</color>
+    <color name="details">#222222</color>
+    <color name="faint">#6B7484</color>
+    <color name="test">#AA5500</color>
+    <color name="plate_ink">#111827</color>
+    <color name="status_bar">#091B3F</color>
+    <color name="plain_button">#D6D7D7</color>
 </resources>

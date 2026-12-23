@@ -499,7 +499,7 @@ class Cameras(QWidget):
         self._armed_pane=pane
         for p in self._all_panes():
             if p is pane:
-                p.setStyleSheet("CameraLivePane { border: 2px solid #0E7C72; }")
+                p.setStyleSheet(f"CameraLivePane {{ border: 2px solid {p.palette().highlight().color().name()}; }}")
                 p.target_chip.setText("Selected side")
             else:
                 p.setStyleSheet("")

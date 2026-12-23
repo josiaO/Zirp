@@ -19,6 +19,9 @@ interface KioskApi {
     /** JPEG bytes of a kiosk image path from a [Visit] (image_url, plate_image_url). */
     suspend fun image(path: String): ByteArray
 
+    /** Voice, sounds and options set on the PC. Servers before 1.0.0-rc34 answer 404. */
+    suspend fun site(): SiteKiosk = throw UnsupportedOperationException("site")
+
     /** A driver asks for the attendant. Servers before 1.0.0-rc19 answer 404. */
     suspend fun requestHelp(request: HelpRequest): HelpTicket = throw UnsupportedOperationException("help")
     suspend fun helpStatus(id: String): HelpTicket = throw UnsupportedOperationException("help")

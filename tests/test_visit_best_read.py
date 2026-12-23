@@ -147,10 +147,10 @@ def test_two_agreeing_frames_release_a_held_read(lane):
 
 def test_a_decided_capture_is_not_overwritten(lane):
     db, read = lane
-    asyncio.run(read("T390EAM", 0.99, 1, held=False))
-    asyncio.run(read("T390EAN", 0.995, 2, held=False))
+    asyncio.run(read("T120ABC", 0.99, 1, held=False))
+    asyncio.run(read("T120ABD", 0.995, 2, held=False))
     [row] = _rows(db)
-    assert row.plate == "T390EAM"
+    assert row.plate == "T120ABC"
     assert "visit_upgrades" not in (row.bbox or {})
 
 

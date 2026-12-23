@@ -71,6 +71,9 @@ class HttpKioskApi(
     override suspend fun heartbeat(beat: Heartbeat): HeartbeatResult =
         post(url("kiosk/v1/heartbeat"), beat.toJson().toString(), HeartbeatResult.serializer())
 
+    override suspend fun site(): SiteKiosk =
+        get(url("kiosk/v1/site"), SiteKiosk.serializer())
+
     override suspend fun requestHelp(request: HelpRequest): HelpTicket =
         post(url("kiosk/v1/help"), encode(HelpRequest.serializer(), request), HelpTicket.serializer())
 

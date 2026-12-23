@@ -190,6 +190,31 @@ KISWAHILI: dict[str, str] = {
     "Inspect gate devices and select a side before a manual command.": "Kagua vifaa vya lango na chagua upande kabla ya amri ya mkono.",
     "Manage operator accounts and their assigned access.": "Simamia akaunti za wahudumu na ruhusa zao.",
 
+    # ---- Appearance, integrations and advanced settings ---------------------
+    "Highlight colour (Cyber)": "Rangi ya msisitizo (Cyber)",
+    "The highlight colour of the Cyber appearance": "Rangi ya msisitizo ya mwonekano wa Cyber",
+    "Integrations": "Miunganisho",
+    "Kiosks": "Vibanda vya malipo",
+    "English voice": "Sauti ya Kiingereza",
+    "Kiswahili voice": "Sauti ya Kiswahili",
+    "Upload…": "Pakia…",
+    "Upload a folder…": "Pakia folda…",
+    "Uploading…": "Inapakia…",
+    "Save kiosk options": "Hifadhi mipangilio ya vibanda",
+    "Each kiosk's own setup": "Mipangilio ya kila kibanda",
+    "Advanced": "Mipangilio ya kina",
+    "Find a setting": "Tafuta mpangilio",
+    "Groups of settings": "Makundi ya mipangilio",
+    "Save changes": "Hifadhi mabadiliko",
+    "Nothing to save.": "Hakuna cha kuhifadhi.",
+    "Loading settings…": "Inapakia mipangilio…",
+    "Sending a test…": "Inatuma jaribio…",
+    "Settings saved.": "Mipangilio imehifadhiwa.",
+    "Connections to other services. Test each one before you rely on it.":
+        "Miunganisho na huduma nyingine. Jaribu kila mmoja kabla ya kuutegemea.",
+    "For developers and technicians. Every value here works out of the box; change one at a time.":
+        "Kwa wataalamu wa mfumo. Kila thamani hapa inafanya kazi ilivyo; badilisha moja kwa wakati.",
+
     # ---- Dashboard ----------------------------------------------------------
     "Overview": "Muhtasari",
     "Lane status": "Hali ya malango",

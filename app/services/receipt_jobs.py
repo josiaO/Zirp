@@ -63,9 +63,9 @@ def _lane_name(db: Session, row: ParkingSession) -> str:
 
 
 def _document_for(db: Session, row: ParkingSession) -> ReceiptDocument:
-    from app.services.site_policy import as_site_local, site_policy
+    from app.services.site_policy import format_when, site_policy
     from app.services.ticket_settings import apply_to_document, ticket_settings
-    when = as_site_local(row.entry_time or utcnow(), site_policy(db)).strftime("%d %b %Y %H:%M %Z")
+    when = format_when(row.entry_time or utcnow(), site_policy(db), zone=True)
     token = row.public_token or ""
     qr_payload = session_qr_payload(token, base_url=resolve_public_base_url(db))
     content = render_entry_receipt(

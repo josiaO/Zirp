@@ -418,6 +418,9 @@ async def lifespan(app: FastAPI):
             )
     else:
         ensure_schema()
+    from app.services.control_center import load_at_start
+
+    load_at_start("site-service")
     log.info("Site database ready: %s", engine.url.render_as_string(hide_password=True))
     with SessionLocal() as db:
         # Site-scoped rows (tariffs, access plans, cameras and gates) all have

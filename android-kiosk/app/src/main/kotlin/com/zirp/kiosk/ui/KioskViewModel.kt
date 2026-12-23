@@ -19,6 +19,7 @@ import com.zirp.kiosk.api.HelpTicket
 import com.zirp.kiosk.api.Visit
 import com.zirp.kiosk.audio.Prompt
 import com.zirp.kiosk.audio.Sound
+import com.zirp.kiosk.config.KioskLook
 import com.zirp.kiosk.config.UsageMode
 import com.zirp.kiosk.container
 import com.zirp.kiosk.help.VoiceRecorder
@@ -122,7 +123,7 @@ class KioskViewModel(app: Application) : AndroidViewModel(app) {
     private val audio get() = container.audio
 
     /** The configuration in use (setup's, until the kiosk has started). */
-    val config get() = runtime?.config ?: container.configStore.load()
+    val config get() = runtime?.config ?: container.effectiveConfig()
 
     /** Starts the kiosk, or restarts it if setup changed since. Never interrupts a payment. */
     fun startIfNeeded() {
@@ -188,6 +189,7 @@ class KioskViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun backgroundLoop(rt: KioskRuntime) {
         while (viewModelScope.isActive) {
             delay(30_000)
+            if (applySiteOptions()) return
             val parts = mutableListOf<String>()
             try {
                 val backlog = rt.controller.retryBacklog()
@@ -198,11 +200,13 @@ class KioskViewModel(app: Application) : AndroidViewModel(app) {
                 Log.w(TAG, "backlog retry failed", e)
                 parts += "backlog retry failed"
             }
+            var siteVersion: String? = null
             try {
-                rt.controller.heartbeat(BuildConfig.VERSION_NAME, mapOf(
+                siteVersion = rt.controller.heartbeat(BuildConfig.VERSION_NAME, mapOf(
+                    "site_version" to container.site.version,
                     "usage" to rt.config.usage.name, "note_reader" to rt.config.validator.name,
                     "printer_type" to rt.config.printer.name, "scanner" to rt.config.scanner.name,
-                ))
+                )).siteVersion
                 parts += "online"
             } catch (e: CancellationException) {
                 throw e
@@ -213,7 +217,42 @@ class KioskViewModel(app: Application) : AndroidViewModel(app) {
             baseStatus = (listOf(rt.controller.device?.deviceId ?: "?", "validator ${rt.controller.validator.status.name.lowercase()}") + parts)
                 .joinToString(" · ")
             showStatus(rt)
+            if (siteVersion != null && siteVersion != container.site.version && collectSite(rt)) return
         }
+    }
+
+    /**
+     * Voice, sounds or options changed on the PC. Only between drivers. Returns true
+     * when the options changed and the kiosk is starting again with them.
+     */
+    private suspend fun collectSite(rt: KioskRuntime): Boolean {
+        if (!betweenDrivers) return false
+        val changed = try {
+            withContext(Dispatchers.IO) { container.syncSite(rt.api) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "voice and options from the PC not collected; trying again later", e)
+            return false
+        }
+        Log.i(TAG, "voice and options from the PC: ${container.site.files.size} file(s), version ${container.site.version}")
+        optionsWaiting = optionsWaiting || changed
+        return applySiteOptions()
+    }
+
+    /** New options are in [AppContainer.site] but the kiosk still runs with the old ones. */
+    private var optionsWaiting = false
+    private val betweenDrivers get() = _screen.value is Screen.Idle && _help.value == HelpState.Hidden
+
+    private fun applySiteOptions(): Boolean {
+        if (!optionsWaiting || !betweenDrivers) return false     // a driver came while collecting
+        optionsWaiting = false
+        // Not Idle from here on, so no ticket is looked up while the hardware closes.
+        _screen.value = Screen.Starting(1)
+        KioskLook.apply(container.site.options.look)
+        container.reload()
+        startIfNeeded()
+        return true
     }
 
     /** A QR scan or a typed plate. The server decides what it identifies. */

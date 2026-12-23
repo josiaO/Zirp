@@ -33,7 +33,7 @@ flowchart TB
         KIOSK --> API
     end
     API -. "mobile money (internet)" .-> CP["ClickPesa"]
-    API -. "SMS / email alerts" .-> ALERT["Africa's Talking / SMTP"]
+    API -. "SMS / email alerts" .-> ALERT["Africa's Talking / Resend or SMTP"]
 ```
 
 On a small site, the Site Server and the Edge Node are the same PC (the

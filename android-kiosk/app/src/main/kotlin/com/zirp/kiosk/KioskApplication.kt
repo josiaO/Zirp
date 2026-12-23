@@ -5,9 +5,13 @@ import android.content.Context
 import android.util.Log
 import com.zirp.kiosk.api.HttpKioskApi
 import com.zirp.kiosk.api.KioskApi
+import com.zirp.kiosk.api.SiteKiosk
+import com.zirp.kiosk.api.SiteStore
 import com.zirp.kiosk.audio.KioskAudio
+import com.zirp.kiosk.audio.MediaFiles
 import com.zirp.kiosk.config.ConfigStore
 import com.zirp.kiosk.config.KioskConfig
+import com.zirp.kiosk.config.KioskLook
 import com.zirp.kiosk.config.PrinterType
 import com.zirp.kiosk.config.ScannerType
 import com.zirp.kiosk.config.UsageMode
@@ -59,6 +63,7 @@ class KioskApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        KioskLook.apply(container.site.options.look)
         // Text-to-speech takes a moment to start: begin now, so the first driver is greeted.
         container.audio.voice
     }
@@ -69,6 +74,24 @@ val Context.container: AppContainer get() = (applicationContext as KioskApplicat
 /** One controller and one set of hardware for the whole process, rebuilt when setup changes. */
 class AppContainer(private val context: Context) {
     val configStore = ConfigStore(context)
+
+    private val siteStore = SiteStore(MediaFiles.siteDir(context))
+
+    /** Voice files and options from the PC, as last collected. */
+    @Volatile
+    var site: SiteKiosk = siteStore.load()
+        private set
+
+    /** Setup's settings with the PC's options on top: what the kiosk runs with. */
+    fun effectiveConfig(): KioskConfig = configStore.load().withSite(site.options)
+
+    /** Collects what changed on the PC. Returns true when the options did. Call off the main thread. */
+    suspend fun syncSite(api: KioskApi): Boolean {
+        val before = site.options
+        site = siteStore.sync(api)
+        audio.sounds.reload()
+        return site.options != before
+    }
 
     /** Alert sounds and the voice guide, for every screen. */
     val audio = KioskAudio(context)
@@ -93,7 +116,7 @@ class AppContainer(private val context: Context) {
     @Synchronized
     fun runtime(): KioskRuntime {
         runtime?.let { return it }
-        val config = configStore.load()
+        val config = effectiveConfig()
         check(config.isComplete) { "Not configured. Long-press the header to open setup." }
         check(configStore.hasCredential()) { "No device credential. Long-press the header to open setup." }
         return KioskRuntime.build(context, config, configStore::credential, journal).also { runtime = it }

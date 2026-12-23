@@ -24,6 +24,7 @@ import com.zirp.kiosk.api.PinnedTls
 import com.zirp.kiosk.api.ServerAddress
 import com.zirp.kiosk.audio.Prompt
 import com.zirp.kiosk.audio.Sound
+import com.zirp.kiosk.api.SiteOptions
 import com.zirp.kiosk.config.ConfigStore
 import com.zirp.kiosk.config.KioskConfig
 import com.zirp.kiosk.config.PrinterType
@@ -276,7 +277,8 @@ class SetupActivity : AppCompatActivity() {
 
     private fun showStatus() {
         val voice = container.audio.voice
-        binding.voiceStatus.text = voice.describe("en") + "\n" + voice.describe("sw")
+        binding.voiceStatus.text = voice.describe("en") + "\n" + voice.describe("sw") +
+            if (container.site.options == SiteOptions()) "" else "\nSome choices below and above are set on the Zirp PC (Settings → Kiosks) and win over this setup."
         // The voice engine starts in the background: read it again until it has.
         if (binding.voiceStatus.text.contains("starting")) {
             binding.voiceStatus.postDelayed({ if (!isFinishing) showStatus() }, 1000)
@@ -410,7 +412,7 @@ class SetupActivity : AppCompatActivity() {
         validate(c)?.let { problem(it); return }
         store.save(c, binding.credential.text.toString())
         if (binding.newPin.text.isNotEmpty()) store.setSetupPin(binding.newPin.text.toString())
-        container.audio.apply(c)
+        container.audio.apply(container.effectiveConfig())
         container.audio.sounds.reload()
         container.reload()
         val needs = mutableListOf<String>()

@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from . import alerts, capture_calibration_routes, kiosk_cash, payment_settings, payments, recognition, subscription_routes, vehicle_groups_routes
+from . import alerts, capture_calibration_routes, control_center, kiosk_cash, kiosk_site, payment_settings, payments, recognition, subscription_routes, vehicle_groups_routes
 
 
 def register_subsystem_routers(app: FastAPI, handlers: Mapping[str, Any]) -> None:
@@ -17,6 +17,8 @@ def register_subsystem_routers(app: FastAPI, handlers: Mapping[str, Any]) -> Non
     app.include_router(payments.register(handlers))
     app.include_router(alerts.register())
     app.include_router(payment_settings.register())
+    app.include_router(control_center.register())
+    app.include_router(kiosk_site.register())
     app.include_router(kiosk_cash.register())
     app.include_router(capture_calibration_routes.register())
     app.include_router(vehicle_groups_routes.register())

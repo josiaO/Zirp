@@ -124,8 +124,8 @@ kiosk's *Advanced* fields, for when pairing is not possible.
 
 ### Kiosk TLS (recommended)
 
-Set `SMARTPARK_KIOSK_TLS_PORT=8761` in the site settings
-(`%ProgramData%\SmartParkEdge\config\zirp.env`) and restart the Site Service.
+Set the kiosk TLS port (for example 8761) in Settings → Integrations
+and restart the Site Service.
 It keeps its plain port for the desktop app and gates and adds a TLS port for
 kiosks, with a self-signed certificate created once under
 `%ProgramData%\SmartParkEdge\kiosk-tls` (or your own pair via

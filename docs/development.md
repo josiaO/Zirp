@@ -69,6 +69,8 @@ Two things to watch:
 
 ## Conventions
 
+- **A new setting needs one home.** Add it to `app/services/control_center.py`;
+  a test fails if it has none or two.
 - **Database changes are Alembic migrations** in
   `app/migrations/alembic/versions/`, numbered `00NN_short_name.py`. Keep them
   additive where you can: code rollback relies on that.

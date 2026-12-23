@@ -66,3 +66,8 @@ MAX_PLATE_ASPECT = 8.0
 PLATE_CROP_PAD = 0.24
 
 DETECTION_DISPLAY_DEDUPE_SECONDS = 8.0
+
+# One record per car that keeps being read: camera -> (capture id, last seen).
+REPEAT_MAX_SECONDS = 600.0
+
+_LAST_SIGHTING: dict[int, tuple[int, float]] = {}

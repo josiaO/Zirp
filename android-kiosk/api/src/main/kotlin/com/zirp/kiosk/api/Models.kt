@@ -156,6 +156,8 @@ data class HeartbeatResult(
     val disabled: Boolean = false,
     @SerialName("server_time") val serverTime: String? = null,
     val attended: Boolean? = null,
+    /** Changes when Settings → Kiosks on the PC changes; null from older servers. */
+    @SerialName("site_version") val siteVersion: String? = null,
 )
 
 /** A driver pressed Help. Photo and voice are base64; the server checks their sizes. */

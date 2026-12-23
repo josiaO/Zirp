@@ -634,15 +634,15 @@
               <option value="OFF">No receipt (open now)</option>
             </select>
           </label>
-          <label><input type="checkbox" id="park-receipt"> Receipt must be taken before the entry barrier opens</label>
           <label><input type="checkbox" id="park-pay"> Exit stays closed until the session is paid</label>
-          <label>Pay prompt <input id="park-prompt"></label>
-          <label>Thermal receipt printer
+          <p class="muted hidden" id="park-fixed">Grey rules are always on at an installed site. Staff can still open a barrier by hand and give the reason.</p>
+          <label>Text on the exit display <input id="park-prompt" maxlength="120"></label>
+          <label>Ticket and receipt printer
             <select id="park-printer">
               <option value="">File only (no paper)</option>
             </select>
           </label>
-          <p class="muted">Plug in a 58 mm or 80 mm USB thermal roll printer, pick it, then Save. A detected car prints the ticket, then the gate opens. Simulation uses the same path.</p>
+          <p class="muted">Pick the printer for entry tickets. A network printer's address is under Settings, Integrations in the desktop app. Print test ticket tries the choice without saving it.</p>
           <div class="toolbar">
             <button class="secondary" type="button" id="park-save">Save parking rules</button>
             <button class="secondary" type="button" id="park-test">Print test ticket</button>

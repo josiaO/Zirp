@@ -18,7 +18,8 @@ Guarantees:
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from collections import deque
+from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
 import time
@@ -47,6 +48,7 @@ _last_by_camera: dict[int, float] = {}
 _pending: set[asyncio.Task] = set()
 _semaphore: asyncio.Semaphore | None = None
 _semaphore_loop: asyncio.AbstractEventLoop | None = None
+_semaphore_size = 0
 _recent: list[dict] = []
 RECENT_LIMIT = 20
 
@@ -79,6 +81,7 @@ class DailyBudget:
 
 
 _budget = DailyBudget(int(settings.ai_daily_request_cap or 0))
+_asked: deque[int] = deque(maxlen=500)      # captures review_missed_once already tried
 
 
 def reset() -> None:
@@ -92,6 +95,7 @@ def reset() -> None:
     )
     _last_by_camera.clear()
     _recent.clear()
+    _asked.clear()
     _budget = DailyBudget(int(settings.ai_daily_request_cap or 0))
     _semaphore = None
     _semaphore_loop = None
@@ -150,11 +154,12 @@ def review_reason(capture: dict | None) -> str:
 
 
 def _sem() -> asyncio.Semaphore:
-    global _semaphore, _semaphore_loop
+    global _semaphore, _semaphore_loop, _semaphore_size
     loop = asyncio.get_running_loop()
-    if _semaphore is None or _semaphore_loop is not loop:
-        _semaphore = asyncio.Semaphore(max(1, int(settings.ai_max_concurrency or 1)))
-        _semaphore_loop = loop
+    size = max(1, int(settings.ai_max_concurrency or 1))
+    if _semaphore is None or _semaphore_loop is not loop or _semaphore_size != size:
+        _semaphore = asyncio.Semaphore(size)
+        _semaphore_loop, _semaphore_size = loop, size
     return _semaphore
 
 
@@ -258,8 +263,18 @@ async def run_review(request: VehicleReviewRequest, *, persist: bool = True) -> 
     review.at = review.at or time.time()
     _remember(request.camera_id, request.capture_id, review)
     if persist:
-        _persist_review(request.capture_id, review)
+        await asyncio.to_thread(_persist_review, request.capture_id, review)
+        _show_live(request, review)
     return review
+
+
+def _show_live(request: VehicleReviewRequest, review: VehicleReview) -> None:
+    """The lane still showing this car gets the answer too (Live Gates)."""
+    from app.services.preview import get_state
+
+    shown = get_state(request.camera_id).last_car
+    if request.capture_id and shown and shown.get("id") == request.capture_id:
+        shown["ai_review"] = review.as_dict()
 
 
 def schedule_capture_review(capture: dict | None, *, crop: bytes, jpeg: bytes, db: Session | None = None,
@@ -270,6 +285,10 @@ def schedule_capture_review(capture: dict | None, *, crop: bytes, jpeg: bytes, d
     if not enabled(db):
         _stats["skipped_disabled"] += 1
         return None
+    from app.infrastructure.ai import provider_for
+
+    if not provider_for().health().get("configured", True):
+        return None                    # no key on this PC: the Site Server asks (review_missed_once)
     reason = reason or review_reason(capture)
     if not reason:
         return None
@@ -308,6 +327,96 @@ def schedule_capture_review(capture: dict | None, *, crop: bytes, jpeg: bytes, d
     _pending.add(task)
     task.add_done_callback(_pending.discard)
     return task
+
+
+def _test_plate(text: str) -> bytes:
+    """A drawn plate: no real car or place is ever sent by the test."""
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = Image.new("RGB", (560, 140), (250, 205, 40))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((4, 4, 555, 135), outline=(10, 10, 10), width=5)
+    draw.text((280, 70), text, fill=(10, 10, 10), font=ImageFont.load_default(size=92), anchor="mm")
+    out = BytesIO()
+    image.save(out, format="JPEG", quality=90)
+    return out.getvalue()
+
+
+async def test_connection() -> dict[str, Any]:
+    """Settings -> Integrations -> AI -> Test: one question about a drawn plate.
+
+    Says whether the key, the model and the reading work, then what is still
+    switched off. Not counted against the day's questions.
+    """
+    from app.infrastructure.ai import provider_for
+
+    request = VehicleReviewRequest(camera_id=0, capture_id=None, reason=REASON_MANUAL, plate_candidates=["T123ABC"],
+                                   crop_jpeg=_test_plate("T 123 ABC"), synthetic=True)
+    if not str(settings.gemini_api_key or "").strip():
+        return {"ok": False, "error": "There is no Gemini API key yet. Create one at aistudio.google.com/apikey and save it here."}
+    try:
+        review = await asyncio.wait_for(provider_for().review_vehicle_event(request),
+                                        timeout=float(settings.ai_timeout_seconds or 4.0) + 1.0)
+    except asyncio.TimeoutError:
+        return {"ok": False, "error": "The AI did not answer in time. Check the internet connection, or allow more seconds."}
+    if review.error:
+        return {"ok": False, "error": review.error}
+    if review.verdict != "supporting":
+        return {"ok": False, "error": f"The AI answered, but read the test plate as \"{review.plate_candidate or 'unreadable'}\" "
+                                      "instead of T123ABC. Try another model."}
+    left = []
+    if not settings.ai_enabled:
+        left.append("\"Use AI second opinions\" is still off")
+    if not settings.ai_data_treatment_accepted:
+        left.append("\"Allow real photos to be sent\" is still off, so real cars are not checked")
+    said = f"The AI read the test plate correctly in {review.latency_ms / 1000:.1f} s ({review.model})."
+    return {"ok": True, "message": said + (" But " + ", and ".join(left) + "." if left else "")}
+
+
+def missed_captures(db: Session, *, limit: int = 3) -> list[VehicleCapture]:
+    """Recent uncertain cars nobody asked about: those read on another Zirp PC,
+    where there is no AI key. Their photos reach this server a little later."""
+    now = datetime.now(timezone.utc)
+    rows = db.scalars(select(VehicleCapture).where(
+        VehicleCapture.created_at > now - timedelta(minutes=10), VehicleCapture.created_at < now - timedelta(seconds=30),
+    ).order_by(VehicleCapture.id.desc()).limit(40)).all()
+    from app.services.captures import capture_dict
+
+    return [row for row in rows if not row.ai_review and row.id not in _asked and row.crop_path
+            and review_reason(capture_dict(row))][:limit]
+
+
+async def review_missed_once() -> int:
+    """Site Server only (called by the alert loop). Same limits as every other question."""
+    from app.db import short_session
+
+    if not (settings.ai_enabled and settings.ai_data_treatment_accepted and str(settings.gemini_api_key or "").strip()):
+        return 0
+    if _budget.remaining() <= 0:
+        return 0
+
+    def find() -> list[tuple[dict, bytes, bytes]]:
+        from app.services.captures import capture_dict
+
+        with short_session() as db:
+            if not enabled(db):
+                return []
+            return [(capture_dict(row), _read_media(row.crop_path), _read_media(row.snapshot_path)) for row in missed_captures(db)]
+
+    asked = 0
+    for capture, crop, picture in await asyncio.to_thread(find):
+        if not crop:
+            continue                   # the photo has not arrived yet; the next pass looks again
+        if _budget.remaining() <= 0:
+            break
+        _asked.append(capture["id"])
+        await run_review(VehicleReviewRequest(
+            camera_id=int(capture.get("camera_id") or 0), capture_id=int(capture["id"]), reason=review_reason(capture),
+            plate_candidates=_candidates(capture), crop_jpeg=crop, vehicle_jpeg=picture, synthetic=is_synthetic(capture)))
+        asked += 1
+    return asked
 
 
 async def review_capture(db: Session, capture_id: int, *, reason: str = REASON_MANUAL) -> VehicleReview:

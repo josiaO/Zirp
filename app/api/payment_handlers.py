@@ -145,8 +145,10 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
     from app.services.public_pay import public_session_payload, session_by_public_token
     from app.services.public_ingress import privacy_headers
     from app.services.public_pay_i18n import PAY_PAGE_STRINGS, pay_page_language
-    from app.services.site_policy import site_policy
+    from app.services.site_policy import format_when, site_policy
+    from app.services.ticket_settings import ticket_site_name
 
+    policy = site_policy(db)
     row = session_by_public_token(db, token)
     if not row:
         raise HTTPException(404, "Receipt not found")
@@ -156,7 +158,7 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
             redirect.headers[key] = value
         return redirect
     data = public_session_payload(db, row)
-    lang = pay_page_language(request.query_params.get("lang"), site_policy(db).get("language"))
+    lang = pay_page_language(request.query_params.get("lang"), policy.get("language"))
     T = PAY_PAGE_STRINGS[lang]
 
     def t(key: str) -> str:
@@ -177,9 +179,9 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
         try:
             # public_session_payload is already projected into site-local
             # time. Use that value so the phone receipt follows Settings.
-            entry = datetime.fromisoformat(str(data.get("entry_time"))).strftime("%d %b %Y %H:%M")
+            entry = format_when(datetime.fromisoformat(str(data.get("entry_time"))), policy, local=True)
         except (TypeError, ValueError):
-            entry = row.entry_time.strftime("%d %b %Y %H:%M")
+            entry = format_when(row.entry_time, policy)
     if data["paid"]:
         chip_key, chip_class = "chip_paid", "paid"
     elif remaining <= 0:
@@ -187,7 +189,10 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
     else:
         chip_key, chip_class = "chip_due", ""
     success_display = "" if data.get("payment_stage") in ("PAID", "NO_PAYMENT_REQUIRED") else ' style="display:none"'
-    display_site = escape(str(settings.site_name or settings.app_name or "Zirp"))
+    display_site = escape(ticket_site_name(db))
+    decimals = max(0, int(policy.get("currency_precision") or 0))
+    contact = " ".join(str(policy.get("support_contacts") or "").split())
+    contact_line = f'<p class="footer-note">{i18n("support_contact")}: <b>{escape(contact)}</b></p>' if contact else ""
     display_plate = escape(str(row.plate or "—"))
     display_gate = escape(str(data.get("entry_gate") or "—"))
     display_token = escape(str(token))
@@ -391,7 +396,7 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
               <div>{i18n("time_inside", "span", ' class="detail-label"')}<span class="detail-value" id="stay">{escape(str(data.get("duration_label") or "—"))}</span></div>
               <div>{i18n("visit_state", "span", ' class="detail-label"')}<span class="detail-value" id="inside-state" data-i18n="{inside_key}">{t(inside_key)}</span></div>
             </div>
-            <div class="amount-box"><div>{i18n("amount_due", "span", ' class="detail-label"')}<div class="due" id="due">{currency} {remaining:,.0f}</div></div><div class="paid" id="paid-of"></div></div>
+            <div class="amount-box"><div>{i18n("amount_due", "span", ' class="detail-label"')}<div class="due" id="due">{currency} {remaining:,.{decimals}f}</div></div><div class="paid" id="paid-of"></div></div>
           </div>
         </section>
         <section class="card" id="pay-card"><div class="card-head"><div>{i18n("pay_title", "h2")}{i18n("pay_sub", "p")}</div></div>
@@ -406,6 +411,7 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
         </section>
       </div>
       <section class="card kiosk-card" id="kiosk"><div class="card-head"><div>{i18n("kiosk_title", "h2")}{i18n("kiosk_sub", "p")}</div>{i18n("other_ways", "span", ' class="eyebrow"')}</div><div class="card-body kiosk-content"><img class="qr" src="/p/{display_token}/qr.png" alt=""><div><p>{i18n("kiosk_body_1")} <code>{display_token}</code></p>{i18n("kiosk_body_2", "p")}<a class="btn secondary" href="#pay-card" data-i18n="back_to_pay">{t("back_to_pay")}</a></div></div></section>
+      {contact_line}
       {i18n("footer", "p", ' class="footer-note"')}
     <script>
       const STRINGS = {page_strings};
@@ -418,7 +424,7 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
       const payBtn = $("pay-mobile"), phoneInput = $("phone"), msg = $("msg");
       const t = (key, vars) => String((STRINGS[lang] || STRINGS.en)[key] || STRINGS.en[key] || key)
         .replace(/\\{{(\\w+)\\}}/g, (_, k) => (vars && vars[k] != null) ? vars[k] : "");
-      const money = (cur, n) => cur + " " + Math.round(Number(n) || 0).toLocaleString("en-US");
+      const money = (cur, n) => cur + " " + (Number(n) || 0).toLocaleString("en-US", {{minimumFractionDigits: {decimals}, maximumFractionDigits: {decimals}}});
       function selectedMethod() {{ return document.querySelector('input[name="payment-method"]:checked')?.value || "MOBILE_SIMULATED"; }}
       function say(key, cls) {{ msgState = key ? [key, cls || "muted"] : null; msg.textContent = key ? t(key) : ""; msg.className = key ? (cls || "muted") : "muted"; }}
       function sayText(text, cls) {{ msgState = null; msg.textContent = text; msg.className = cls || "error"; }}

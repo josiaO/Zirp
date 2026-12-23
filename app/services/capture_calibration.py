@@ -1101,9 +1101,9 @@ def rejected_image(camera_id: int, part: str = "snapshot") -> bytes:
     if part != "crop" or not box:
         return jpeg
     try:
-        from app.services.captures import _crop_from_bbox
+        from app.services.captures import _crop_from_bbox, plate_picture
 
-        return _crop_from_bbox(jpeg, box) or b""
+        return plate_picture(jpeg, box) or _crop_from_bbox(jpeg, box) or b""
     except Exception:
         return b""
 
