@@ -189,6 +189,7 @@ class ApiClient:
         self.token=""
         self.permissions:set[str]=set()
         self.username=""
+        self.must_change_password=False
         self.navigation:list[dict]=[]
         self.modules:dict={}
         self._base_override = str(base_url).rstrip("/") if base_url else None
@@ -327,18 +328,19 @@ class ApiClient:
             raise SiteServerUnreachable(self.base_url, str(exc)) from exc
         if response.status_code == 401:
             # At sign-in a 401 is a wrong name/password, not an ended session.
-            error = ApiError(401, _detail(response))
+            error = ApiError(401, _detail(response), _coded(response))
             error.args = (_detail(response) or "Wrong user name or password.",)
             raise error
         return _check(response)
 
-    def login(self, username, password):
+    def login(self, username, password, code=""):
         # Argon2 verification and the first database connection can be slower
         # on a Windows field PC. Five seconds made a healthy node look like a
         # network failure during startup. Keep this bounded and do not retry
         # the POST, because retrying could create duplicate auth sessions.
-        r=self._login_post("/auth/login", {"username":username,"password":password})
+        r=self._login_post("/auth/login", {"username":username,"password":password, **({"code":code} if code else {})})
         data=r.json()
+        self.must_change_password=bool(data.get("must_change_password"))
         self.token=data["token"]; self.username=data["username"]; self.permissions=set(data["permissions"])
         self.navigation=list(data.get("navigation") or [])
         self.modules=dict(data.get("modules") or {})

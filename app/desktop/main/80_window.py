@@ -356,6 +356,7 @@ class MainWindow(DesktopShell):
         menu.addSeparator()
         if not getattr(api, "signed_in_as_device", False):
             # An enrolled kiosk signs itself in again; only people switch accounts.
+            menu.addAction(add_act("My sign-in…", [], self.my_sign_in, "Change your password, or turn on two-step sign-in"))
             menu.addAction(add_act("Sign out / Switch user", "Ctrl+L", self.sign_out,
                                    "Sign out and let someone else sign in. The lanes keep running."))
             self.user_button=QToolButton()
@@ -402,6 +403,9 @@ class MainWindow(DesktopShell):
             return replacement
         finally:
             app.setQuitOnLastWindowClosed(quit_on_close)
+    def my_sign_in(self):
+        from app.desktop.sign_in import MySignInDialog
+        MySignInDialog(self).exec()
     def sign_out(self):
         """End this account's session and show the sign-in dialog again.
 

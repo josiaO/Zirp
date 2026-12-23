@@ -394,6 +394,32 @@ function askPassword(message) {
   });
 }
 
+/** The password was given to this person and works once: nothing else is allowed until they choose their own. */
+function chooseNewPassword(current) {
+  const dialog = document.getElementById("new-password-dialog");
+  const form = document.getElementById("new-password-form");
+  const field = (name) => document.getElementById(`new-password-${name}`);
+  const error = field("error");
+  form.reset();
+  error.textContent = "";
+  field("current").value = current || "";
+  dialog.showModal();
+  field(current ? "new" : "current").focus();
+  return new Promise((resolve) => {
+    const finish = (changed) => { form.onsubmit = null; form.reset(); dialog.close(); resolve(changed); };
+    dialog.oncancel = (e) => { e.preventDefault(); finish(false); };
+    field("cancel").onclick = () => finish(false);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (field("new").value !== field("again").value) { error.textContent = "The two new passwords are not the same."; return; }
+      try {
+        await apiOnce("/auth/password", { method: "POST", body: JSON.stringify({ current: field("current").value, new: field("new").value }) });
+        finish(true);
+      } catch (err) { error.textContent = err.message; }
+    };
+  });
+}
+
 async function apiOnce(path, options = {}) {
   const { timeoutMs, ...rest } = options;
   const headers = { ...(rest.headers || {}) };
@@ -855,7 +881,15 @@ function setManageVisibility() {
 }
 
 async function refreshSessionContext() {
-  const me = await api("/auth/me");
+  let me = await api("/auth/me");
+  if (me.must_change_password) {
+    if (!(await chooseNewPassword(document.getElementById("password").value))) {
+      try { await api("/auth/logout", { method: "POST" }); } catch (_) {}
+      state.token = "";
+      throw new Error("Choose a new password to continue.");
+    }
+    me = await api("/auth/me");
+  }
   try {
     const site = await api("/settings/site");
     state.siteTimezone = site.timezone || "UTC";
@@ -922,12 +956,24 @@ document.getElementById("login-form").addEventListener("submit", async (e) => {
       body: JSON.stringify({
         username: document.getElementById("username").value.trim(),
         password: document.getElementById("password").value,
+        code: document.getElementById("login-code").value.trim(),
       }),
     });
     state.token = data.token;
     const me = await refreshSessionContext();
     setSignedIn({ ...data, ...me });
+    document.getElementById("password").value = "";
+    document.getElementById("login-code").value = "";
+    document.getElementById("login-code-row").classList.add("hidden");
   } catch (err) {
+    if (err.code === "second_factor_required" || err.code === "second_factor_wrong") {
+      const code = document.getElementById("login-code");
+      document.getElementById("login-code-row").classList.remove("hidden");
+      code.value = "";
+      code.focus();
+      error.textContent = err.message;
+      return;
+    }
     const hint = (document.getElementById("login-hint") || {}).textContent || "";
     const msg = err.message || "Sign in failed";
     error.textContent = hint && /invalid|password|401/i.test(msg) ? `${msg}. ${hint}` : msg;

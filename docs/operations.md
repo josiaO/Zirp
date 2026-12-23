@@ -222,6 +222,35 @@ reading and video, never ask.
 Desktops older than the Site Server do not know this question and show an error
 instead; update them together with the server.
 
+## Passwords and two-step sign-in
+
+A password needs at least 10 characters. Common ones (`P@ssw0rd2026!`), only
+numbers, repeated pieces, and ones that contain the user name are refused. This
+applies when a password is set; existing ones keep working.
+
+A password that somebody else chose works for one sign-in: the first-run
+password, the one from **Reset administrator**, and one an administrator sets for
+another person under Users. Zirp then asks for a new one and allows nothing else
+until it is saved. A new user's first password is not included. The web portal
+can't change passwords: do it in the desktop or the web console.
+
+Anyone who can change settings or users can turn on a second step under
+**Actions → My sign-in** in the desktop: scan the QR code with an authenticator
+app and type the code it shows. It needs no internet. Write down the ten recovery
+codes; each works once instead of the phone. The phone and the Site Server must
+show the same time, to about half a minute.
+
+If the phone and the codes are lost, an administrator runs this on the Site
+Server; the password stays the same:
+
+```powershell
+zirpctl reset-second-factor -User NAME
+```
+
+The secret is kept in the Site Server's own secret store, not in the database.
+After moving the database to another server, use a recovery code or the command
+above, then turn it on again.
+
 ## The audit log
 
 Each entry names the person, the time, the address the request came from and the

@@ -29,6 +29,10 @@
       <input id="username" name="username" autocomplete="username" required>
       <label for="password">Password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <div id="login-code-row" class="hidden">
+        <label for="login-code">Code from your phone, or a recovery code</label>
+        <input id="login-code" name="code" autocomplete="one-time-code">
+      </div>
       <p class="error" id="login-error"></p>
       <button type="submit" id="login-btn">Sign in</button>
     </form>
@@ -893,6 +897,21 @@
       <div class="toolbar">
         <button type="submit" value="ok">Confirm</button>
         <button class="secondary" type="submit" value="cancel" formnovalidate>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="new-password-dialog">
+    <form class="card" id="new-password-form">
+      <h2>Choose a new password</h2>
+      <p class="muted">The password you used was only for signing in once. Choose one with at least 10 characters. Three or four unrelated words are easy to remember.</p>
+      <label>Current password <input id="new-password-current" type="password" autocomplete="current-password" required></label>
+      <label>New password <input id="new-password-new" type="password" autocomplete="new-password" required></label>
+      <label>New password again <input id="new-password-again" type="password" autocomplete="new-password" required></label>
+      <p class="error" id="new-password-error"></p>
+      <div class="toolbar">
+        <button type="submit">Save password</button>
+        <button class="secondary" type="button" id="new-password-cancel">Sign out</button>
       </div>
     </form>
   </dialog>

@@ -146,6 +146,7 @@ removed them.
 | *No previous version is recorded* | First installation, or old versions were cleaned up | `zirpctl rollback -To <version>` with a version from `zirpctl status`. |
 | *No pre-upgrade backup for x was found* | `-RestoreDatabase` without a backup from that upgrade | Roll back without `-RestoreDatabase`, or restore a daily backup by hand. |
 | *Administrator accounts live on the Site Server* | `reset-admin` run on a node or workstation | Run it on the Site Server. |
+| *This server can't check phone codes for your account* | The database was moved to another server, whose secret store has no key for this phone | Use a recovery code, or `zirpctl reset-second-factor -User NAME` on the Site Server. |
 | *purge-data deletes every Zirp database ... Add -Force* | Safety check | Add `-Force` only for a deliberate factory reset. |
 | *The site database still references the photos on this PC* | `purge-data` on an Edge Node whose photos the site still uses | Reset the site from its Site Server first. |
 

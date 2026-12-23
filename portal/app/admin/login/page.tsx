@@ -17,12 +17,18 @@ export default function LoginPage() {
         </div>
         <div>
           <label className="text-sm font-medium text-slate-700" htmlFor="username">Username</label>
-          <input id="username" name="username" className="input mt-1 py-3 text-base" autoComplete="username" required />
+          <input id="username" name="username" className="input mt-1 py-3 text-base" autoComplete="username" defaultValue={state.username} required />
         </div>
         <div>
           <label className="text-sm font-medium text-slate-700" htmlFor="password">Password</label>
           <input id="password" name="password" type="password" className="input mt-1 py-3 text-base" autoComplete="current-password" required />
         </div>
+        {state.codeWanted && (
+          <div>
+            <label className="text-sm font-medium text-slate-700" htmlFor="code">Code from your phone, or a recovery code</label>
+            <input id="code" name="code" className="input mt-1 py-3 text-base" autoComplete="one-time-code" autoFocus />
+          </div>
+        )}
         {state.error && <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">{state.error}</p>}
         <button className="btn-primary" disabled={pending}>{pending ? "Signing in…" : "Sign in"}</button>
       </form>

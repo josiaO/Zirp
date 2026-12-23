@@ -14,7 +14,7 @@ class Login(QDialog):
         self.sub.setObjectName("muted"); self.sub.setWordWrap(True)
         self.user=QLineEdit("admin"); self.user.setPlaceholderText("Username")
         self.pwd=QLineEdit(); self.pwd.setPlaceholderText("Password"); self.pwd.setEchoMode(QLineEdit.Password)
-        btn=QPushButton("&Sign in"); btn.clicked.connect(self.login); self.sign_btn=btn
+        btn=QPushButton("&Sign in"); btn.clicked.connect(lambda: self.login()); self.sign_btn=btn
         btn.setDefault(True); btn.setProperty("primary", True)
         l.addWidget(brand); l.addWidget(tag); l.addWidget(title); l.addWidget(self.sub)
         l.addSpacing(8)
@@ -100,7 +100,7 @@ class Login(QDialog):
             if setup.get("hint"): self.sub.setText(setup["hint"])
         except Exception:
             pass
-    def login(self):
+    def login(self, code=""):
         def is_connection_failure(exc) -> bool:
             text = str(exc).lower()
             if isinstance(exc, SiteServerUnreachable):
@@ -120,7 +120,7 @@ class Login(QDialog):
                 # The wizard may have just replaced deployment.json. Refresh the
                 # endpoint immediately before the first authentication request.
                 configure_desktop_base_url()
-                api.login(username, password)
+                api.login(username, password, code)
                 return
             except Exception as e:
                 if not is_connection_failure(e):
@@ -136,13 +136,32 @@ class Login(QDialog):
             else:
                 wait_for_api(timeout=20.0, base_url=api.base_url)
             configure_desktop_base_url()
-            api.login(username, password)
+            api.login(username, password, code)
 
         self.sub.setText("Signing in…")
-        run_task(self, work, lambda _r: self.accept(), buttons=(self.sign_btn, getattr(self, "kiosk_btn", None)),
+        run_task(self, work, lambda _r: self._signed_in(password), buttons=(self.sign_btn, getattr(self, "kiosk_btn", None)),
                  busy_text="Signing in…", on_error=lambda message, exc: self._login_failed(exc, message))
 
+    def _signed_in(self, password):
+        if api.must_change_password:
+            from app.desktop.sign_in import ChangePasswordDialog
+
+            # The server refuses everything else until this is done.
+            if ChangePasswordDialog(self, required=True, current=password).exec()!=QDialog.DialogCode.Accepted:
+                api.logout()
+                self.sub.setText("Sign in")
+                return
+            api.must_change_password=False
+        self.accept()
+
     def _login_failed(self, e, message=""):
+        from app.desktop.sign_in import CODE_WANTED, ask_code
+        if getattr(e, "code", "") in CODE_WANTED:
+            self.sub.setText("Sign in")
+            code=ask_code(self, str(e))
+            if code:
+                self.login(code)
+            return
         text=message or str(e)
         if getattr(e, "status_code", None)==401 or "401" in text or "Invalid username" in text:
             try:

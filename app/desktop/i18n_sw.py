@@ -63,6 +63,17 @@ KISWAHILI: dict[str, str] = {
     "Username": "Jina la mtumiaji",
     "Password": "Nenosiri",
     "Signing in…": "Inaingia…",
+    "Two-step sign-in": "Kuingia kwa hatua mbili",
+    "Enter the 6-digit code from your authenticator app, or a recovery code.":
+        "Weka namba ya tarakimu 6 kutoka programu ya uthibitishaji kwenye simu, au namba ya akiba.",
+    "Choose a new password": "Chagua nenosiri jipya",
+    "Current password": "Nenosiri la sasa",
+    "New password": "Nenosiri jipya",
+    "New password again": "Nenosiri jipya tena",
+    "Save password": "Hifadhi nenosiri",
+    "The two new passwords are not the same.": "Manenosiri mapya mawili hayafanani.",
+    "The password you used was only for signing in once. Choose one with at least 10 characters. Three or four unrelated words are easy to remember.":
+        "Nenosiri ulilotumia lilikuwa la kuingia mara moja tu. Chagua lenye herufi 10 au zaidi. Maneno matatu au manne yasiyohusiana ni rahisi kukumbuka.",
     "Sign in failed": "Imeshindwa kuingia",
     "Sign in with the first-run admin password shown at setup": "Ingia kwa nenosiri la msimamizi lililoonyeshwa wakati wa kusimika",
     "Kiosk device": "Kioski",

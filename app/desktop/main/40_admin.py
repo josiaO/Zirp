@@ -19,6 +19,7 @@ class UserDialog(QDialog):
             self.username.setText(user["username"]); self.username.setReadOnly(True)
             self.full_name.setText(user.get("full_name") or ""); self.status.setCurrentText(user["status"])
             self.password.setPlaceholderText("Leave blank to keep current password")
+            self.password.setToolTip("Works for one sign-in; the person then chooses their own.")
         for label,w in [("Username",self.username),("Full name",self.full_name),("Password",self.password),("Status",self.status),("Roles",roles_box)]: form.addRow(label,w)
         save=QPushButton("Save User"); save.clicked.connect(self.accept); form.addRow(save)
     def payload(self):
