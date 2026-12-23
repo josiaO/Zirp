@@ -26,7 +26,10 @@ import contextlib
 import contextvars
 import logging
 import threading
+import time
 from typing import Any, Awaitable
+
+from app.services import metrics
 
 log = logging.getLogger("smartpark.decision_loop")
 
@@ -88,6 +91,7 @@ async def decide(coro: Awaitable[Any]) -> Any:
     context = contextvars.copy_context()      # the caller's log and trace fields
     outcome: asyncio.Future = main.create_future()
     holder: dict[str, asyncio.Task] = {}
+    started = time.monotonic()
 
     def deliver(task: asyncio.Task) -> None:  # on the main loop
         if outcome.done():
@@ -100,10 +104,12 @@ async def decide(coro: Awaitable[Any]) -> Any:
             outcome.set_result(task.result())
 
     def finished(task: asyncio.Task) -> None:  # on the decision loop
+        metrics.decision_ended(time.monotonic() - started, ok=not task.cancelled() and task.exception() is None)
         with contextlib.suppress(RuntimeError):  # main loop already closed
             main.call_soon_threadsafe(deliver, task)
 
     def start() -> None:                       # on the decision loop
+        metrics.decision_started()
         task = loop.create_task(coro, context=context)
         holder["task"] = task
         task.add_done_callback(finished)

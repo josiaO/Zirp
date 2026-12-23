@@ -847,6 +847,14 @@ def health_details(_: User = Depends(require("hardware.view"))):
     return details()
 
 
+@app.get("/metrics")
+def metrics_text(_: User = Depends(require("hardware.view"))):
+    """Numbers for diagnosis: queues, decision times, database pool, disk (app/services/metrics.py)."""
+    from app.services.metrics import render
+
+    return Response(render(), media_type="text/plain; version=0.0.4; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/health/diagnostics")
 def health_diagnostics(db: Session = Depends(get_db), _: User = Depends(require("hardware.view"))):
     """Support bundle: health, schema, secrets backend, cameras. Always redacted."""

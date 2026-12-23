@@ -54,6 +54,18 @@ From any browser on the LAN:
 | `http://<server>:8760/health/ready` | It's ready to take traffic |
 | `http://<server>:8760/health/database` | The database link is fine |
 | `http://<server>:8760/health/pipeline` | Per camera: frame age, reconnects, recognition state |
+| `http://<server>:8760/metrics` | Numbers for a monitoring program (Prometheus format). Needs a signed-in account that may see hardware |
+
+What to look at in `/metrics`:
+
+| Number | Worry when |
+|---|---|
+| `zirp_queue_depth{queue="plate-events"}` | It stays above 0: reads wait to be decided |
+| `zirp_lane_decision_seconds` | The 0.95 value passes a few seconds: a slow database, printer or barrier |
+| `zirp_db_connections_in_use` | It stays at `zirp_db_connections_limit`: requests wait for a connection |
+| `zirp_disk_free_ratio` | Below 0.20; below 0.10 make room now |
+| `zirp_event_loop_lag_seconds` | The 0.95 value passes 0.25: video and screens stutter |
+| `zirp_metrics_unreadable` | Above 0: a group of numbers couldn't be read |
 
 ## Logs
 

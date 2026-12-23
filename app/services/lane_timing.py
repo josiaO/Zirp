@@ -102,6 +102,12 @@ def timeline_metrics(camera_id: int) -> dict:
                 for stage, samples in _durations.get(int(camera_id), {}).items() if samples}
 
 
+def durations() -> dict[int, dict[str, list[float]]]:
+    """Milliseconds since the car was first seen, by camera and stage (last 200 each)."""
+    with _lock:
+        return {camera: {stage: list(samples) for stage, samples in stages.items()} for camera, stages in _durations.items()}
+
+
 @contextmanager
 def visit_timing(timeline: dict):
     token = _current.set(timeline)

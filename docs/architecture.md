@@ -54,6 +54,31 @@ On a small site, the Site Server and the Edge Node are the same PC (the
 5. **Durable before physical.** A barrier moves only after its decision is
    committed (see below).
 
+## One Site Server, one process
+
+A site has one Site Server, and its Site Service runs as one process (one
+Uvicorn worker). That's a limit by design, and it's enough for one site: the
+slow work is in worker threads, and lane decisions have an event loop of their
+own. Some things are only right because there is one process:
+
+- the counters that slow down password guessing (sign-in, asking for the
+  password again) and the request limits of the public payment page;
+- which car stands in which lane, the votes on its plate, and the "already seen"
+  windows for camera events;
+- lane decisions taking turns, and the live video each camera is read for once.
+
+Visits, payments, claims on a barrier and everything else that must survive a
+restart are in PostgreSQL. Lane PCs share that database, not this memory.
+
+**Don't** raise `workers`, and don't point a second Site Server at the same
+database to share the load. If a second one is ever supported, the counters
+against password guessing must move to the database first; until then each
+server would allow its own number of guesses. After a restart these counters
+start at zero.
+
+`/metrics` shows whether the one process keeps up (see
+[operations](operations.md#is-it-healthy)).
+
 ## Authorization commit
 
 This is the rule that keeps the barrier and the books in agreement:
