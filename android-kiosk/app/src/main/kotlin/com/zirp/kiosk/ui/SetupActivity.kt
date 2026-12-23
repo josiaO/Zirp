@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.widget.AdapterView
@@ -47,6 +48,8 @@ import com.zirp.kiosk.hal.vendor.serial.UsbAccess
 import com.zirp.kiosk.hal.vendor.serial.UsbIds
 import com.zirp.kiosk.hal.vendor.serial.UsbPrinterTransport
 import com.zirp.kiosk.help.KioskCamera
+import com.zirp.kiosk.system.KioskLock
+import com.zirp.kiosk.system.KioskLock.homeScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -129,8 +132,11 @@ class SetupActivity : AppCompatActivity() {
         binding.exitKiosk.setOnClickListener {
             container.lockTaskSuspended = true
             runCatching { stopLockTask() }
-            Toast.makeText(this, "Lock task off until the app restarts.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Kiosk lock off until the app restarts.", Toast.LENGTH_LONG).show()
+            binding.root.postDelayed({ showLock() }, 500)
         }
+        binding.removeLock.setOnClickListener { askRemoveLock() }
+        binding.homeScreen.setOnClickListener { setHomeScreen(binding.homeScreen.isChecked) }
         onSelect(binding.validatorType) { showFields() }
         onSelect(binding.printerType) { showFields() }
         onSelect(binding.scannerType) { showFields() }
@@ -142,6 +148,7 @@ class SetupActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         showStatus()
+        showLock()
     }
 
     override fun onPause() {
@@ -321,6 +328,49 @@ class SetupActivity : AppCompatActivity() {
             "Microphone: " + if (mic) "allowed" else "not allowed yet",
         ).joinToString(" · ")
         binding.allowPermissions.visibility = if ((camera || !hasCamera) && mic) View.GONE else View.VISIBLE
+    }
+
+    // --- kiosk lock -----------------------------------------------------------------
+
+    private fun showLock() {
+        val state = KioskLock.state(this)
+        val owner = KioskLock.isOwner(this)
+        binding.lockCard.visibility = if (state == KioskLock.State.LOCKED) View.GONE else View.VISIBLE
+        binding.exitKiosk.visibility = if (state == KioskLock.State.LOCKED) View.VISIBLE else View.GONE
+        binding.removeLock.visibility = if (owner) View.VISIBLE else View.GONE
+        binding.homeScreen.visibility = if (owner) View.GONE else View.VISIBLE
+        binding.homeScreen.isChecked = homeScreen
+        if (owner) {
+            binding.lockTitle.text = "The kiosk lock is off for now"
+            binding.lockText.text = "It comes back when the app or the kiosk restarts."
+        } else {
+            binding.lockTitle.text = "This kiosk is not locked"
+            binding.lockText.text = "It works, but a driver can leave this app and use the tablet. Never leave it alone in public like this.\n" +
+                "To lock it: on the Zirp PC, Start menu → Zirp → Lock a payment kiosk (once per kiosk, with a USB cable). " +
+                "Until then, switch on the line below and choose Zirp Kiosk as Home app, Always."
+        }
+    }
+
+    private fun setHomeScreen(on: Boolean) {
+        homeScreen = on
+        if (on) runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }.onFailure {
+            Toast.makeText(this, "Press the Home button and choose Zirp Kiosk, Always.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun askRemoveLock() {
+        AlertDialog.Builder(this)
+            .setTitle("Remove the kiosk lock for good?")
+            .setMessage("Do this before uninstalling the app or giving the kiosk another job. Drivers can then leave the app. " +
+                "To lock it again you need the Zirp PC and a USB cable.")
+            .setPositiveButton("Remove the lock") { _, _ ->
+                runCatching { stopLockTask() }
+                val done = runCatching { KioskLock.removeOwner(this) }.isSuccess
+                Toast.makeText(this, if (done) "The kiosk lock is removed." else "Android refused. A factory reset removes it.", Toast.LENGTH_LONG).show()
+                binding.root.postDelayed({ showLock() }, 500)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED

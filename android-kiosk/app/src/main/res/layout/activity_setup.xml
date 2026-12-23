@@ -20,6 +20,13 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Shown while the kiosk is not locked to this app. -->
+        <LinearLayout android:id="@+id/lockCard" style="@style/SetupCard" android:visibility="gone">
+            <TextView android:id="@+id/lockTitle" style="@style/SetupHeading" android:textColor="@color/test" />
+            <TextView android:id="@+id/lockText" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/ink" android:textSize="16sp" />
+            <androidx.appcompat.widget.SwitchCompat android:id="@+id/homeScreen" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="8dp" android:text="@string/home_screen_switch" android:textColor="@color/ink" android:textSize="16sp" />
+        </LinearLayout>
+
         <!-- 1. Connect: scan the PC's setup code (or type its address) and give a name; the PC approves it. -->
         <LinearLayout style="@style/SetupCard">
             <TextView style="@style/SetupHeading" android:text="@string/connect_title" />
@@ -182,5 +189,6 @@
         <TextView android:id="@+id/result" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:paddingTop="16dp" android:textIsSelectable="true" />
 
         <Button android:id="@+id/exitKiosk" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="@string/exit_kiosk" />
+        <Button android:id="@+id/removeLock" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/remove_lock" android:visibility="gone" />
     </LinearLayout>
 </ScrollView>

@@ -163,7 +163,7 @@ foreach ($fn in $ast.FindAll({ param($a) $a -is [System.Management.Automation.La
         ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
         probe = Path(tempfile.mkdtemp()) / "scan.ps1"
         probe.write_text(script, encoding="utf-8")
-        for target in (INSTALLER / "bin" / "zirpctl.ps1", INSTALLER / "bin" / "Zirp-Kiosk.ps1", INSTALLER / "build.ps1"):
+        for target in (INSTALLER / "bin" / "zirpctl.ps1", INSTALLER / "bin" / "Zirp-Kiosk.ps1", INSTALLER / "bin" / "Zirp-KioskLock.ps1", INSTALLER / "build.ps1"):
             out = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(probe), str(target)],
                                  capture_output=True, text=True, timeout=120)
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)

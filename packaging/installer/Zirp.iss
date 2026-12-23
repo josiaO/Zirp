@@ -7,7 +7,7 @@
 ; Layout on the target PC
 ;   C:\Program Files\Zirp\versions\<version>\   this release (files from StageDir)
 ;   C:\Program Files\Zirp\current               junction to the active version (made by zirpctl)
-;   C:\Program Files\Zirp\bin\                  zirpctl.ps1, Zirp-Kiosk.ps1, icon
+;   C:\Program Files\Zirp\bin\                  zirpctl.ps1, Zirp-Kiosk.ps1, Zirp-KioskLock.ps1 and .cmd, icon
 ;   C:\Program Files\Zirp\postgresql\<version>\  PostgreSQL's program files (Site Server only)
 ;   C:\ProgramData\SmartParkEdge\               site data, settings, logs, backups (kept on uninstall)
 
@@ -96,6 +96,8 @@ Name: "{autoprograms}\Zirp\Zirp logs"; Filename: "{commonappdata}\SmartParkEdge\
 ; Recovery and set-up helpers for the Site Server; Windows asks for administrator rights.
 Name: "{autoprograms}\Zirp\Reset administrator"; Filename: "powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -Command ""Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoExit -NoProfile -ExecutionPolicy Bypass -File \""{app}\bin\zirpctl.ps1\"" reset-admin'"""; WorkingDir: "{app}\bin"; IconFilename: "{app}\bin\zirp.ico"; Check: IsSiteServer
 Name: "{autoprograms}\Zirp\Allow Edge Nodes to reach the database"; Filename: "powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -Command ""Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoExit -NoProfile -ExecutionPolicy Bypass -File \""{app}\bin\zirpctl.ps1\"" postgres-lan'"""; WorkingDir: "{app}\bin"; IconFilename: "{app}\bin\zirp.ico"; Check: IsSiteServer
+; Not elevated: it only talks to a kiosk on a USB cable.
+Name: "{autoprograms}\Zirp\Lock a payment kiosk"; Filename: "{app}\bin\Zirp-KioskLock.cmd"; WorkingDir: "{app}\bin"; IconFilename: "{app}\bin\zirp.ico"; Check: not IsKiosk
 Name: "{autodesktop}\Zirp"; Filename: "{app}\current\python64\pythonw.exe"; Parameters: "-m app.desktop.launch"; WorkingDir: "{app}\current"; IconFilename: "{app}\bin\zirp.ico"; Tasks: desktopicon
 
 [Run]
