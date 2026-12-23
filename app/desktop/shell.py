@@ -21,6 +21,7 @@ PAGE_DESCRIPTIONS = {
     "Vehicles": "Maintain the site's registered vehicle directory.",
     "Reports": "Review activity, export records, and manage backups.",
     "Settings": "Local appearance and site configuration. Display preferences stay on this computer.",
+    "Setup checklist": "What works on this site, what is still to do, and a safe barrier test.",
     "System Health": "Inspect service and device information reported by the site.",
     "Detections": "Inspect recognition evidence and detection history.",
     "Payments": "Review recorded payments.",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+SHOW_CHECKLIST="showChecklistAfterSetup"      # set by the setup wizard on a new Site Server (99_entrypoint.py)
 _OPEN_WINDOWS=[]   # keeps the current main window alive after a user switch
 
 
@@ -25,8 +26,9 @@ def present_main_window(w, kiosk=False):
     else:
         w.showMaximized()
     if w.nav.count():
-        w.nav.setCurrentRow(0)
-        w._show_page(0)
+        first=w.checklist_after_setup()
+        w.nav.setCurrentRow(first)
+        w._show_page(first)
     _OPEN_WINDOWS[:]=[w]
     return w
 
@@ -71,6 +73,8 @@ class MainWindow(DesktopShell):
             # Edge Node (Processing Node account): no site settings, but its
             # cameras are calibrated here, where their live picture is.
             self.add_page("Camera calibration", lambda: CalibrationPage(self))
+        if api.can("settings.manage"):
+            self.add_page("Setup checklist", lambda: ChecklistPage(self.open_page))
         if api.nav_page("health"):
             self.add_page(api.nav_label("health", "System Health"), SystemHealth)
         if api.nav_page("hardware"):
@@ -314,6 +318,38 @@ class MainWindow(DesktopShell):
             self.pages[index]=page
         self.stack.setCurrentIndex(index)
         self.show_page_context(index)
+    def page_row(self, name):
+        """The row of a page by its English name, or -1."""
+        for i in range(self.nav.count()):
+            if self.nav.item(i).data(Qt.ItemDataRole.UserRole)==name:
+                return i
+        return -1
+    def checklist_after_setup(self):
+        """The first page to show: the checklist, once, right after this computer was set up."""
+        if not self.display_settings.value(SHOW_CHECKLIST, False, type=bool):
+            return 0
+        row=self.page_row("Setup checklist")
+        if row<0:
+            return 0      # somebody else signed in first: the administrator still gets it
+        self.display_settings.remove(SHOW_CHECKLIST)
+        return row
+    def open_page(self, page, tab="", section=""):
+        """Go to a page (its id in the navigation), a tab of Settings and a section of Integrations. False when this account has none."""
+        default={"cameras": "Live Gates", "gates": "Gates", "reports": "Reports", "settings": "Settings"}[page]
+        row=self.page_row(api.nav_label(page, default))
+        if row<0:
+            return False
+        self.nav.setCurrentRow(row); self._show_page(row)
+        if not tab:
+            return True
+        tabs=self.pages[row].tabs
+        for i in range(tabs.count()):
+            if tabs.tabText(i) in (tab, screen_language.tr(tab)):
+                tabs.setCurrentIndex(i)
+                if section:
+                    self.pages[row].integrations.open_section(section)
+                return True
+        return False
     def _current_page(self):
         idx=self.stack.currentIndex()
         if 0<=idx<len(self.pages):

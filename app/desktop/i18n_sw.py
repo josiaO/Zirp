@@ -205,6 +205,23 @@ KISWAHILI: dict[str, str] = {
     "Highlight colour (Cyber)": "Rangi ya msisitizo (Cyber)",
     "The highlight colour of the Cyber appearance": "Rangi ya msisitizo ya mwonekano wa Cyber",
     "Integrations": "Miunganisho",
+    # ---- Setup checklist ----------------------------------------------------
+    "Setup checklist": "Orodha ya ukaguzi",
+    "What works on this site, what is still to do, and a safe barrier test.":
+        "Kinachofanya kazi hapa, kilichobaki, na jaribio salama la kizuizi.",
+    "Check again": "Kagua tena",
+    "Checking…": "Inakagua…",
+    "Everything Zirp can check is in order.": "Kila kitu Zirp inachoweza kukagua kiko sawa.",
+    "1 thing needs attention.": "Jambo 1 linahitaji kushughulikiwa.",
+    "{} things need attention.": "Mambo {} yanahitaji kushughulikiwa.",
+    "Test this barrier…": "Jaribu kizuizi hiki…",
+    "Barrier test": "Jaribio la kizuizi",
+    "The barrier at {} will move.": "Kizuizi cha {} kitasogea.",
+    "Close the lane first, with a cone or a person. Nobody and no car may be under the barrier or its arm. Stand where you can see it.":
+        "Funga njia kwanza, kwa koni au mtu. Asiwepo mtu wala gari chini ya kizuizi au mkono wake. Simama unapoweza kukiona.",
+    "The test is recorded as a manual opening, with your name.": "Jaribio linarekodiwa kama ufunguzi wa mkono, pamoja na jina lako.",
+    "The lane is closed and nobody is under the barrier": "Njia imefungwa na hakuna mtu chini ya kizuizi",
+    "Open the barrier now": "Fungua kizuizi sasa",
     "Kiosks": "Vibanda vya malipo",
     "English voice": "Sauti ya Kiingereza",
     "Kiswahili voice": "Sauti ya Kiswahili",

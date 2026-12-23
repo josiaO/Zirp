@@ -106,6 +106,21 @@ subnet ([database.md](database.md)).
    you through the site LAN adapter, the site details (name, site code,
    country, currency, timezone), the database connection and the first
    administrator account.
+5. Sign in. After setup, the **Setup checklist** page opens.
+
+### Setup checklist
+
+The page shows what works and what is still to do: database, cameras, barriers,
+ticket printer, payment kiosk, mobile money, alerts, backup and free disk
+space. Each part has a button to the place where you set it up. Anyone who may
+change the site's settings can open it later from the page bar.
+
+**Testing a barrier:** close the lane first, so nobody and no car is under the
+barrier. Press **Test this barrier**, tick that the lane is closed, and open
+it. Zirp then asks whether you saw it open; only a "Yes" makes it ready. The
+test is recorded as a manual opening with your name. Check that the barrier is
+down again before you open the lane. After a change of camera or controller,
+the barrier has to be tested again.
 
 If setup is interrupted (power cut, window closed), open Zirp again: the
 wizard says the previous setup did not finish and resumes safely. Existing
