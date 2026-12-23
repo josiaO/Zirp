@@ -34,11 +34,13 @@ def _reset_lane_stays():
 @pytest.fixture(autouse=True)
 def _reset_login_throttle():
     """Sign-in failures in one test must not lock accounts in the next."""
-    from app.services import login_throttle
+    from app.services import login_throttle, step_up
 
     login_throttle.reset()
+    step_up.reset()
     yield
     login_throttle.reset()
+    step_up.reset()
 
 
 @pytest.fixture(autouse=True)

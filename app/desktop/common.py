@@ -230,6 +230,15 @@ def show_status(owner, text, ms=8000):
             pass
 
 
+def ask_password(owner, message):
+    """The password typed again, or None when the person cancels."""
+    from PySide6.QtWidgets import QInputDialog, QLineEdit, QWidget
+
+    parent = owner if isinstance(owner, QWidget) else None
+    text, ok = QInputDialog.getText(parent, "Confirm it is you", message, QLineEdit.EchoMode.Password)
+    return text if ok and text else None
+
+
 def run_task(owner, fn, on_done=None, *, buttons=(), busy_text="Working…", title="",
              on_error=None, status=None):
     """Do ``fn`` off the UI thread with visible feedback.
@@ -238,6 +247,9 @@ def run_task(owner, fn, on_done=None, *, buttons=(), busy_text="Working…", tit
     the status bar says ``status``; afterwards the buttons come back,
     ``on_done(result)`` runs on the UI thread, and any failure is shown in
     plain words (``on_error(message, exc)`` overrides the default dialog).
+
+    When the server wants the password again (a protected change), it is asked
+    for here and ``fn`` runs once more; the server did nothing the first time.
     """
     buttons = tuple(b for b in (buttons if isinstance(buttons, (list, tuple)) else (buttons,)) if b is not None)
 
@@ -248,6 +260,13 @@ def run_task(owner, fn, on_done=None, *, buttons=(), busy_text="Working…", tit
 
     def finish_error(message, exc):
         _set_busy(buttons, False, None)
+        client = getattr(exc, "client", None)
+        if client is not None and getattr(exc, "code", "") in {"reauth_required", "wrong_password"}:
+            password = ask_password(owner, message)
+            if password is not None:
+                start(lambda: (client.confirm_password(password), fn())[1])
+                return
+            message = "Nothing was changed: the password was not confirmed."
         if on_error is not None:
             on_error(message, exc)
             return
@@ -255,26 +274,27 @@ def run_task(owner, fn, on_done=None, *, buttons=(), busy_text="Working…", tit
         parent = owner if isinstance(owner, QWidget) else None
         QMessageBox.warning(parent, title or PRODUCT_NAME, message)
 
-    if TASKS_INLINE:
+    def start(work):
         _set_busy(buttons, True, busy_text)
-        try:
-            result = fn()
-        except Exception as exc:
-            finish_error(friendly_error(exc), exc)
+        if TASKS_INLINE:
+            try:
+                result = work()
+            except Exception as exc:
+                finish_error(friendly_error(exc), exc)
+                return None
+            finish_ok(result)
             return None
-        finish_ok(result)
-        return None
+        if status:
+            show_status(owner, status)
+        worker = Worker(work)
+        worker.done.connect(finish_ok)
+        worker.failed.connect(lambda message, w=worker: finish_error(message, getattr(w, "error", None)))
+        _live_tasks.add(worker)
+        worker.finished.connect(lambda w=worker: _live_tasks.discard(w))
+        worker.start()
+        return worker
 
-    _set_busy(buttons, True, busy_text)
-    if status:
-        show_status(owner, status)
-    worker = Worker(fn)
-    worker.done.connect(finish_ok)
-    worker.failed.connect(lambda message, w=worker: finish_error(message, getattr(w, "error", None)))
-    _live_tasks.add(worker)
-    worker.finished.connect(lambda w=worker: _live_tasks.discard(w))
-    worker.start()
-    return worker
+    return start(fn)
 
 
 _retired_threads = set()

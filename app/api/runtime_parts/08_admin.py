@@ -476,7 +476,7 @@ def get_user(user_id: int, db: Session = Depends(get_db), _: User = Depends(requ
 
 
 @app.post("/users")
-def add_user(payload: UserCreate, db: Session = Depends(get_db), actor: User = Depends(require("users.manage"))):
+def add_user(payload: UserCreate, db: Session = Depends(get_db), actor: User = Depends(require_confirmed("users.manage"))):
     user = create_user(
         db,
         username=payload.username.strip(),
@@ -490,7 +490,7 @@ def add_user(payload: UserCreate, db: Session = Depends(get_db), actor: User = D
 
 
 @app.patch("/users/{user_id}")
-def patch_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db), actor: User = Depends(require("users.manage"))):
+def patch_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db), actor: User = Depends(require_confirmed("users.manage"))):
     user = load_user(db, user_id)
     if not user:
         raise HTTPException(404, "User not found")
@@ -507,7 +507,7 @@ def patch_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
 
 
 @app.delete("/users/{user_id}")
-def remove_user(user_id: int, db: Session = Depends(get_db), actor: User = Depends(require("users.manage"))):
+def remove_user(user_id: int, db: Session = Depends(get_db), actor: User = Depends(require_confirmed("users.manage"))):
     user = load_user(db, user_id)
     if not user:
         raise HTTPException(404, "User not found")

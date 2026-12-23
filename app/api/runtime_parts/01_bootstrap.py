@@ -30,6 +30,7 @@ from app.schemas import (
     RecognitionScopeUpdate, DeveloperSettingsUpdate, DeveloperDeleteRequest,
 )
 from app.security import authenticate_processing_node, authenticate_user, create_session, current_node, current_user, oauth2_scheme, processing_node_permissions, require, require_any, require_media, require_media_file, revoke_session, user_permissions
+from app.services.step_up import require_confirmed
 from app.core.fusion import resolve_readings
 from app.infrastructure.recognition.engines import active_engine, list_engines, recognize_frame
 from app.infrastructure.recognition.engines.training import apply_model_pack, record_correction, training_status
@@ -1000,6 +1001,15 @@ def login_token(request: Request, form: OAuth2PasswordRequestForm = Depends(), d
     return _throttled_login(request, db, form.username, form.password)
 
 
+@app.post("/auth/confirm")
+def confirm_password(payload: dict = Body(default_factory=dict), user: User = Depends(current_user),
+                     token: str | None = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    """The signed-in person types their password again; protected changes then work for five minutes."""
+    from app.services import step_up
+
+    return step_up.confirm(db, token, user, str((payload or {}).get("password") or ""))
+
+
 @app.post("/auth/media-token")
 def auth_media_token(token: str | None = Depends(oauth2_scheme), db: Session = Depends(get_db)):
     """Short-lived token for media URLs (images, MJPEG). Header auth only."""
@@ -1050,7 +1060,7 @@ def list_kiosk_devices(db: Session = Depends(get_db), _: User = Depends(require(
 
 
 @app.post("/kiosk-devices")
-def create_kiosk_device(payload: dict = Body(default_factory=dict), db: Session = Depends(get_db), actor: User = Depends(require("users.manage"))):
+def create_kiosk_device(payload: dict = Body(default_factory=dict), db: Session = Depends(get_db), actor: User = Depends(require_confirmed("users.manage"))):
     """Enrol a kiosk PC. The credential is returned once and never stored in clear."""
     from app.services.kiosk_devices import create_device, device_dict
 

@@ -17,6 +17,7 @@ from app.api_main import app, ensure_roles
 from app.db import Base, get_db
 from app.models import Role, User, UserRole
 from app.security import hash_password
+from tests.step_up_help import confirmed  # noqa: E402
 
 
 class CrudTests(unittest.TestCase):
@@ -47,7 +48,7 @@ class CrudTests(unittest.TestCase):
             db.commit()
         self.client = TestClient(app)
         token = self.client.post("/auth/login", json={"username": "admin", "password": "correct-horse"}).json()["token"]
-        self.headers = {"Authorization": f"Bearer {token}"}
+        self.headers = confirmed(self.client, {"Authorization": f"Bearer {token}"})
 
     def tearDown(self):
         self.client.close()

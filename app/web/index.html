@@ -885,6 +885,18 @@
     </form>
   </dialog>
 
+  <dialog id="confirm-dialog">
+    <form class="card" method="dialog">
+      <h2>Confirm it is you</h2>
+      <p class="muted" id="confirm-message"></p>
+      <label>Password <input id="confirm-password" type="password" autocomplete="current-password"></label>
+      <div class="toolbar">
+        <button type="submit" value="ok">Confirm</button>
+        <button class="secondary" type="submit" value="cancel" formnovalidate>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="shortcuts-dialog">
     <form class="card" method="dialog">
       <h2>Keyboard shortcuts</h2>

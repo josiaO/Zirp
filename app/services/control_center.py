@@ -357,6 +357,16 @@ def is_secret(name: str) -> bool:
         and name != "kiosk_tls_key"        # a file path
 
 
+# Tuning that costs nothing if it is wrong for a while. Everything else asks for the password.
+_TUNING = {"plates", "capture", "video", "printer", "system"}
+
+
+def needs_password(name: str) -> bool:
+    """Whether changing this setting needs the password again (app/services/step_up.py)."""
+    field = FIELDS.get(name)
+    return field is None or is_secret(name) or bool(field.caution) or field.group not in _TUNING
+
+
 def clean(name: str, value: Any) -> Any:
     """The value in its own type, or ValueError with words for the screen."""
     field = FIELDS[name]

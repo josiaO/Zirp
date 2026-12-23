@@ -85,6 +85,9 @@ SMARTPARK_CLICKPESA_LIVE_ENABLED=true
 SMARTPARK_PAYMENTS_LIVE_PROVIDER_CONFIRMED=true
 ```
 
+Zirp then names the provider and the address ClickPesa reports payments to, and
+asks once more. The audit log records who agreed and when.
+
 Saving the tab applies at once; after editing `zirp.env` by hand, restart the
 services.
 

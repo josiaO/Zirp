@@ -16,6 +16,7 @@ from app.db import Base, get_db
 from app.models import Role, User, UserRole
 from app.security import hash_password
 from app.services import read_budget, receipt_privacy, runtime_settings
+from tests.step_up_help import confirmed  # noqa: E402
 
 
 @pytest.fixture()
@@ -44,7 +45,7 @@ def site(monkeypatch):
     runtime_settings.invalidate()
     with patch("app.db.SessionLocal", Session), TestClient(app) as client:
         token = client.post("/auth/login", json={"username": "admin", "password": "correct-horse"}).json()["token"]
-        yield client, {"Authorization": f"Bearer {token}"}
+        yield client, confirmed(client, {"Authorization": f"Bearer {token}"})
     app.dependency_overrides.pop(get_db, None)
     runtime_settings.invalidate()
     engine.dispose()

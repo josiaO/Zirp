@@ -543,8 +543,9 @@ def get_site_clock(db: Session = Depends(get_db), _: User = Depends(require_any(
 
 
 @app.patch("/settings/site")
-def patch_site_policy(payload: SitePolicyUpdate, db: Session = Depends(get_db), user: User = Depends(require_any("settings.view", "settings.manage", "simulation.run"))):
-    from app.services.site_policy import save_site_policy
+def patch_site_policy(payload: SitePolicyUpdate, db: Session = Depends(get_db), user: User = Depends(require_any("settings.view", "settings.manage", "simulation.run")),
+                      token: str | None = Depends(oauth2_scheme)):
+    from app.services.site_policy import save_site_policy, site_policy
     data = {k: v for k, v in payload.model_dump().items() if v is not None}
     permissions = user_permissions(user)
     if "*" not in permissions and "settings.manage" not in permissions and "simulation.run" not in permissions:
@@ -552,6 +553,12 @@ def patch_site_policy(payload: SitePolicyUpdate, db: Session = Depends(get_db), 
         forbidden = sorted(set(data) - allowed)
         if forbidden:
             raise HTTPException(403, "Only timezone and display locale can be changed with settings.view")
+    address = data.get("public_base_url")
+    if address is not None and str(address).strip().rstrip("/") != str(site_policy(db).get("public_base_url") or "").strip().rstrip("/"):
+        # Drivers open this address to pay, and ClickPesa reports payments to it.
+        from app.services import step_up
+
+        step_up.demand(db, token, user)
     try:
         saved = save_site_policy(db, data)
     except ValueError as exc:

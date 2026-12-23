@@ -24,6 +24,7 @@ from app.config import settings
 from app.db import get_db
 from app.models import User
 from app.security import require
+from app.services.step_up import require_confirmed
 
 MOBILE_PROVIDERS = ("simulated", "clickpesa")
 DEFAULT_CLICKPESA_URL = "https://api.clickpesa.com/third-parties"
@@ -37,6 +38,8 @@ class PaymentSettingsUpdate(BaseModel):
     clickpesa_base_url: str | None = Field(default=None, max_length=300)
     clickpesa_live_enabled: bool | None = None
     payments_live_provider_confirmed: bool | None = None
+    # {"provider": ..., "webhook_url": ...} as named in the 409 answer: see turns_on_real_money
+    confirm_live: dict[str, str] | None = None
 
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -195,6 +198,33 @@ def _env_value(value: Any) -> str:
     return str(value)
 
 
+_SWITCHES = ("clickpesa_live_enabled", "payments_live_provider_confirmed")
+
+
+def _is_test_server(values: dict[str, Any]) -> bool:
+    from app.infrastructure.payments.clickpesa import is_mock_host
+
+    return is_mock_host(str(values["clickpesa_base_url"] or DEFAULT_CLICKPESA_URL))
+
+
+def _collects_real_money(values: dict[str, Any]) -> bool:
+    return (all(values[key] for key in _SWITCHES) and values["payments_mobile_provider"] == "clickpesa"
+            and bool(values["clickpesa_client_id"] and values["clickpesa_api_key"]) and not _is_test_server(values))
+
+
+def turns_on_real_money(data: dict[str, Any]) -> bool:
+    """Whether saving *data* switches real money on, or makes switches that are already on take effect."""
+    before = {key: getattr(settings, key) for key in PaymentSettingsUpdate.model_fields if key != "confirm_live"}
+    after = dict(before)
+    for key, value in data.items():
+        if key in after and value is not None:
+            value = value.strip() if isinstance(value, str) else value
+            if value or not key.endswith("_key"):       # an empty key keeps the stored one
+                after[key] = value.lower() if key == "payments_mobile_provider" else value
+    switched_on = any(after[key] and not before[key] for key in _SWITCHES)
+    return (switched_on and not _is_test_server(after)) or (_collects_real_money(after) and not _collects_real_money(before))
+
+
 def save_payment_settings(data: dict[str, Any], *, env_path=None, db: Session | None = None) -> dict[str, Any]:
     from app.env_tool import env_file_path, env_key, write_env
 
@@ -261,11 +291,20 @@ def register() -> APIRouter:
     def patch_payment_settings(
         payload: PaymentSettingsUpdate,
         db: Session = Depends(get_db),
-        user: User = Depends(require("settings.manage")),
+        user: User = Depends(require_confirmed("settings.manage")),
     ):
         from app.services.audit import write_audit
 
         data = payload.model_dump(exclude_unset=True)
+        agreed = data.pop("confirm_live", None)
+        going_live = turns_on_real_money(data)
+        named = {"provider": "clickpesa", "webhook_url": _webhook_url(db)}
+        if going_live and agreed != named:
+            raise HTTPException(409, {
+                "code": "live_money_confirmation_required", **named,
+                "message": "This turns on real money: drivers will be charged through ClickPesa. ClickPesa reports "
+                           f"payments to {named['webhook_url'] or '(no public address is set)'}.",
+            })
         try:
             saved = save_payment_settings(data, db=db)
         except ValueError as exc:
@@ -273,6 +312,9 @@ def register() -> APIRouter:
         changed = sorted(k for k in data if k not in {"clickpesa_api_key", "clickpesa_checksum_key"} or str(data[k] or "").strip())
         # Never write secret values to the audit log; names only.
         write_audit(db, user, "settings.payments", "site", "payments", ", ".join(changed))
+        if going_live:
+            write_audit(db, user, "settings.payments.live_on", "site", "payments",
+                        f"Real money confirmed: provider=clickpesa, webhook={named['webhook_url'] or 'none'}")
         db.commit()
         return saved
 

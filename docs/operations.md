@@ -209,3 +209,15 @@ After a reboot the services start on their own, before anyone signs in. Only
 the camera SDK host waits for a sign-in, if you didn't install it as a service
 (see [install.md](install.md#pick-a-role)). `tools\Test-RebootRecovery.ps1`
 checks a planned reboot end to end.
+
+## Changes that ask for the password again
+
+A desktop is often left signed in at a counter, so these changes ask for the
+password once more: mobile-money settings, alert settings and test messages,
+integration keys, barrier, gate, camera-connection and database settings, the
+public address, users and roles, and adding or approving a kiosk. After that the
+same sign-in is not asked again for five minutes. Tuning settings, such as plate
+reading and video, never ask.
+
+Desktops older than the Site Server do not know this question and show an error
+instead; update them together with the server.

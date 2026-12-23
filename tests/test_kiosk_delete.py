@@ -22,6 +22,8 @@ from app.models import AuthSession, KioskDevice, Role, User, UserRole  # noqa: E
 from app.security import hash_password  # noqa: E402
 from app.services.kiosk_devices import create_device  # noqa: E402
 
+from tests.step_up_help import confirmed  # noqa: E402
+
 
 class KioskDeleteTests(KioskCashBase):
     def setUp(self):
@@ -35,7 +37,7 @@ class KioskDeleteTests(KioskCashBase):
             db.commit()
         r = self.client.post("/auth/login", json={"username": "boss", "password": "correct-horse"})
         self.assertEqual(r.status_code, 200, r.text)
-        self.admin = {"Authorization": f"Bearer {r.json()['token']}"}
+        self.admin = confirmed(self.client, {"Authorization": f"Bearer {r.json()['token']}"})
 
     def listed(self):
         r = self.client.get("/kiosk-devices", headers=self.admin)

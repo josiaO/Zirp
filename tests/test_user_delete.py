@@ -15,6 +15,8 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from tests.step_up_help import confirmed  # noqa: E402
+
 
 @pytest.fixture()
 def api(monkeypatch):
@@ -55,7 +57,7 @@ def api(monkeypatch):
     client = TestClient(app, raise_server_exceptions=False)
     try:
         token = client.post("/auth/login", json={"username": "admin", "password": "correct-horse"}).json()["token"]
-        yield client, {"Authorization": f"Bearer {token}"}, Session, clerk_id
+        yield client, confirmed(client, {"Authorization": f"Bearer {token}"}), Session, clerk_id
     finally:
         app.dependency_overrides.pop(get_db, None)
 

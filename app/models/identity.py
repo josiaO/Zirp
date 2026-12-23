@@ -45,6 +45,8 @@ class AuthSession(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     expires_at: Mapped[datetime] = mapped_column(AwareDateTime())
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
+    # When the password was typed again for a protected change (app/services/step_up.py).
+    confirmed_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
 
 
 class KioskDevice(Base):

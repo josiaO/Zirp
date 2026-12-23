@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import AlertDelivery, ManualOpenEvent, User
 from app.security import require
+from app.services import step_up
+from app.services.step_up import require_confirmed
 
 from .module_routes import ModuleRoute
 
@@ -108,7 +110,7 @@ def register() -> APIRouter:
     def put_alert_settings(
         payload: dict = Body(default_factory=dict),
         db: Session = Depends(get_db),
-        user: User = Depends(require("settings.manage")),
+        user: User = Depends(require_confirmed("settings.manage")),
     ):
         from app.services.alerts import provider_status, save_alert_settings
         from app.services.audit import write_audit
@@ -123,11 +125,12 @@ def register() -> APIRouter:
         return {**saved, "providers": provider_status()}
 
     @router.post("/settings/alerts/test")
-    async def test_alert(payload: dict = Body(default_factory=dict), _: User = Depends(require("settings.manage"))):
+    async def test_alert(payload: dict = Body(default_factory=dict), user: User = Depends(require_confirmed("settings.manage"))):
         import asyncio
 
         from app.services.alerts import send_test
 
+        step_up.limit(user, "test", step_up.TESTS_A_MINUTE)
         try:
             return await asyncio.to_thread(send_test, str(payload.get("channel") or ""), str(payload.get("to") or ""))
         except ValueError as exc:

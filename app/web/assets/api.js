@@ -102,6 +102,7 @@ function cameraHealth(status) {
 
 function detailMessage(detail, fallback) {
   if (typeof detail === "string") return detail;
+  if (detail && typeof detail.message === "string") return detail.message;
   if (Array.isArray(detail)) return detail.map((item) => item.msg || JSON.stringify(item)).join("; ");
   return fallback;
 }
@@ -353,7 +354,47 @@ function showPage(name) {
   if (name === "onboarding") loadOnboarding();
 }
 
+// A protected change wants the password again: ask, confirm, repeat the request.
+// The server did nothing the first time (app/services/step_up.py).
 async function api(path, options = {}) {
+  try {
+    return await apiOnce(path, options);
+  } catch (err) {
+    if (err.code !== "reauth_required") throw err;
+    let message = err.message;
+    for (;;) {
+      const password = await askPassword(message);
+      if (password === null) throw new Error("Nothing was changed: the password was not confirmed.");
+      try {
+        await apiOnce("/auth/confirm", { method: "POST", body: JSON.stringify({ password }) });
+        break;
+      } catch (wrong) {
+        if (wrong.code !== "wrong_password") throw wrong;
+        message = wrong.message;
+      }
+    }
+    return apiOnce(path, options);
+  }
+}
+
+function askPassword(message) {
+  const dialog = document.getElementById("confirm-dialog");
+  const field = document.getElementById("confirm-password");
+  document.getElementById("confirm-message").textContent = message;
+  field.value = "";
+  dialog.returnValue = "";
+  dialog.showModal();
+  field.focus();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => {
+      const typed = dialog.returnValue === "ok" && field.value ? field.value : null;
+      field.value = "";
+      resolve(typed);
+    }, { once: true });
+  });
+}
+
+async function apiOnce(path, options = {}) {
   const { timeoutMs, ...rest } = options;
   const headers = { ...(rest.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -368,6 +409,7 @@ async function api(path, options = {}) {
     if (!res.ok) {
       const err = new Error(detailMessage(data && data.detail, res.statusText));
       err.status = res.status;
+      err.code = data && data.detail && data.detail.code;
       throw err;
     }
     return data;

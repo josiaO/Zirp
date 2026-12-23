@@ -54,12 +54,23 @@ def stream_http_error(response: httpx.Response) -> str:
     return f"HTTP {code}: {text[:240]}"
 
 
+def _coded(response: httpx.Response) -> dict:
+    """``{"code": ..., "message": ...}`` when the server gave a reason a program can act on."""
+    try:
+        detail = response.json().get("detail")
+    except Exception:
+        return {}
+    return detail if isinstance(detail, dict) and detail.get("code") else {}
+
+
 def _detail(response: httpx.Response) -> str:
     try:
         body = response.json()
     except Exception:
         body = None
     detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict):
+        detail = detail.get("message")
     if isinstance(detail, list):
         detail = "; ".join(str(item.get("msg") or item) for item in detail)
     if isinstance(detail, str) and detail.strip():
@@ -77,13 +88,23 @@ class ApiError(RuntimeError):
     """The Site Server answered and refused (``status_code`` >= 400).
 
     ``detail`` is the server's own reason; ``str(error)`` is the plain
-    sentence an operator sees.
+    sentence an operator sees. ``info`` holds the server's coded answer, if
+    any, and ``client`` the connection that was refused.
     """
 
-    def __init__(self, status_code: int, detail: str):
+    info: dict = {}
+    client: "ApiClient | None" = None
+
+    @property
+    def code(self) -> str:
+        return str(self.info.get("code") or "")
+
+    def __init__(self, status_code: int, detail: str, info: dict | None = None):
+        self.info = dict(info or {})
         self.status_code = int(status_code or 0)
         self.detail = str(detail or "")
-        super().__init__(refusal_message(self.status_code, self.detail))
+        # A coded answer is already a sentence for the person at the screen.
+        super().__init__(self.detail if self.code else refusal_message(self.status_code, self.detail))
 
 
 class SiteServerUnreachable(ApiError):
@@ -150,7 +171,7 @@ def friendly_error(exc: BaseException) -> str:
 def _check(response: httpx.Response) -> httpx.Response:
     if response.is_success:
         return response
-    raise ApiError(response.status_code, _detail(response)) from None
+    raise ApiError(response.status_code, _detail(response), _coded(response)) from None
 
 
 class ApiClient:
@@ -388,7 +409,15 @@ class ApiClient:
         # A 401 is returned before the server acts, so one retry is safe.
         if response.status_code == 401 and self._device_owner()._device and self._reauthenticate_device():
             response = self._request(method, path, **kwargs)
-        return _check(response)
+        try:
+            return _check(response)
+        except ApiError as exc:
+            exc.client = self
+            raise
+
+    def confirm_password(self, password: str) -> None:
+        """Type the password again: protected changes then work for a few minutes."""
+        self.post("/auth/confirm", {"password": password})
 
     def get(self, path, timeout=8):
         return self._send("get", path, timeout=timeout).json()

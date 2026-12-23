@@ -21,6 +21,7 @@ from app.api_main import app, ensure_roles
 from app.db import Base, get_db
 from app.models import KioskDevice, Role, SiteSetting, User, UserRole
 from app.security import hash_password
+from tests.step_up_help import confirmed  # noqa: E402
 
 
 class KioskPairingTests(unittest.TestCase):
@@ -54,7 +55,7 @@ class KioskPairingTests(unittest.TestCase):
         self.client = TestClient(app)
         r = self.client.post("/auth/login", json={"username": "boss", "password": "correct-horse"})
         self.assertEqual(r.status_code, 200, r.text)
-        self.admin = {"Authorization": f"Bearer {r.json()['token']}"}
+        self.admin = confirmed(self.client, {"Authorization": f"Bearer {r.json()['token']}"})
 
     def tearDown(self):
         self.client.close()

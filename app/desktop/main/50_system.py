@@ -1357,16 +1357,23 @@ class SettingsPage(QWidget):
             payload["clickpesa_api_key"]=self.cp_key.text().strip()
         if self.cp_checksum.text().strip():
             payload["clickpesa_checksum_key"]=self.cp_checksum.text().strip()
-        if payload["clickpesa_live_enabled"] and payload["payments_live_provider_confirmed"]:
-            if QMessageBox.question(self, "Real money",
-                                    "Drivers will be charged real money through ClickPesa. Continue?") != QMessageBox.StandardButton.Yes:
-                return
+        self._send_payments(payload)
+    def _send_payments(self, payload):
         self.pay_status.setText("Saving…")
         def done(data):
             self._show_payments(data)
             show_status(self, "Mobile money settings saved.")
+        def failed(message, error):
+            # The server names the provider and the callback address; agreeing sends the same names back.
+            info=getattr(error, "info", None) or {}
+            if info.get("code") == "live_money_confirmation_required" and "confirm_live" not in payload:
+                if QMessageBox.question(self, "Real money", f"{message}\n\nContinue?") == QMessageBox.StandardButton.Yes:
+                    self._send_payments({**payload, "confirm_live": {key: str(info.get(key) or "") for key in ("provider", "webhook_url")}})
+                    return
+                message="Not saved. Real money stays off."
+            self.pay_status.setText(message)
         run_task(self, lambda: api.patch("/settings/payments", payload), done, buttons=self.pay_save, busy_text="Saving…",
-                 on_error=lambda message, _e: self.pay_status.setText(message))
+                 on_error=failed)
 
     def test_payments(self):
         self.pay_status.setText("Testing the connection to ClickPesa…")

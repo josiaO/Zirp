@@ -19,6 +19,7 @@ from app.db import get_db
 from app.models import User
 from app.security import require, require_any
 from app.services.public_ingress import _RateLimiter
+from app.services.step_up import require_confirmed
 
 from .module_routes import ModuleRoute
 
@@ -286,7 +287,7 @@ def register() -> APIRouter:
 
     @router.post("/kiosk-cash/pairing/{request_id}/approve")
     def kiosk_pairing_approve(request_id: str, payload: dict = Body(default_factory=dict), db: Session = Depends(get_db),
-                              user: User = Depends(require("users.manage"))) -> dict[str, Any]:
+                              user: User = Depends(require_confirmed("users.manage"))) -> dict[str, Any]:
         from app.services import kiosk_pairing
         from app.services.audit import write_audit
 
