@@ -66,11 +66,11 @@ def notify(
     db.flush()
     targets: list[tuple[str, str, str]] = []
     if to_staff:
-        from app.services.alerts import alert_settings
+        from app.services.alerts import active_recipients, alert_settings
 
         cfg = alert_settings(db)
         if even_if_off or cfg.get("enabled", True):
-            for recipient in [*(cfg.get("recipients") or []), *(also_to or [])]:
+            for recipient in [*active_recipients(cfg), *(also_to or [])]:
                 channel = str(recipient.get("channel") or "").lower()
                 to = str(recipient.get("to") or "").strip()
                 if channel in {"sms", "email", "webhook"} and to:

@@ -28,9 +28,9 @@ POWERFUL = {"*", "users.manage", "settings.manage"}
 
 
 def recipients(db: Session) -> list[dict[str, str]]:
-    from app.services.alerts import alert_settings
+    from app.services.alerts import active_recipients, alert_settings
 
-    return list(alert_settings(db).get("recipients") or [])
+    return active_recipients(alert_settings(db))
 
 
 def tell(db: Session, user: User, what: str, fields: Iterable[str] = (), *, also_to: Iterable[dict[str, str]] = ()) -> None:
