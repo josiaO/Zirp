@@ -40,6 +40,20 @@ def provider(values: dict[str, Any] | None = None) -> str:
     return SMTP if get("alerts_smtp_host") else RESEND
 
 
+def security(values: dict[str, Any] | None = None) -> str:
+    """``starttls``, ``ssl`` or ``none``. Set up before this could be chosen:
+    port 465 was SSL, every other port followed the STARTTLS switch."""
+    def get(name: str) -> Any:
+        return values[name] if values is not None else getattr(settings, name)
+
+    chosen = str(get("alerts_smtp_security") or "").strip().lower()
+    if chosen in ("starttls", "ssl", "none"):
+        return chosen
+    if int(get("alerts_smtp_port") or 587) == 465:
+        return "ssl"
+    return "starttls" if get("alerts_smtp_starttls") else "none"
+
+
 def _sender() -> str:
     """"Name <address>", or "" when there is no usable address."""
     typed = str(settings.alerts_smtp_from or "").strip()
@@ -141,11 +155,12 @@ def _send_smtp(to: str, subject: str, text: str, photo: bytes) -> str:
     host = settings.alerts_smtp_host.strip()
     port = int(settings.alerts_smtp_port or 587)
     timeout = float(settings.alerts_http_timeout_seconds or 8.0) * 2
+    way = security()
     try:
-        client = (smtplib.SMTP_SSL(host, port, timeout=timeout, context=tls_context()) if port == 465
+        client = (smtplib.SMTP_SSL(host, port, timeout=timeout, context=tls_context()) if way == "ssl"
                   else smtplib.SMTP(host, port, timeout=timeout))
         with client:
-            if port != 465 and settings.alerts_smtp_starttls:
+            if way == "starttls":
                 client.starttls(context=tls_context())
             if settings.alerts_smtp_username:
                 client.login(settings.alerts_smtp_username, settings.alerts_smtp_password or "")
@@ -157,7 +172,7 @@ def _send_smtp(to: str, subject: str, text: str, photo: bytes) -> str:
         raise EmailError("The mail server refused the user name or password. "
                          "Gmail and Outlook need an app password, not the normal one.") from exc
     except smtplib.SMTPNotSupportedError as exc:
-        raise EmailError(f"The mail server does not support this: {exc}. Check the port and \"Encrypt with STARTTLS\".") from exc
+        raise EmailError(f"The mail server does not support this: {exc}. Check the port and \"Security\".") from exc
     except smtplib.SMTPRecipientsRefused as exc:
         raise EmailError(f"The mail server refused the address {to}.") from exc
     except smtplib.SMTPSenderRefused as exc:
@@ -166,7 +181,7 @@ def _send_smtp(to: str, subject: str, text: str, photo: bytes) -> str:
         raise EmailError(f"The mail server {host} was not found. Check its name.") from exc
     except (TimeoutError, ConnectionError, ssl.SSLError, smtplib.SMTPServerDisconnected) as exc:
         raise EmailError(f"No working connection to {host} on port {port}. "
-                         "Use 587 with STARTTLS or 465, and check the internet connection.") from exc
+                         "Use port 587 with STARTTLS or port 465 with SSL, and check the internet connection.") from exc
     except smtplib.SMTPException as exc:
         raise EmailError(f"The mail server did not accept the message: {str(exc)[:200]}") from exc
     except OSError as exc:

@@ -48,6 +48,7 @@ class Group:
     note: str
     test: str = ""               # what the Test button does
     test_to: str = ""            # what to type for the test ("" = nothing)
+    presets: tuple = ()          # {"label", "note", "values"}: fills in several settings at once
 
 
 @dataclass(frozen=True)
@@ -63,11 +64,32 @@ class Field:
     high: float | None = None
     caution: str = ""            # asked before saving
     when: tuple = ()             # ("other_setting", value): shown only with that choice
+    hidden: bool = False         # still obeyed, but replaced by another setting on the screen
 
+
+def _mail_server(label: str, host: str, port: int, security: str, note: str) -> dict[str, Any]:
+    return {"label": label, "note": note, "values": {
+        "alerts_email_provider": "smtp", "alerts_smtp_host": host, "alerts_smtp_port": port, "alerts_smtp_security": security}}
+
+
+MAIL_PRESETS = (
+    _mail_server("Gmail", "smtp.gmail.com", 587, "starttls",
+                 "User name: your whole Gmail address. Password: an app password from myaccount.google.com/apppasswords. "
+                 "Google offers it only when 2-Step Verification is on."),
+    _mail_server("Microsoft 365", "smtp.office365.com", 587, "starttls",
+                 "User name: the whole address. Your Microsoft 365 administrator must allow \"Authenticated SMTP\" for this mailbox. "
+                 "Microsoft is phasing out this kind of sign-in, so for a new setup Resend is the safer choice."),
+    _mail_server("Zoho Mail, free or personal", "smtp.zoho.com", 465, "ssl",
+                 "User name: the whole address. With two-factor sign-in on, make an app password in your Zoho account. "
+                 "Outside the US, use the server name shown in Zoho Mail's settings."),
+    _mail_server("Zoho Mail, paid with your own domain", "smtppro.zoho.com", 465, "ssl",
+                 "User name: the whole address. With two-factor sign-in on, make an app password in your Zoho account. "
+                 "Outside the US, use the server name shown in Zoho Mail's settings."),
+)
 
 GROUPS = (
     Group("email", "integrations", "E-mail", "How Zirp sends e-mail. Who receives it is under Alerts.",
-          "Send a test e-mail", "E-mail address"),
+          "Send a test e-mail", "E-mail address", MAIL_PRESETS),
     Group("sms", "integrations", "SMS", "Text messages for alerts. Who receives them is under Alerts.",
           "Send a test SMS", "Phone number"),
     Group("webhook", "integrations", "Webhook", "Sends alerts to your own system, signed so it can trust them. "
@@ -111,8 +133,10 @@ FIELDS: dict[str, Field] = {field.name: field for field in (
         _f("alerts_smtp_from", "From address", "For example: parking@yourdomain.com"),
         _f("alerts_email_from_name", "From name", "Shown next to the address"),
         _f("alerts_smtp_host", "Mail server", "For example: smtp.gmail.com", when=("alerts_email_provider", "smtp")),
-        _f("alerts_smtp_port", "Port", "587 with STARTTLS, 465 for SSL", low=1, high=65535, when=("alerts_email_provider", "smtp")),
-        _f("alerts_smtp_starttls", "Encrypt with STARTTLS", when=("alerts_email_provider", "smtp")),
+        _f("alerts_smtp_port", "Port", "Usually 587 for STARTTLS, 465 for SSL", low=1, high=65535, when=("alerts_email_provider", "smtp")),
+        _f("alerts_smtp_security", "Security", when=("alerts_email_provider", "smtp"),
+           choices=(("starttls", "STARTTLS"), ("ssl", "SSL"), ("none", "None (not encrypted)"))),
+        _f("alerts_smtp_starttls", "Encrypt with STARTTLS", hidden=True),
         _f("alerts_smtp_verify_certificate", "Check the server's certificate", when=("alerts_email_provider", "smtp"),
            caution="Without this check another computer could pose as the mail server and read the password."),
         _f("alerts_smtp_username", "User name", when=("alerts_email_provider", "smtp")),
@@ -401,7 +425,7 @@ def clean(name: str, value: Any) -> Any:
             raise ValueError(f"{field.label}: must start with http:// or https://")
     if name == "alerts_smtp_from" and value and not re.search(r"[^@\s<]+@[^@\s>]+\.[^@\s>]+", value):
         raise ValueError("From address: write a full e-mail address, for example parking@yourdomain.com")
-    if name == "alerts_email_provider" and value == "":
+    if name in {"alerts_email_provider", "alerts_smtp_security"} and value == "":
         return value                   # not chosen yet
     if field.choices and value not in [choice for choice, _ in field.choices]:
         raise ValueError(f"{field.label}: choose one of {', '.join(label for _, label in field.choices)}")
@@ -422,6 +446,12 @@ def clean(name: str, value: Any) -> Any:
 
 def _together(values: dict[str, Any]) -> None:
     """Rules between settings, checked on what would be in force after saving."""
+    port, security = values["alerts_smtp_port"], values["alerts_smtp_security"]
+    if values["alerts_email_provider"] == "smtp" and values["alerts_smtp_host"]:
+        if port == 465 and security != "ssl":
+            raise ValueError("Port 465 is for SSL. Choose SSL as the security, or port 587 with STARTTLS.")
+        if port == 587 and security == "ssl":
+            raise ValueError("Port 587 is for STARTTLS. Choose STARTTLS as the security, or port 465 with SSL.")
     if float(values["recognition_medium_confidence"]) > float(values["recognition_high_confidence"]):
         raise ValueError("Medium confidence can't be higher than high confidence.")
     if values["alerts_sms_provider"] == "custom" and str(values["alerts_sms_custom_url"] or "").startswith("http://"):
@@ -496,6 +526,10 @@ def in_force(db) -> dict[str, Any]:
         from app.services.email_sender import provider
 
         result["alerts_email_provider"] = provider(result)
+    if not result["alerts_smtp_security"]:
+        from app.services.email_sender import security
+
+        result["alerts_smtp_security"] = security(result)
     return result
 
 
@@ -512,8 +546,12 @@ def view(db) -> dict[str, Any]:
     for name, field in FIELDS.items():
         secret = is_secret(name)
         value, default = values[name], default_of(name)
+        if field.hidden:
+            continue
         if name == "alerts_email_provider":
             default = value if name not in saved else "resend"
+        elif name == "alerts_smtp_security":
+            default = value if name not in saved else "starttls"
         source = "screen" if name in saved or (field.scope == "flags" and name in switched) else (
             "default" if value == default else "secret store" if secret else "server file")
         rows.append({
@@ -568,6 +606,9 @@ def save(db, changes: dict[str, Any], *, confirmed: bool = False, env_path=None)
             value = clean(name, value)
             if value != before[name]:
                 wanted[name] = value
+    if wanted.get("alerts_smtp_port") is not None:
+        # The security shown may only follow from the old port; keep what the person saw.
+        wanted.setdefault("alerts_smtp_security", before["alerts_smtp_security"])
     after = {**before, **{n: (default_of(n) if v is None else v) for n, v in wanted.items()}}
     if not wanted:
         return []
@@ -575,7 +616,12 @@ def save(db, changes: dict[str, Any], *, confirmed: bool = False, env_path=None)
     _addresses(wanted, changes, before, after)
     if any(FIELDS[n].scope == "flags" for n in wanted):
         _video_rules(after)
-    cautions = [f"{FIELDS[n].label}: {FIELDS[n].caution}" for n in wanted if FIELDS[n].caution and after[n] != before[n]
+    if wanted.get("alerts_smtp_security") == "none":
+        cautions = ["Security: without encryption anybody on the way can read the mail password. "
+                    "Only for a mail server on your own network."]
+    else:
+        cautions = []
+    cautions += [f"{FIELDS[n].label}: {FIELDS[n].caution}" for n in wanted if FIELDS[n].caution and after[n] != before[n]
                 and not (n == "alerts_smtp_verify_certificate" and after[n])]
     if cautions and not confirmed:
         raise NeedsConfirmation(cautions)

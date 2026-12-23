@@ -18,7 +18,7 @@ from app.services.email_sender import EmailError
 def clean(monkeypatch):
     for name, value in {
         "alerts_email_provider": "", "alerts_resend_api_key": "", "alerts_smtp_from": "", "alerts_email_from_name": "",
-        "alerts_smtp_host": "", "alerts_smtp_port": 587, "alerts_smtp_starttls": True, "alerts_smtp_username": "",
+        "alerts_smtp_host": "", "alerts_smtp_port": 587, "alerts_smtp_starttls": True, "alerts_smtp_security": "", "alerts_smtp_username": "",
         "alerts_smtp_password": "", "alerts_smtp_verify_certificate": True,
     }.items():
         monkeypatch.setattr(settings, name, value)
@@ -170,3 +170,24 @@ def test_other_mail_server_errors_are_explained(smtp):
         smtp.fail = error
         with pytest.raises(EmailError, match=words):
             email_sender.send("a@example.com", "S", "B")
+
+
+@pytest.mark.parametrize("port, chosen, expected", [
+    (2465, "ssl", ["ssl", "login"]), (2525, "starttls", ["plain", "starttls", "login"]), (25, "none", ["plain", "login"])])
+def test_the_chosen_security_is_used_on_any_port(monkeypatch, port, chosen, expected):
+    log = []
+
+    class Server:
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+        def starttls(self, context=None): log.append("starttls")
+        def login(self, *_): log.append("login")
+        def send_message(self, _message): pass
+
+    monkeypatch.setattr(smtplib, "SMTP", lambda *_a, **_k: (log.append("plain"), Server())[1])
+    monkeypatch.setattr(smtplib, "SMTP_SSL", lambda *_a, **_k: (log.append("ssl"), Server())[1])
+    for name, value in {"alerts_email_provider": "smtp", "alerts_smtp_host": "mail.example.com", "alerts_smtp_from": "a@example.com",
+                        "alerts_smtp_username": "a@example.com", "alerts_smtp_port": port, "alerts_smtp_security": chosen}.items():
+        monkeypatch.setattr(settings, name, value)
+    email_sender.send("b@example.com", "Hello", "Text")
+    assert log == expected

@@ -16,8 +16,8 @@ HELP: dict[str, str] = {
     "alerts_email_from_name": "The name people see next to the address, for example the name of your car park. Empty: only the address is shown.",
     "alerts_smtp_host": "The outgoing (SMTP) server of your mail provider. Gmail: smtp.gmail.com. Microsoft 365: smtp.office365.com. Your "
         "provider's help page names it.",
-    "alerts_smtp_port": "The door on the mail server. 587 is right for most providers, with STARTTLS on. 465 is encrypted from the start and "
-        "ignores the STARTTLS switch.",
+    "alerts_smtp_port": "The door on the mail server. 587 is right for most providers, with STARTTLS. 465 is encrypted from the start: choose SSL.",
+    "alerts_smtp_security": "How the connection is encrypted before the password is sent. STARTTLS goes with port 587, SSL with port 465. \"None\" is only for an old mail server on your own network that cannot encrypt.",
     "alerts_smtp_starttls": "Encrypts the connection before the password is sent. Leave it on. Switch it off only for an old mail server on "
         "your own network that can't encrypt.",
     "alerts_smtp_verify_certificate": "Makes sure Zirp is talking to the real mail server before it sends the password. Leave it on. Switch it "
@@ -213,7 +213,8 @@ HELP_SW: dict[str, str] = {
     "alerts_email_from_name": "Jina ambalo watu huona kando ya anwani, kwa mfano jina la maegesho yako. Ikiwa tupu: anwani pekee huonekana.",
     "alerts_smtp_host": "Seva ya kutuma (SMTP) ya mtoa huduma wako wa barua pepe. Gmail: smtp.gmail.com. Microsoft 365: smtp.office365.com. "
         "Ukurasa wa msaada wa mtoa huduma wako huitaja.",
-    "alerts_smtp_port": "Mlango wa seva ya barua. 587 ni sahihi kwa wengi, STARTTLS ikiwa imewashwa. 465 imesimbwa tangu mwanzo na haitumii swichi ya STARTTLS.",
+    "alerts_smtp_port": "Mlango wa seva ya barua. 587 ni sahihi kwa wengi, pamoja na STARTTLS. 465 imesimbwa tangu mwanzo: chagua SSL.",
+    "alerts_smtp_security": "Jinsi muunganisho unavyosimbwa kabla ya nenosiri kutumwa. STARTTLS huenda na mlango 587, SSL na mlango 465. \"None\" ni kwa seva ya zamani tu kwenye mtandao wako isiyoweza kusimba.",
     "alerts_smtp_starttls": "Husimba muunganisho kabla ya nenosiri kutumwa. Iache imewashwa. Izime tu kwa seva ya zamani kwenye mtandao wako isiyoweza kusimba.",
     "alerts_smtp_verify_certificate": "Huhakikisha Zirp inaongea na seva halisi ya barua kabla ya kutuma nenosiri. Iache imewashwa. Izime tu kwa seva yako "
         "mwenyewe yenye cheti ulichotengeneza.",

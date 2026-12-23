@@ -102,8 +102,9 @@ Settings > Integrations > E-mail. Save, then press **Send a test e-mail**.
   domain under Domains, create an API key with "Sending access", then fill in
   the key and a From address on that domain. Before the domain is verified,
   `onboarding@resend.dev` works for mail to your own Resend address only.
-- **Your own mail server.** Fill in the server, port 587 with STARTTLS (or
-  465), the user name and the password. Gmail and Outlook need an app password.
+- **Your own mail server.** Choose Gmail, Microsoft 365 or Zoho Mail to fill in
+  the server, the port and the security, or type your own (587 with STARTTLS, or
+  465 with SSL). Then add the user name and the password. Gmail and Outlook need an app password.
   The server's certificate is checked before the password is sent. A server on
   your own network without a real certificate needs "Check the server's
   certificate" switched off.

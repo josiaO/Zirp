@@ -390,6 +390,8 @@ class Settings(BaseSettings):
     alerts_smtp_username: str = ""
     alerts_smtp_password: str = ""
     alerts_smtp_from: str = ""
+    # "starttls", "ssl" or "none"; "" = by the port and the older switch below.
+    alerts_smtp_security: str = ""
     alerts_smtp_starttls: bool = True
     alerts_smtp_verify_certificate: bool = True
     # Text messages: Africa's Talking, or any provider with an HTTP API.
