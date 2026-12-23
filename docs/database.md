@@ -24,9 +24,35 @@ or updating never switches the engine.
 
 ## Setting up PostgreSQL
 
-Zirp doesn't install PostgreSQL. Install it on the Site Server first, from the
-official Windows installer on postgresql.org, as a Windows service, and keep
-the `postgres` superuser password it asks for.
+The Zirp installer brings PostgreSQL 18 for a Site Server and sets it up
+without questions, unless this PC already has a site database or another
+PostgreSQL. On the **Database** page of the setup wizard, leave the password
+empty and press **Next**: Zirp creates the database and its login, and shows
+the login's password **once**, for the Edge Nodes. Store it in the site's
+password manager.
+
+| Zirp's own server | |
+|---|---|
+| Windows service | `postgresql-zirp-18`, runs as Network Service, starts with Windows |
+| Port | 5432, or the next free one up to 5442 |
+| Program files | `C:\Program Files\Zirp\postgresql\<version>` |
+| Data | `C:\ProgramData\SmartParkEdge\postgresql\18\data` (SYSTEM, Administrators and the service only) |
+| `postgres` password | Generated, in Zirp's encrypted secret store, never shown |
+| Reachable from | This computer only, until you run "Allow Edge Nodes to reach the database" |
+
+- A Zirp update brings newer 18.x versions too. If the newer one doesn't start,
+  the earlier one is put back. Moving to another major version needs a planned
+  step with a backup, so the installer refuses it.
+- Uninstalling Zirp removes the service and keeps the data. The next
+  installation on this PC uses that data again.
+- `zirpctl postgres-setup` sets it up later or repairs it. Zirp pauses while it
+  runs. It doesn't move an existing site to the new server.
+
+### Using your own PostgreSQL
+
+Install it on the Site Server before Zirp, from the official Windows installer
+on postgresql.org, as a Windows service, and keep the `postgres` superuser
+password it asks for.
 
 | PostgreSQL | Status |
 |---|---|
@@ -70,10 +96,11 @@ login you enter is a superuser.
 
 ### Letting Edge Nodes connect
 
-Edge Nodes use the Site Server's database over the LAN. Zirp never edits
-`postgresql.conf`, `pg_hba.conf` or the firewall's on/off state; after
-creating the login, the wizard reads the server's live settings and says what
-is missing. On the Site Server:
+Edge Nodes use the Site Server's database over the LAN. On the Site Server open
+**Start menu > Zirp > Allow Edge Nodes to reach the database**: it makes the
+three changes below for the site's own network and restarts the database.
+The setup wizard itself never edits these files; it reads the server's live
+settings and says what is missing. By hand:
 
 - `postgresql.conf`: `listen_addresses` must include the Site Server's LAN
   address (or `'*'`). Restart the PostgreSQL service after changing it.

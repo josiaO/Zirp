@@ -1,12 +1,14 @@
 ; Zirp — Windows installer (Inno Setup 6.3+).
 ; Built by packaging\installer\build.ps1, which stages the release and passes:
 ;   /DAppVersion=1.4.0 /DAppVersionNumeric=1.4.0.0 /DStageDir=... /DBinDir=... /DOutputDir=...
+;   /DPostgresDir=... /DPostgresVersion=18.6 (the site database server; left out with -SkipPostgres)
 ;   optionally /DSignTool=zirpsign together with /Szirpsign=... (Authenticode signing)
 ;
 ; Layout on the target PC
 ;   C:\Program Files\Zirp\versions\<version>\   this release (files from StageDir)
 ;   C:\Program Files\Zirp\current               junction to the active version (made by zirpctl)
 ;   C:\Program Files\Zirp\bin\                  zirpctl.ps1, Zirp-Kiosk.ps1, icon
+;   C:\Program Files\Zirp\postgresql\<version>\  PostgreSQL's program files (Site Server only)
 ;   C:\ProgramData\SmartParkEdge\               site data, settings, logs, backups (kept on uninstall)
 
 #ifndef AppVersion
@@ -64,6 +66,12 @@ Source: "{#StageDir}\app\assets\zirp.ico"; DestDir: "{app}\bin"; Flags: ignoreve
 ; A Site Server keeps this installer so other LAN computers can download it
 ; from http://<server>:8760/downloads/zirp-setup.exe (no USB, no internet).
 Source: "{srcexe}"; DestDir: "{app}\installers"; DestName: "Zirp-Setup-{#AppVersion}.exe"; Flags: external ignoreversion; Check: IsSiteServer
+#ifdef PostgresDir
+; Its own folder per version: never written over while the database runs from it.
+; The .complete file goes last, so a copy that was cut short is made again.
+Source: "{#PostgresDir}\*"; DestDir: "{app}\postgresql\{#PostgresVersion}"; Excludes: ".complete"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: CopyPostgres
+Source: "{#PostgresDir}\.complete"; DestDir: "{app}\postgresql\{#PostgresVersion}"; Flags: ignoreversion; Check: CopyPostgres
+#endif
 
 [Dirs]
 Name: "{commonappdata}\SmartParkEdge"; Flags: uninsneveruninstall
@@ -100,6 +108,7 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 Type: filesandordirs; Name: "{app}\versions"
 Type: filesandordirs; Name: "{app}\bin"
 Type: filesandordirs; Name: "{app}\installers"
+Type: filesandordirs; Name: "{app}\postgresql"
 Type: dirifempty; Name: "{app}"
 
 [Code]
@@ -112,7 +121,7 @@ var
   KioskPage: TInputQueryWizardPage;
   OptionsPage: TInputOptionWizardPage;
   PreviousRole, PreviousKioskUser, PreviousHvx, InstalledVersion: String;
-  IsUpgrade, Reconfigure, ActivationSucceeded, HeldForReinstall: Boolean;
+  IsUpgrade, Reconfigure, ActivationSucceeded, HeldForReinstall, PostgresNeeded: Boolean;
 
 function RoleKey(Index: Integer): String;
 begin
@@ -171,6 +180,11 @@ end;
 function IsSiteServer: Boolean;
 begin
   Result := (SelectedRole = 'COMBINED') or (SelectedRole = 'SERVER');
+end;
+
+function CopyPostgres: Boolean;
+begin
+  Result := PostgresNeeded;   // decided once, before the first file is copied
 end;
 
 function HasCameras: Boolean;
@@ -237,7 +251,7 @@ begin
   // The keys (COMBINED, SERVER, EDGE, OPERATOR, KIOSK) are stored on site PCs: never change them.
   RolePage := CreateInputOptionPage(wpSelectDir,
     'Role of this computer', 'What will this computer do on the parking site?',
-    'Choose one. A Site Server needs PostgreSQL (see the installation guide). ' +
+    'Choose one. A Site Server gets its own PostgreSQL database, or uses the one already on this computer. ' +
     'Settings, database and photos are kept in C:\ProgramData\SmartParkEdge and survive upgrades. ' +
     'The Android cash kiosk is a separate app and is not installed from here.',
     True, False);
@@ -301,6 +315,10 @@ var
   ResultCode: Integer;
 begin
   Result := '';
+#ifdef PostgresVersion
+  PostgresNeeded := IsSiteServer and
+    not FileExists(ExpandConstant('{app}\postgresql\{#PostgresVersion}\.complete'));
+#endif
   // Reinstalling (repairing) the version that is running: stop it and keep
   // it stopped so its files can be replaced. Without the hold, the Site
   // Service watchdog or an open desktop started Zirp again mid-copy and

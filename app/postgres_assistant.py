@@ -6,8 +6,9 @@ dedicated least-privilege Zirp login and database on a Site Server.
 
 Rules this module keeps:
 
-* It never installs PostgreSQL and never changes ``postgresql.conf`` or
-  ``pg_hba.conf``: it reads them where it can and says exactly what to change.
+* It never installs PostgreSQL (``app.postgres_bundle`` sets up the server that
+  comes with Zirp) and never changes ``postgresql.conf`` or ``pg_hba.conf``:
+  it reads them where it can and says exactly what to change.
 * It never drops, recreates or resets a database or a login. An existing
   login keeps its password; an existing database keeps its owner and grants.
 * The administrator password is used for one connection and never stored.
@@ -172,6 +173,7 @@ def detect_installations(
     registry: Callable[[], list[dict]] | None = None,
     services: Callable[[], dict[str, str]] | None = None,
     read_text: Callable[[Path], str] | None = None,
+    bundled: Callable[[], dict] | None = None,
 ) -> list[Installation]:
     """PostgreSQL installations on this computer (registry + Windows services)."""
     rows = (registry or _registry_installations)()
@@ -198,6 +200,16 @@ def detect_installations(
         )
         seen_services.add(service)
         found.append(item)
+    from app.postgres_bundle import managed
+
+    own = (bundled or managed)()
+    if own and own["service"] in states:
+        seen_services.add(own["service"])
+        found.append(Installation(
+            version=str(own.get("version") or ""), major=_major(own.get("version")), base_dir=str(Path(str(own.get("bin_dir") or "")).parent),
+            data_dir=str(own.get("data_dir") or ""), service=own["service"], service_status=states[own["service"]],
+            port=int(own["port"]), source="zirp",
+        ))
     for service, state in states.items():
         if service not in seen_services:
             found.append(Installation(service=service, service_status=state, major=_major(service.split("-")[-1]),

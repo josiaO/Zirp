@@ -470,7 +470,7 @@ def test_wizard_detection_message_when_postgresql_is_missing(qapp, monkeypatch):
     monkeypatch.setattr(pa, "detect_installations", lambda: [])
     wizard._detect_postgres()
     text_shown = wizard.pg_detect_status.text()
-    assert "No PostgreSQL found" in text_shown and "does not install PostgreSQL" in text_shown
+    assert "No PostgreSQL found" in text_shown and "choose Repair" in text_shown
 
 
 def test_edge_node_has_no_provisioning_assistant(qapp):

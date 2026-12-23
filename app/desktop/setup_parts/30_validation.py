@@ -174,11 +174,11 @@ class _SetupValidationMixin:
 
     def _database_role_changed(self):
         node = self.node_radio.isChecked()
-        self.pg_assistant_box.setVisible(not node)
+        self._show_bundled_database()
         # An Edge Node joins the Site Server's PostgreSQL: installing PostgreSQL
         # here is not its job, so the install text and download links are hidden.
         self.postgres_description.setVisible(not node)
-        self.postgres_links.setVisible(not node)
+        self.postgres_links.setVisible(not node and not self._bundled_database())
         self.sqlite_radio.setVisible(not node)
         self.sqlite_description.setVisible(not node)
         self.sqlite_warning.setVisible(False if node else self.sqlite_radio.isChecked())
@@ -412,6 +412,8 @@ class _SetupValidationMixin:
         if missing:
             self.db_status.setText("Enter the required PostgreSQL field(s): " + ", ".join(missing) + ".")
             return False
+        if not self.pg_password.text() and self._bundled_database():
+            return self._provision_bundled()
         if not self.pg_password.text() and not self.current.database.postgres_secret_reference:
             self.db_status.setText("Enter the PostgreSQL password before continuing.")
             return False
@@ -598,9 +600,9 @@ class _SetupAssistantMixin:
         tested = ", ".join(str(v) for v in TESTED_MAJOR_VERSIONS)
         if not found:
             self.pg_detect_status.setText(
-                f"No PostgreSQL found on this computer. Install PostgreSQL {tested} for Windows (the installer from "
-                "postgresql.org) as a Windows service, keep its superuser password, then click Detect again. "
-                f"{PRODUCT_NAME} does not install PostgreSQL."
+                f"No PostgreSQL found on this computer. Run the {PRODUCT_NAME} installer again and choose Repair: it brings "
+                f"its own. Or install PostgreSQL {tested} for Windows from postgresql.org as a Windows service, keep its "
+                "superuser password, and click Detect again."
             )
             return found
         lines = []
@@ -611,12 +613,77 @@ class _SetupAssistantMixin:
                 lines.append(f"  The service {item.service} is {item.service_status.lower()}: start it in services.msc.")
             lines += [f"  {note}" for note in item.notes]
         running = [i for i in found if i.service_status == "RUNNING"]
+        if not self._database_already_chosen():
+            running = [i for i in running if i.source == "zirp"] or running
         if len(running) == 1 and self.pg_host.text().strip().lower() in {"", "localhost", "127.0.0.1", "::1"}:
             self.pg_port.setText(str(running[0].port))
         if len(found) > 1:
             lines.append("Several PostgreSQL installations: check that the port above belongs to the one you want.")
         self.pg_detect_status.setText("\n".join(lines))
         return found
+
+    def _bundled_database(self) -> dict:
+        """The database server that came with Zirp, when a new Site Server is about to use it. Otherwise {}."""
+        from app.database_config import is_this_computer
+        from app.postgres_bundle import managed
+
+        if self.node_radio.isChecked() or self._database_already_chosen() and self.current.database.postgres_secret_reference:
+            return {}
+        own = managed()
+        same = own and is_this_computer(self.pg_host.text().strip()) and self.pg_port.text().strip() == str(own["port"])
+        return own if same else {}
+
+    def _show_bundled_database(self):
+        """With Zirp's own server there is nothing to type: Next creates the login and the database."""
+        node = self.node_radio.isChecked()
+        own = self._bundled_database()
+        self.pg_assistant_box.setVisible(not node and not own)
+        self.pg_bundled_status.setVisible(bool(own))
+        if own:
+            self.pg_bundled_status.setText(
+                f"PostgreSQL {own['version']} is ready on this computer; it came with {PRODUCT_NAME}. Leave the password "
+                "below empty and press Next: the database and its login are created for you."
+            )
+
+    def _provision_bundled(self) -> bool:
+        """The Zirp login and database on Zirp's own server, with the password kept in the secret store.
+
+        The login's password is saved before the login is made, so a setup that
+        was interrupted finds it again.
+        """
+        from app.infrastructure.secrets import resolve_secret, store_secret
+        from app.postgres_assistant import generate_password, provision
+        from app.postgres_bundle import SUPERUSER, SUPERUSER_REF, ZIRP_LOGIN_REF
+
+        try:
+            config = self._database_config()
+            admin_password = resolve_secret(SUPERUSER_REF)
+            if not admin_password:
+                raise RuntimeError("The database password kept on this computer cannot be read. Close the wizard and open it as administrator.")
+            known = resolve_secret(ZIRP_LOGIN_REF)
+            password = known or generate_password()
+            if not known:
+                store_secret(password, kind="database", ref=ZIRP_LOGIN_REF)
+            adapter = self._selected_adapter() if hasattr(self, "lan_adapter") else None
+            result = provision(config, admin_username=SUPERUSER, admin_password=admin_password, app_password=password,
+                               lan_subnet=adapter.subnet if adapter is not None else "")
+        except Exception as exc:
+            log.warning("The bundled database could not be prepared: %s", type(exc).__name__)
+            self.db_status.setText(f"The database could not be prepared: {str(exc)[:400]}")
+            return False
+        self.pg_password.setText(password)
+        if result.created_login:
+            self._show_database_password(config.postgres_username, password)
+        return self._test_database()
+
+    def _show_database_password(self, login: str, password: str):
+        QMessageBox.information(
+            self,
+            "Zirp database login created",
+            f"Login: {login}\nPassword: {password}\n\n"
+            "Store this password in the site's password manager now. Edge Nodes need it to join this "
+            "database. On this computer it is saved encrypted when you finish setup; it is not shown again.",
+        )
 
     def _provision_postgres(self) -> bool:
         from app.database_config import is_this_computer
@@ -651,13 +718,7 @@ class _SetupAssistantMixin:
             self.pg_admin_password.clear()
         if result.generated_password:
             self.pg_password.setText(result.generated_password)
-            QMessageBox.information(
-                self,
-                "Zirp database login created",
-                f"Login: {config.postgres_username}\nPassword: {result.generated_password}\n\n"
-                "Store this password in the site's password manager now. Edge Nodes need it to join this "
-                "database. On this computer it is saved encrypted when you finish setup; it is not shown again.",
-            )
+            self._show_database_password(config.postgres_username, result.generated_password)
         self.pg_provision_status.setText(result.report())
         self.pg_provision_status.setStyleSheet("")
         self._test_database()

@@ -25,7 +25,7 @@ The hash should match the one in the `.sha256` file and in the release notes.
 |---|---|
 | Windows 10 (1809 or later) or Windows 11, 64-bit | The installer refuses older systems. |
 | An administrator account | Zirp installs per machine and registers Windows services. |
-| PostgreSQL on the Site Server | The site database (tested: PostgreSQL 18). Zirp doesn't install PostgreSQL, but its setup wizard finds it and creates the Zirp login and database; see [database.md](database.md). |
+| PostgreSQL on the Site Server | The site database. The installer brings PostgreSQL 18 and sets it up by itself. If the PC already has PostgreSQL, Zirp uses that; see [database.md](database.md). |
 | 2 GB free disk at least | Photos and database backups grow over time; plan for more. |
 | A fixed LAN IP for the Site Server | Every other PC, camera and kiosk talks to it. Use a static address or a DHCP reservation; see [Network](#network). |
 
@@ -246,7 +246,7 @@ files behind it:
 | "Error creating service!" / "marked for deletion" | A window (Services, Task Manager, Event Viewer) holds the old service open | Close them and run the installer again; if it repeats, restart the PC first. |
 | Edge Node: "requires the Site Server database schema to be current" | The Site Server is still on the older version | Upgrade the Site Server first, then the node. |
 | "An earlier activation ... did not finish" | Power cut or the installer was closed mid-way | Run the same installer again; it repairs the activation. |
-| Wizard: PostgreSQL not found | PostgreSQL is not installed on this PC, or its service is stopped | Install PostgreSQL (18 tested) or start `postgresql-x64-<version>`; see [database.md](database.md). |
+| Wizard: PostgreSQL not found | PostgreSQL is not installed on this PC, or its service is stopped | Run the installer again (**Repair**) for Zirp's own server, or start your `postgresql-x64-<version>` service; see [database.md](database.md). |
 | Wizard: password authentication failed / no pg_hba entry | Wrong login, or PostgreSQL does not allow this computer | The wizard's "What to do" text says which; [database.md](database.md) has the failure table. |
 | Edge Node: Site Server not reachable / timed out | Firewall on the Site Server, wrong address, or the Site Server is off | Check the [port table](#network) and that the Site Server has a fixed address. |
 | Zirp starts with "role does not match the installation" | The saved setup is for another role than the one picked in the installer | Click **Run setup**: it is locked to the installed role. To change the role on purpose, run the installer and choose "Change the role or options of this computer". |

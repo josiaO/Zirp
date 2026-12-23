@@ -43,7 +43,7 @@ def _configure_database() -> None:
 
 
 def _postgres_tool(name: str, env_var: str) -> str | None:
-    """pg_dump/psql: explicit setting, PATH, then the newest local PostgreSQL install."""
+    """pg_dump/psql: explicit setting, PATH, then the one that came with Zirp, then the newest local install."""
     explicit = os.environ.get(env_var)
     if explicit:
         return explicit
@@ -52,6 +52,11 @@ def _postgres_tool(name: str, env_var: str) -> str | None:
         return found
     if os.name == "nt":
         base = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "PostgreSQL"
+        from app.postgres_bundle import managed
+
+        own = Path(str(managed().get("bin_dir") or "")) / f"{name}.exe"
+        if own.is_file():
+            return str(own)   # the site's own server came with these
         candidates = list(base.glob(f"*/bin/{name}.exe"))
         candidates.sort(key=lambda p: int(p.parts[-3]) if p.parts[-3].isdigit() else 0, reverse=True)
         if candidates:

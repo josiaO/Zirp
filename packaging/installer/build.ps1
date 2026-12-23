@@ -22,6 +22,9 @@
       -ThirdPartyDir  camera SDK DLLs, ffmpeg, mediamtx, nssm, VC++ redistributables
                       (vendor\...), FastALPR models (models\...), wheels (wheels\, wheels32\).
                       Default: packaging\thirdparty (git-ignored; never commit vendor binaries).
+                      postgresql\ inside it: the folder "pgsql" from EDB's "zip archive"
+                      of PostgreSQL 18 for Windows x86-64 (bin, lib, share).
+      -SkipPostgres   an installer without PostgreSQL, for sites that bring their own.
       -CacheDir       python-3.11.9-embed-amd64.zip / -win32.zip (default packaging\cache)
 
     Signing (optional; never stored in the repository):
@@ -46,6 +49,7 @@ param(
     [string]$CertThumbprint = "",
     [string]$TimestampUrl = "http://timestamp.digicert.com",
     [switch]$SkipPortal,
+    [switch]$SkipPostgres,
     [switch]$StageOnly,
     [switch]$IncludeSource,
     [switch]$AllowUnsigned = $true
@@ -61,6 +65,8 @@ if (-not $OutDir) { $OutDir = Join-Path $Repo "dist\installer" }
 $Work = Join-Path $Repo "build\installer"
 $Stage = Join-Path $Work "stage"
 $BinStage = Join-Path $Work "bin"
+$PgStage = Join-Path $Work "postgresql"
+$PgMajor = "18"      # the version Zirp is tested with (TESTED_MAJOR_VERSIONS); another one needs a data move on site
 $PyVer = "3.11.9"
 
 function Step([string]$Text) { Write-Host ""; Write-Host "==> $Text" -ForegroundColor Cyan }
@@ -148,6 +154,19 @@ Need (Join-Path $ThirdPartyDir "models\fastalpr\detector\yolo-v9-t-384-license-p
 Need (Join-Path $ThirdPartyDir "wheels") "Offline wheel bundle"
 Need (Join-Path $CacheDir "python-$PyVer-embed-amd64.zip") "Embedded Python x64"
 Need (Join-Path $CacheDir "python-$PyVer-embed-win32.zip") "Embedded Python x86"
+$pgSource = Join-Path $ThirdPartyDir "postgresql"
+$pgVersion = ""
+if ($SkipPostgres) {
+    Write-Host "  PostgreSQL: not bundled (-SkipPostgres). A Site Server then needs its own." -ForegroundColor Yellow
+} else {
+    foreach ($f in @("postgres", "initdb", "pg_ctl", "pg_dump", "psql")) {
+        Need (Join-Path $pgSource "bin\$f.exe") "PostgreSQL $PgMajor for the Site Server (put bin, lib and share in packaging\thirdparty\postgresql, or use -SkipPostgres)"
+    }
+    foreach ($d in @("lib", "share")) { Need (Join-Path $pgSource $d) "PostgreSQL's $d folder" }
+    if ("$(& (Join-Path $pgSource 'bin\postgres.exe') --version)" -match '(\d+)\.(\d+)') { $pgVersion = $Matches[0] }
+    if (-not $pgVersion -or $pgVersion.Split(".")[0] -ne $PgMajor) { throw "PostgreSQL $PgMajor is needed in $pgSource, found '$pgVersion'." }
+    Write-Host "  PostgreSQL: $pgVersion"
+}
 $BuildPy = Find-BuildPython
 Write-Host "Build Python: $BuildPy"
 $git = (& git -C $Repo rev-parse --short HEAD 2>$null)
@@ -288,6 +307,24 @@ try {
     if ("$out32".Trim() -ne "32") { throw "32-bit runtime check failed: $out32" }
 } finally { Pop-Location; Remove-Item Env:\SMARTPARK_HOME -ErrorAction SilentlyContinue }
 
+# ---------------------------------------------------------------------------- the site database server
+if (-not $SkipPostgres) {
+    Step "PostgreSQL $pgVersion for the Site Server"
+    foreach ($d in @("bin", "lib", "share")) { Copy-Tree (Join-Path $pgSource $d) (Join-Path $PgStage $d) }
+    # Development files and pgAdmin's own libraries are not part of a server.
+    Get-ChildItem $PgStage -Recurse -File -Include *.lib, *.pdb, wx*.dll, stackbuilder.exe | Remove-Item -Force
+    foreach ($f in Get-ChildItem $pgSource -File -Filter "*licen*") { Copy-Item $f.FullName $PgStage }
+    # A server made from the staged files, on a spare port, stopped again: the whole payload works.
+    Push-Location $Stage
+    $env:SMARTPARK_HOME = $Stage
+    try {
+        $out = & (Join-Path $py64 "python.exe") -m app.postgres_bundle selftest --bin (Join-Path $PgStage "bin") 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "The staged PostgreSQL does not work:`n$($out | Out-String)" }
+        Write-Host ($out | Select-Object -Last 1)
+    } finally { Pop-Location; Remove-Item Env:\SMARTPARK_HOME -ErrorAction SilentlyContinue }
+    Set-Content (Join-Path $PgStage ".complete") $pgVersion -Encoding ASCII -NoNewline
+}
+
 # ---------------------------------------------------------------------------- portal
 if (-not $SkipPortal) {
     Step "Portal (Next.js standalone) with bundled Node"
@@ -343,6 +380,7 @@ $info = [ordered]@{
     product = "Zirp"; version = $Version; git_commit = $git; git_dirty = $dirty
     built_utc = (Get-Date).ToUniversalTime().ToString("o"); build_host = $env:COMPUTERNAME
     python = $PyVer; node = $(if ($SkipPortal) { $null } else { $nodeVer }); signed = $Signing
+    postgresql = $(if ($SkipPostgres) { $null } else { $pgVersion })
 }
 $info | ConvertTo-Json | Set-Content (Join-Path $Stage "BUILD-INFO.json") -Encoding UTF8
 if ($dirty) { Write-Warning "Building from a working tree with uncommitted changes (recorded in BUILD-INFO.json)." }
@@ -365,6 +403,7 @@ Step "Compiling installer with Inno Setup"
 $isccExe = Find-Iscc
 $isccArgs = @("/Q", "/DAppVersion=$Version", "/DAppVersionNumeric=$Numeric", "/DStageDir=$Stage",
               "/DBinDir=$BinStage", "/DOutputDir=$OutDir")
+if (-not $SkipPostgres) { $isccArgs += @("/DPostgresDir=$PgStage", "/DPostgresVersion=$pgVersion") }
 if ($Signing) {
     $signtool = Find-SignTool
     $who = if ($CertThumbprint) { "/sha1 $CertThumbprint" } else { "/f `"$env:ZIRP_SIGN_PFX`" /p `"$env:ZIRP_SIGN_PFX_PASSWORD`"" }

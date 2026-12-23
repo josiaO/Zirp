@@ -37,6 +37,7 @@ class _SetupNavigationMixin:
             self._load_adapters()
         elif page_id == self.database_id and not self.node_radio.isChecked() and not getattr(self, "pg_installations", None):
             self._detect_postgres()
+            self._database_role_changed()
         elif page_id == self.review_id:
             role = self.client_radio.text() if self.client_radio.isChecked() else self.node_radio.text() if self.node_radio.isChecked() else self.server_radio.text()
             if self.client_radio.isChecked():

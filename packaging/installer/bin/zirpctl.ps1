@@ -26,9 +26,10 @@
         zirpctl backup [-Label manual] [-Daily]   (-Daily: the nightly copy, backups\daily, last 7 kept)
         zirpctl reset-admin          (Site Server: new password for the admin account, shown on screen only)
         zirpctl reset-second-factor -User NAME   (Site Server: turn two-step sign-in off for someone who lost the phone)
+        zirpctl postgres-setup       (Site Server: set up, repair or update the PostgreSQL that comes with Zirp)
         zirpctl postgres-lan         (Site Server: let Edge Nodes reach PostgreSQL on the site LAN)
         zirpctl report               (deployment report: logs\install\deployment-report-latest.md)
-        zirpctl uninstall            (services, tasks, firewall rules, junction; no data)
+        zirpctl uninstall            (services, tasks, firewall rules, junction; no data. The site database's files stay)
         zirpctl purge-data -Force    (deletes C:\ProgramData\SmartParkEdge)
 #>
 [CmdletBinding()]
@@ -59,6 +60,7 @@ if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
 $Root = (Resolve-Path $Root).Path
 $Versions = Join-Path $Root "versions"
 $Current = Join-Path $Root "current"
+$PgRoot = Join-Path $Root "postgresql"      # the PostgreSQL that comes with Zirp, one folder per version
 $DataDir = Join-Path $env:ProgramData "SmartParkEdge"
 $ConfigDir = Join-Path $DataDir "config"
 $BackupDir = Join-Path $DataDir "backups\pre-upgrade"
@@ -574,6 +576,78 @@ function Register-FirewallRules([bool]$Cameras, [bool]$Portal = $true) {
     }
 }
 
+# ------------------------------------------------------------------ the site database that comes with Zirp
+
+$PgStateFile = Join-Path $DataDir "install\postgres.json"
+
+function Get-SitePostgres {
+    # Zirp's own server when it set one up, else the newest PostgreSQL on this PC.
+    if (Test-Path $PgStateFile) {
+        try {
+            $own = Get-Content $PgStateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $svc = Get-Service -Name ([string]$own.service) -ErrorAction SilentlyContinue
+            if ($svc) { return $svc }
+        } catch { Write-Warning "Ignoring unreadable $PgStateFile" }
+    }
+    return Get-Service "postgresql*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+}
+
+function Get-BundledPostgres {
+    # The newest complete copy the installer left (the .complete file is copied last).
+    if (-not (Test-Path $PgRoot)) { return $null }
+    return Get-ChildItem $PgRoot -Directory | Where-Object { Test-Path (Join-Path $_.FullName ".complete") } |
+        Sort-Object { try { [version]$_.Name } catch { [version]"0.0" } } -Descending | Select-Object -First 1
+}
+
+function Invoke-PostgresBundle([string]$VersionDir, [string[]]$Arguments) {
+    $py = Join-Path $VersionDir "python64\python.exe"
+    $old = @{ SMARTPARK_HOME = $env:SMARTPARK_HOME; PYTHONPATH = $env:PYTHONPATH; Pref = $ErrorActionPreference }
+    $env:SMARTPARK_HOME = $VersionDir; $env:PYTHONPATH = $VersionDir; $ErrorActionPreference = "Continue"
+    Push-Location $VersionDir
+    try { $out = & $py -m app.postgres_bundle @Arguments 2>&1; $code = $LASTEXITCODE }
+    finally {
+        Pop-Location
+        $env:SMARTPARK_HOME = $old.SMARTPARK_HOME; $env:PYTHONPATH = $old.PYTHONPATH; $ErrorActionPreference = $old.Pref
+    }
+    return @{ Code = $code; Output = ($out | Out-String).Trim() }
+}
+
+function Install-BundledPostgres([string]$VersionDir, [string]$R, [switch]$Asked) {
+    <# A new Site Server gets its own PostgreSQL without a question. A PC that
+       already has a site database, or any other PostgreSQL, keeps what it has. #>
+    if ((Get-RoleInfo $R).Deployment -ne "SITE_SERVER") { return }
+    $bundle = Get-BundledPostgres
+    if (-not $bundle) {
+        if ($Asked) { throw "This installation has no PostgreSQL of its own. Run the Zirp installer again (Repair)." }
+        return
+    }
+    if (-not (Test-Path $PgStateFile) -and -not $Asked) {
+        if (Test-Path (Join-Path $DataDir "deployment.json")) { return }
+        $other = Get-Service "postgresql*" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($other) { Write-Host "PostgreSQL is already on this PC ($($other.Name)); Zirp's own is not set up."; return }
+    }
+    Protect-SiteSecrets $R   # before the database password is written there
+    $res = Invoke-PostgresBundle $VersionDir @("install", "--bin", (Join-Path $bundle.FullName "bin"))
+    Write-Host $res.Output
+    if ($res.Code -ne 0) {
+        if ($Asked) { throw $res.Output }
+        $Warnings.Add("The site database was not set up. $($res.Output)")
+        return
+    }
+    Add-History "postgres-setup" @{ version = $bundle.Name }
+    foreach ($dir in Get-ChildItem $PgRoot -Directory) {
+        if ($dir.Name -ne $bundle.Name) { Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Remove-BundledPostgres {
+    # The service only. The data folder stays, and the next installation uses it again.
+    if (-not (Test-Path $PgStateFile) -or -not (Test-Path (Join-Path $Current "python64\python.exe"))) { return }
+    $res = Invoke-PostgresBundle $Current @("remove")
+    Write-Host $res.Output
+    if ($res.Code -ne 0) { throw $res.Output }
+}
+
 function Install-RoleServices([string]$R, [bool]$HvxSvc) {
     $info = Get-RoleInfo $R
     foreach ($name in $AllServices) { Remove-ZirpService $name }
@@ -593,7 +667,7 @@ function Install-RoleServices([string]$R, [bool]$HvxSvc) {
     $nodeRole = "SERVER"   # the persisted deployment role decides; CLIENT here would disable local runtime
     $pyEnv = Get-PythonEnvironment $nodeRole $withCache
     $siteDepends = @()
-    $pg = Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "postgresql*" } | Select-Object -First 1
+    $pg = Get-SitePostgres
     if ($pg) { $siteDepends += $pg.Name; Write-Host "Site Service will start after $($pg.Name)." }
     Register-ZirpService -Name $SiteService -DisplayName "Zirp Site Service" -Exe $py64 -Arguments @("-m", "app.site_service") `
         -WorkDir $Current -DependsOn $siteDepends -Environment $pyEnv
@@ -716,8 +790,10 @@ function Start-ZirpServices {
 $StopOrder = @($PortalService, $WorkerService, $MediaService, $SiteService, $HvxService, $CacheService)
 
 function Get-ZirpProcesses {
+    # Not the site database ($PgRoot): it has its own service, is needed for the
+    # backup taken while Zirp is stopped, and must never be killed.
     @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $p = [string]$_.ExecutablePath; $p -and ($p -like "$Root\*")
+        $p = [string]$_.ExecutablePath; $p -and ($p -like "$Root\*") -and ($p -notlike "$PgRoot\*")
     })
 }
 
@@ -1001,6 +1077,7 @@ function Invoke-Activate {
     Set-ActiveVersion $Version
     Write-LauncherConfig $R
     try {
+        Install-BundledPostgres $newDir $R
         Install-RoleServices $R $hvx
         Protect-SiteSecrets $R
         if ($info.Services -and (Test-Path (Join-Path $DataDir "deployment.json"))) {
@@ -1183,7 +1260,7 @@ function Invoke-PostgresLan {
     if ($dbName -notmatch '^[A-Za-z0-9_]+$' -or $dbUser -notmatch '^[A-Za-z0-9_]+$') {
         throw "Unexpected database or login name in deployment.json ('$dbName', '$dbUser'); edit pg_hba.conf by hand."
     }
-    $svc = Get-Service "postgresql*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    $svc = Get-SitePostgres
     if (-not $svc) { throw "No PostgreSQL Windows service on this computer." }
     $path = (Get-CimInstance Win32_Service -Filter "Name='$($svc.Name)'").PathName
     if ($path -notmatch '-D\s+"([^"]+)"') { throw "Could not read the PostgreSQL data folder from service $($svc.Name)." }
@@ -1236,6 +1313,7 @@ function Invoke-Uninstall {
     Assert-Admin
     Stop-ZirpServices
     foreach ($name in $AllServices) { Remove-ZirpService $name }
+    try { Remove-BundledPostgres } catch { Write-Warning "The database service is still there: $($_.Exception.Message)" }
     foreach ($task in @($HvxTask, $KioskTask, $BackupTask)) { Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
     Get-NetFirewallRule -Group "Zirp" -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
     if ((Test-Path $Current) -and (Get-Item $Current -Force).LinkType -eq "Junction") { & cmd.exe /c rmdir "`"$Current`"" | Out-Null }
@@ -1267,6 +1345,16 @@ try {
         "reset-admin" { Invoke-ResetAdmin }
         "reset-second-factor" { Invoke-ResetSecondFactor }
         "postgres-lan" { Invoke-PostgresLan }
+        "postgres-setup" {
+            Assert-Admin
+            $state = Get-State
+            $R = if ($state.Role) { $state.Role } else { "COMBINED" }
+            if ((Get-RoleInfo $R).Deployment -ne "SITE_SERVER") { throw "Run this on the Site Server: the site database lives there." }
+            $configured = Test-Path (Join-Path $DataDir "deployment.json")
+            Stop-ZirpServices -Hold
+            try { Install-BundledPostgres $Current $R -Asked; Protect-SiteSecrets $R }
+            finally { if ($configured) { Start-ZirpServices } else { Enable-ZirpServices } }
+        }
         "services" {
             Assert-Admin
             $state = Get-State
@@ -1304,6 +1392,7 @@ try {
                 throw "The site database (on $($facts.host)) still references the photos on this PC. Reset the site from its Site Server, or configure shared media, before deleting this PC's data."
             }
             Stop-ZirpServices
+            Remove-BundledPostgres   # its files are in the folder that goes now
             Stop-Transcript | Out-Null
             Remove-Item -LiteralPath $DataDir -Recurse -Force
             Write-Host "Deleted $DataDir"
