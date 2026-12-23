@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import platform
+
 import httpx
 from app.deployment import central_server_base_url, desktop_base_url, local_node_runtime_url
 
 BASE = central_server_base_url()
+_MACHINE = platform.node().encode("ascii", "ignore").decode()[:64]
 LOCAL_BASE = local_node_runtime_url()
 
 
@@ -262,7 +265,11 @@ class ApiClient:
         return self._local().delete(path)
 
     def _headers(self):
-        return {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        # The computer's name goes into the audit log beside its address.
+        headers = {"X-Zirp-Machine": _MACHINE} if _MACHINE else {}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
 
     def nav_page(self, page: str) -> bool:
         if self.navigation:

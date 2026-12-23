@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
 from app.db import Base
@@ -20,6 +20,14 @@ class AuditLog(Base):
     target_id: Mapped[str] = mapped_column(String(80), default="")
     detail: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
+    # Filled in by app/services/audit.py from the request that made the change.
+    client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    machine: Mapped[str | None] = mapped_column(String(64), nullable=True)      # the desktop's own word for its name
+    actor: Mapped[str | None] = mapped_column(String(80), nullable=True)        # the user name then; outlives the user
+    # Seals: app/services/audit_chain.py
+    seal_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True, unique=True, index=True)
+    prev_hash: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    row_hash: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 class Tariff(Base):
     """Car1 tariff snapshot. Portable JSON so PostgreSQL can take over later."""

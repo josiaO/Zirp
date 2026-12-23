@@ -521,7 +521,15 @@ def remove_user(user_id: int, db: Session = Depends(get_db), actor: User = Depen
 def audits(db: Session = Depends(get_db), _: User = Depends(require("audit.view"))):
     from app.models import AuditLog
     rows=db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(200)).all()
-    return [{"id":x.id,"user_id":x.user_id,"action":x.action,"target_type":x.target_type,"target_id":x.target_id,"detail":x.detail,"created_at":x.created_at} for x in rows]
+    return [{"id":x.id,"user_id":x.user_id,"action":x.action,"target_type":x.target_type,"target_id":x.target_id,"detail":x.detail,"created_at":x.created_at,
+             "actor":x.actor or "","client_ip":x.client_ip or "","machine":x.machine or "","sealed":x.seal_seq is not None} for x in rows]
+
+
+@app.get("/audit/verify")
+def verify_audit(db: Session = Depends(get_db), _: User = Depends(require("audit.view"))):
+    """Whether any sealed audit row was changed or removed outside Zirp."""
+    from app.services.audit_chain import verify
+    return verify(db)
 
 
 # Subsystem route registration lives beside the subsystem, while this module

@@ -576,6 +576,14 @@ async def delivery_loop() -> None:
             raise
         except Exception as exc:
             log.warning("AI review pass failed: %s", exc)
+        try:
+            from app.services import audit_chain
+
+            await asyncio.to_thread(audit_chain.seal_due)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("AUDIT sealing failed: %s", exc)
         await asyncio.sleep(max(1.0, float(settings.alerts_poll_seconds or 5.0)))
 
 

@@ -639,6 +639,9 @@ app.router.route_class = ModuleRoute
 # Requests arriving via the public payments tunnel may only reach /p/*,
 # /api/public/* and /api/webhooks/*. No-op when no ingress host is configured.
 app.add_middleware(PublicIngressGuard)
+from app.request_context import RequestContext
+from app.services import audit as _audit  # noqa: F401 - audit rows record where they came from
+app.add_middleware(RequestContext)
 
 
 @app.exception_handler(HTTPException)

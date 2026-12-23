@@ -293,7 +293,7 @@ def register() -> APIRouter:
         db: Session = Depends(get_db),
         user: User = Depends(require_confirmed("settings.manage")),
     ):
-        from app.services.audit import write_audit
+        from app.services.audit import key_change, write_audit
 
         data = payload.model_dump(exclude_unset=True)
         agreed = data.pop("confirm_live", None)
@@ -305,13 +305,15 @@ def register() -> APIRouter:
                 "message": "This turns on real money: drivers will be charged through ClickPesa. ClickPesa reports "
                            f"payments to {named['webhook_url'] or '(no public address is set)'}.",
             })
+        old_keys = {key: getattr(settings, key) for key in ("clickpesa_api_key", "clickpesa_checksum_key")}
         try:
             saved = save_payment_settings(data, db=db)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         changed = sorted(k for k in data if k not in {"clickpesa_api_key", "clickpesa_checksum_key"} or str(data[k] or "").strip())
-        # Never write secret values to the audit log; names only.
-        write_audit(db, user, "settings.payments", "site", "payments", ", ".join(changed))
+        # Never write secret values to the audit log: names, and fingerprints of the keys.
+        write_audit(db, user, "settings.payments", "site", "payments", ", ".join(
+            f"{key} ({key_change(old_keys[key], getattr(settings, key))})" if key in old_keys else key for key in changed))
         if going_live:
             write_audit(db, user, "settings.payments.live_on", "site", "payments",
                         f"Real money confirmed: provider=clickpesa, webhook={named['webhook_url'] or 'none'}")

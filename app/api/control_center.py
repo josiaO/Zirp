@@ -58,10 +58,11 @@ def register() -> APIRouter:
     def patch_control(payload: ControlUpdate, db: Session = Depends(get_db),
                       user: User = Depends(require("settings.manage")), token: str | None = Depends(oauth2_scheme)):
         from app.services import control_center
-        from app.services.audit import write_audit
+        from app.services.audit import key_change, write_audit
 
         if any(control_center.needs_password(name) for name in payload.changes):
             step_up.demand(db, token, user)
+        before = control_center.in_force(db)
         try:
             changed = control_center.save(db, payload.changes, confirmed=payload.confirmed)
         except control_center.NeedsConfirmation as exc:
@@ -73,10 +74,11 @@ def register() -> APIRouter:
             db.rollback()
             raise HTTPException(500, "The settings file on this server could not be written. Nothing was changed.") from exc
         if changed:
-            # Secret values are never written down, only that they changed.
+            # Secret values are never written down, only their fingerprints.
             values = control_center.in_force(db)
             write_audit(db, user, "settings.control", "site", "advanced", ", ".join(
-                name if control_center.is_secret(name) else f"{name}={values[name]}" for name in changed)[:2000])
+                f"{name} ({key_change(before[name], values[name])})" if control_center.is_secret(name)
+                else f"{name}={values[name]}" for name in changed)[:2000])
             db.commit()
         return {**control_center.view(db), "saved": changed}
 

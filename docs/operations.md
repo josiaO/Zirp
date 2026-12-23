@@ -221,3 +221,17 @@ reading and video, never ask.
 
 Desktops older than the Site Server do not know this question and show an error
 instead; update them together with the server.
+
+## The audit log
+
+Each entry names the person, the time, the address the request came from and the
+name of the desktop computer. A changed key is written as two short fingerprints
+(`ab12 -> cd34`), never as the key.
+
+About once a minute the Site Server seals new entries with a key kept in its own
+secret store. `GET /audit/verify` (for anyone who may read the log) checks all
+seals and answers `"ok": false` when a sealed entry was changed or removed in the
+database. Restoring an older backup is reported the same way, because the newest
+entries are then really missing. After moving the database to a new server, older
+entries are counted as `sealed_by_earlier_server`: that server's key is gone, so
+they can no longer be checked.
