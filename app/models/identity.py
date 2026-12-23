@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, true as sql_true
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text, false as sql_false, true as sql_true
 from sqlalchemy.types import JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db import Base
@@ -17,6 +17,8 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(160), default="")
     password_hash: Mapped[str] = mapped_column(String(300))
     status: Mapped[str] = mapped_column(String(30), default=UserStatus.ACTIVE.value)
+    # The password came from somebody else (first run, a reset): it only lets its owner choose a new one.
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sql_false())
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
     roles: Mapped[list["UserRole"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -47,6 +49,23 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
     # When the password was typed again for a protected change (app/services/step_up.py).
     confirmed_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
+
+
+class UserSecondFactor(Base):
+    """Two-step sign-in of one person (app/services/second_factor.py). The secret itself is not here."""
+    __tablename__ = "user_second_factors"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    enabled_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
+    # The 30-second step of the last code used: no code works twice.
+    last_step: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+
+
+class UserRecoveryCode(Base):
+    """One unused recovery code, as a hash. The row goes when the code is used."""
+    __tablename__ = "user_recovery_codes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
 
 
 class KioskDevice(Base):

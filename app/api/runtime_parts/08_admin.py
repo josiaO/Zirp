@@ -507,6 +507,7 @@ def patch_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
         password=payload.password,
         status=payload.status,
         roles=payload.roles,
+        must_change=user_id != actor.id,
     )
     after = user_dict(user)
     fields = [name for name in ("full_name", "status") if before[name] != after[name]] + (["password"] if payload.password else [])

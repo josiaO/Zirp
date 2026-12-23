@@ -514,6 +514,12 @@ class _SetupValidationMixin:
         if len(password) < 12:
             self.admin_status.setText("Administrator password must be at least 12 characters.")
             return False
+        from app.services.passwords import problem
+
+        reason = problem(password, username=username)
+        if reason:
+            self.admin_status.setText(reason)
+            return False
         if password != confirmation:
             self.admin_status.setText("Administrator password and confirmation do not match.")
             return False

@@ -527,6 +527,9 @@ def save_onboarding_step(db: Session, step: int, payload: dict[str, Any]) -> dic
         username = str(user_payload["username"]).strip()
         existing = db.scalar(select(User).where(User.username == username))
         if existing is None:
+            from app.services.users import validate_password
+
+            validate_password(str(user_payload["password"]), username)
             role_name = str(user_payload.get("role") or "Operator")
             role = db.scalar(select(Role).where(Role.name == role_name))
             if role is None:

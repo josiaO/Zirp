@@ -25,6 +25,7 @@
         zirpctl services start|stop|restart|install|remove
         zirpctl backup [-Label manual] [-Daily]   (-Daily: the nightly copy, backups\daily, last 7 kept)
         zirpctl reset-admin          (Site Server: new password for the admin account, shown on screen only)
+        zirpctl reset-second-factor -User NAME   (Site Server: turn two-step sign-in off for someone who lost the phone)
         zirpctl postgres-lan         (Site Server: let Edge Nodes reach PostgreSQL on the site LAN)
         zirpctl report               (deployment report: logs\install\deployment-report-latest.md)
         zirpctl uninstall            (services, tasks, firewall rules, junction; no data)
@@ -38,6 +39,7 @@ param(
     [string]$To = "",
     [ValidateSet("", "COMBINED", "SERVER", "EDGE", "OPERATOR", "KIOSK")][string]$Role = "",
     [string]$KioskUser = "",
+    [string]$User = "",
     # Plain words, not a [switch]: "powershell -File" passes "$true" as text,
     # which a switch cannot bind (the installer calls us that way).
     [ValidateSet("", "service", "task")][string]$HvxHost = "",
@@ -1139,7 +1141,27 @@ function Invoke-ResetAdmin {
     finally { Pop-Location; $env:SMARTPARK_HOME = $old.SMARTPARK_HOME; $env:PYTHONPATH = $old.PYTHONPATH }
     Protect-SiteSecrets
     Add-History "admin-reset" @{ exit = $code }
-    if ($code -eq 0) { Write-Host "Sign in with this password, then change it under Users & Roles." -ForegroundColor Green }
+    if ($code -eq 0) { Write-Host "Sign in with this password; Zirp then asks for a new one." -ForegroundColor Green }
+    exit $code
+}
+
+function Invoke-ResetSecondFactor {
+    <# Someone lost the phone and the recovery codes: turn two-step sign-in
+       off for that account. The password stays as it is. #>
+    Assert-Admin
+    if (-not $User) { throw "Give the user name: zirpctl reset-second-factor -User NAME" }
+    $state = Get-State
+    if ($state.Role -and -not (Get-RoleInfo $state.Role).Services) {
+        throw "User accounts live on the Site Server. Run this there."
+    }
+    $py = Join-Path $Current "python64\python.exe"
+    if (-not (Test-Path $py)) { throw "No active Zirp version on this computer." }
+    $old = @{ SMARTPARK_HOME = $env:SMARTPARK_HOME; PYTHONPATH = $env:PYTHONPATH }
+    $env:SMARTPARK_HOME = $Current; $env:PYTHONPATH = $Current
+    Push-Location $Current
+    try { & $py -m app.cli reset-second-factor $User; $code = $LASTEXITCODE }
+    finally { Pop-Location; $env:SMARTPARK_HOME = $old.SMARTPARK_HOME; $env:PYTHONPATH = $old.PYTHONPATH }
+    Add-History "second-factor-reset" @{ user = $User; exit = $code }
     exit $code
 }
 
@@ -1243,6 +1265,7 @@ try {
             }
         }
         "reset-admin" { Invoke-ResetAdmin }
+        "reset-second-factor" { Invoke-ResetSecondFactor }
         "postgres-lan" { Invoke-PostgresLan }
         "services" {
             Assert-Admin

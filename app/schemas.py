@@ -25,6 +25,7 @@ def _check_camera_adapter(value):
 class LoginRequest(BaseModel):
     username: str
     password: str
+    code: str = Field(default="", max_length=64)   # two-step sign-in, when it is on
 
 
 class LoginResponse(BaseModel):
@@ -32,6 +33,7 @@ class LoginResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     username: str
+    must_change_password: bool = False
     permissions: list[str]
     navigation: list[dict] = []
     modules: dict = {}

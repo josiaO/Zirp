@@ -49,8 +49,8 @@ def _session(db: Session, token: str | None) -> AuthSession | None:
     return db.scalar(select(AuthSession).where(AuthSession.token_hash == _token_hash(token or "")))
 
 
-def confirm(db: Session, token: str | None, user: User, password: str) -> dict:
-    """Check the password and mark this sign-in (and only this one) as confirmed."""
+def check_password(db: Session, user: User, password: str, *, doing: str, code: str = "wrong_password") -> None:
+    """Raise unless *password* is this person's. Wrong ones are counted, written down and slowed."""
     who = f"confirm-{user.id}"
     wait = _throttle.check(who, who)
     if wait > 0:
@@ -62,14 +62,19 @@ def confirm(db: Session, token: str | None, user: User, password: str) -> dict:
 
         _throttle.record_failure(who, who)
         log.warning("password confirmation failed user_id=%s", user.id)
-        write_audit(db, user, "auth.confirm_failed", "user", str(user.id), "Wrong password when confirming a protected change")
+        write_audit(db, user, "auth.confirm_failed", "user", str(user.id), f"Wrong password when {doing}")
         if _throttle.failures(who, who) == TELL_THE_OWNER_AFTER:
             from app.services.owner_alerts import tell
 
-            tell(db, user, f"{TELL_THE_OWNER_AFTER} wrong passwords while confirming a protected change")
+            tell(db, user, f"{TELL_THE_OWNER_AFTER} wrong passwords when {doing}")
         # Not 401: clients read that as "your sign-in has ended".
-        raise _refused(403, "wrong_password", "That password is not correct.")
+        raise _refused(403, code, "That password is not correct.")
     _throttle.record_success(who, who)
+
+
+def confirm(db: Session, token: str | None, user: User, password: str) -> dict:
+    """Check the password and mark this sign-in (and only this one) as confirmed."""
+    check_password(db, user, password, doing="confirming a protected change")
     db.execute(update(AuthSession).where(AuthSession.token_hash == _token_hash(token or ""))
                .values(confirmed_at=datetime.now(timezone.utc)))
     db.commit()

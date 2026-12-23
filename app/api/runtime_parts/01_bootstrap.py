@@ -29,7 +29,7 @@ from app.schemas import (
     ModuleProfileApply, ModuleEnablement, ZoneCreate, LaneCreate, OnboardingStep, AIIncidentSummaryRequest,
     RecognitionScopeUpdate, DeveloperSettingsUpdate, DeveloperDeleteRequest,
 )
-from app.security import authenticate_processing_node, authenticate_user, create_session, current_node, current_user, oauth2_scheme, processing_node_permissions, require, require_any, require_media, require_media_file, revoke_session, user_permissions
+from app.security import authenticate_processing_node, authenticate_user, create_session, current_node, current_user, current_user_password_due, oauth2_scheme, processing_node_permissions, require, require_any, require_media, require_media_file, revoke_session, user_permissions
 from app.services.step_up import require_confirmed
 from app.core.fusion import resolve_readings
 from app.infrastructure.recognition.engines import active_engine, list_engines, recognize_frame
@@ -661,11 +661,18 @@ async def _redacted_unhandled_exception(request: Request, exc: Exception):
     return JSONResponse({"detail": redact_text(f"{type(exc).__name__}: {exc}")[:400]}, status_code=500)
 
 
-def _login_response(db: Session, username: str, password: str) -> LoginResponse:
+def _login_response(db: Session, username: str, password: str, code: str = "") -> LoginResponse:
     from app.services.node_scope import is_processing_node
 
     processing_node = is_processing_node()
     user = authenticate_processing_node(db, username, password) if processing_node else authenticate_user(db, username, password)
+    if not processing_node:
+        from app.services import second_factor
+        from app.services.bootstrap import is_first_password
+
+        second_factor.check_sign_in(db, user, code)
+        if not user.must_change_password and is_first_password(user, password):
+            user.must_change_password = True
     token = create_session(db, user)
     return _session_response(db, user, token)
 
@@ -686,6 +693,7 @@ def _session_response(db: Session, user: User, token: str) -> LoginResponse:
         access_token=token,
         token_type="bearer",
         username=user.username,
+        must_change_password=bool(user.must_change_password),
         permissions=sorted(perms),
         navigation=navigation_items(db, perms),
         modules={
@@ -967,7 +975,7 @@ def auth_setup(request: Request, db: Session = Depends(get_db)):
     return setup_status(db, local_request=_is_loopback_request(request))
 
 
-def _throttled_login(request: Request, db: Session, username: str, password: str) -> LoginResponse:
+def _throttled_login(request: Request, db: Session, username: str, password: str, code: str = "") -> LoginResponse:
     """Password sign-in with per-IP and per-username backoff and lockout."""
     import math
 
@@ -985,9 +993,11 @@ def _throttled_login(request: Request, db: Session, username: str, password: str
             headers={"Retry-After": str(seconds)},
         )
     try:
-        response = _login_response(db, username, password)
+        response = _login_response(db, username, password, code)
     except HTTPException as exc:
-        if exc.status_code == 401:
+        # The password was right and only the code is still to come: not a wrong guess.
+        asked = isinstance(exc.detail, dict) and exc.detail.get("code") == "second_factor_required"
+        if exc.status_code == 401 and not asked:
             guard.record_failure(ip, username)
         raise
     guard.record_success(ip, username)
@@ -996,7 +1006,7 @@ def _throttled_login(request: Request, db: Session, username: str, password: str
 
 @app.post("/auth/login", response_model=LoginResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    return _throttled_login(request, db, payload.username, payload.password)
+    return _throttled_login(request, db, payload.username, payload.password, payload.code)
 
 
 @app.post("/auth/token", response_model=LoginResponse)
@@ -1011,6 +1021,58 @@ def confirm_password(payload: dict = Body(default_factory=dict), user: User = De
     from app.services import step_up
 
     return step_up.confirm(db, token, user, str((payload or {}).get("password") or ""))
+
+
+@app.post("/auth/password")
+def change_password(payload: dict = Body(default_factory=dict), user: User = Depends(current_user_password_due),
+                    token: str | None = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    """The signed-in person chooses a new password (also the way out of a password that works once)."""
+    from app.services.owner_alerts import user_changed
+    from app.services.users import change_own_password, user_dict
+
+    before = user_dict(user)
+    change_own_password(db, user, token, str((payload or {}).get("current") or ""), str((payload or {}).get("new") or ""))
+    user_changed(db, user, before, user_dict(user), password=True)
+    return {"ok": True}
+
+
+def _confirmed_user(user: User = Depends(current_user), token: str | None = Depends(oauth2_scheme),
+                    db: Session = Depends(get_db)) -> User:
+    """Anyone signed in, who typed the password again just now: for changes to the own sign-in."""
+    from app.services import step_up
+
+    step_up.demand(db, token, user)
+    return user
+
+
+@app.get("/auth/second-factor")
+def second_factor_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from app.services import second_factor
+
+    return second_factor.status(db, user)
+
+
+@app.post("/auth/second-factor/start")
+def second_factor_start(user: User = Depends(_confirmed_user), db: Session = Depends(get_db)):
+    from app.services import second_factor
+
+    return second_factor.start(db, user)
+
+
+@app.post("/auth/second-factor/enable")
+def second_factor_enable(payload: dict = Body(default_factory=dict), user: User = Depends(_confirmed_user),
+                         token: str | None = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    from app.services import second_factor
+
+    return second_factor.enable(db, user, str((payload or {}).get("code") or ""), token)
+
+
+@app.post("/auth/second-factor/disable")
+def second_factor_disable(payload: dict = Body(default_factory=dict), user: User = Depends(_confirmed_user),
+                          db: Session = Depends(get_db)):
+    from app.services import second_factor
+
+    return second_factor.disable(db, user, str((payload or {}).get("code") or ""))
 
 
 @app.post("/auth/media-token")
@@ -1130,7 +1192,7 @@ def logout(token: str | None = Depends(oauth2_scheme), db: Session = Depends(get
 
 
 @app.get("/auth/me")
-def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def me(user: User = Depends(current_user_password_due), db: Session = Depends(get_db)):
     from app.services.modules import ensure_modules_initialized, load_config, navigation_items
     from app.security import processing_node_permissions, user_permissions
     ensure_modules_initialized(db)
@@ -1140,6 +1202,7 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
         "id": user.id,
         "username": user.username,
         "full_name": user.full_name,
+        "must_change_password": bool(user.must_change_password),
         "permissions": sorted(perms),
         "modules": {
             "profile": cfg.get("profile"),
