@@ -104,7 +104,7 @@ OPEN_ON_THE_LAN = {
     "GET /docs", "GET /docs/oauth2-redirect", "GET /redoc", "GET /openapi.json", "GET /downloads/zirp-setup.exe",
     "GET /deployment/info", "GET /health/database", "GET /health/live", "GET /health/pipeline", "GET /health/ready",
     "GET /auth/from-here", "GET /auth/setup", "POST /auth/login", "POST /auth/token", "POST /node/auth", "POST /kiosk/auth",
-    "POST /kiosk/v1/pairing", "GET /kiosk/v1/pairing/{request_id}",
+    "POST /kiosk/v1/pairing", "GET /kiosk/v1/pairing/{request_id}", "GET /kiosk/v1/pairing/server",
     # Checked by the handler: the provider's signature, or practice payments only.
     "POST /api/webhooks/{provider_id}", "POST /payments/mobile-money/webhook", "POST /p/{token}/pay",
 }

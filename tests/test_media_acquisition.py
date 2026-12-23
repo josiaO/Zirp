@@ -187,7 +187,7 @@ class AcquisitionContractTests(unittest.TestCase):
         gw.session(2).child_pids.add(222)
         with patch("app.services.media_gateway._kill_pid") as kill, \
                 patch("app.services.media_gateway.reconnect_for") as policy:
-            policy.return_value.record_failure.return_value = 0.01
+            policy.return_value.record_failure.return_value = 30.0      # longer than a busy PC needs for the next line
             self.assertTrue(gw.restart_decoder(1))
             self.assertFalse(gw.restart_decoder(1))
         kill.assert_called_once_with(111)

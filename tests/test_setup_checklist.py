@@ -20,6 +20,13 @@ from tests.test_runtime_settings import site  # noqa: F401  (fixture)
 NOW = datetime.now(timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _own_data_folder(tmp_path, monkeypatch):
+    """The checklist looks at backup files: never this PC's own, and nothing left behind for the next run."""
+    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+
+
 @pytest.fixture
 def db(site):  # noqa: F811
     from app import db as database
