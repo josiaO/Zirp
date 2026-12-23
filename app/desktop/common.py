@@ -1,7 +1,7 @@
 """Shared desktop tasks and formatting; no camera lifecycle ownership."""
 from __future__ import annotations
 
-from PySide6.QtCore import QCoreApplication, QThread, Signal
+from PySide6.QtCore import QCoreApplication, QThread, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from app.branding import PRODUCT_NAME
 from .api import api, friendly_error
@@ -117,7 +117,20 @@ class Worker(QThread):
         # Qt object drops them. A caller that waits on the worker after it
         # finishes passes auto_delete=False.
         if auto_delete:
-            self.finished.connect(self.deleteLater)
+            self.finished.connect(self._retire)
+    @Slot()
+    def _retire(self):
+        """Delete this worker, after every ``finished`` callback is queued.
+
+        ``finished`` is sent from the worker's thread. Connected straight to
+        deleteLater, this thread could delete the worker while the signal was
+        still going out, and callbacks connected later never ran (about 1 in
+        800). A poll that clears its "busy" flag there then stopped for good:
+        Live Gates lost its calibration lines until the next sign-in. Once
+        the thread has ended, all callbacks are queued ahead of the deletion.
+        """
+        self.wait()
+        self.deleteLater()
     def run(self):
         try: self.done.emit(self.fn())
         except Exception as e:

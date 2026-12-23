@@ -45,6 +45,7 @@ class CameraLivePane(QFrame):
         # Read-only view of this camera's capture calibration (edited in
         # Settings): zone, trigger line, and the detector's plate boxes.
         self._calib={"config": {}, "plates": [], "phase": ""}
+        self._calib_camera=None
         self._calib_busy=False
         self._calib_config_at=0.0
         self._calib_timer=QTimer(self); self._calib_timer.setInterval(700); self._calib_timer.timeout.connect(self._tick_calibration)
@@ -163,7 +164,11 @@ class CameraLivePane(QFrame):
         self._mjpeg=stream
         stream.start()
         if not self._alpr_timer.isActive(): self._alpr_timer.start()
-        self._calib={"config": {}, "plates": [], "phase": ""}
+        # A reconnect of the same camera keeps its zone and lines on screen;
+        # they are read again on the next tick. Only another camera clears them.
+        kept=self._calib.get("config") if self._calib_camera==cid else None
+        self._calib_camera=cid
+        self._calib={"config": kept or {}, "plates": [], "phase": ""}
         self._calib_config_at=0.0
         if not self._calib_timer.isActive(): self._calib_timer.start()
         self._tick_alpr()
@@ -257,8 +262,14 @@ class CameraLivePane(QFrame):
         generation=self._live_gen
         def fetch():
             api_=self._runtime_api()
-            live=api_.get(f"/cameras/{cid}/calibration/live", timeout=4)
-            config=api_.get(f"/cameras/{cid}/calibration", timeout=4) if need_config else None
+            # Two separate requests: the plate boxes failing must not keep
+            # the zone and lines away. What fails keeps its last value.
+            config=None
+            if need_config:
+                try: config=api_.get(f"/cameras/{cid}/calibration", timeout=4)
+                except Exception: pass
+            try: live=api_.get(f"/cameras/{cid}/calibration/live", timeout=4)
+            except Exception: live=None
             return live, config
         def done(result):
             if cid != self.camera_id() or generation != self._live_gen:
@@ -267,7 +278,8 @@ class CameraLivePane(QFrame):
             state=(live or {}).get("state") or {}
             self._calib["plates"]=state.get("plates") or []
             self._calib["phase"]=str(state.get("phase") or "")
-            self._calib["test_mode"]=bool(((live or {}).get("test_mode") or {}).get("enabled"))
+            if live is not None:
+                self._calib["test_mode"]=bool((live.get("test_mode") or {}).get("enabled"))
             if config is not None:
                 self._calib["config"]=(config or {}).get("calibration") or {}
                 self._calib_config_at=_time.monotonic()
