@@ -462,6 +462,9 @@ def list_roles(db: Session = Depends(get_db), _: User = Depends(require("users.v
             for r in db.scalars(select(Role).order_by(Role.id)).all()]
 
 
+from app.services.owner_alerts import user_changed
+
+
 @app.get("/users")
 def list_users(db: Session = Depends(get_db), _: User = Depends(require("users.view"))):
     return [user_dict(u) for u in load_users(db)]
@@ -486,7 +489,9 @@ def add_user(payload: UserCreate, db: Session = Depends(get_db), actor: User = D
         roles=payload.roles,
     )
     write_audit(db, actor, "user.create", "user", str(user.id), f"Created {user.username}")
-    return user_dict(user)
+    created = user_dict(user)
+    user_changed(db, actor, None, created)
+    return created
 
 
 @app.patch("/users/{user_id}")
@@ -494,6 +499,7 @@ def patch_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
     user = load_user(db, user_id)
     if not user:
         raise HTTPException(404, "User not found")
+    before = user_dict(user)
     user = update_user(
         db,
         user,
@@ -502,8 +508,13 @@ def patch_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
         status=payload.status,
         roles=payload.roles,
     )
-    write_audit(db, actor, "user.update", "user", str(user.id), f"Updated {user.username}")
-    return user_dict(user)
+    after = user_dict(user)
+    fields = [name for name in ("full_name", "status") if before[name] != after[name]] + (["password"] if payload.password else [])
+    if set(before["roles"]) != set(after["roles"]):
+        fields.append(f"roles {'+'.join(sorted(before['roles'])) or 'none'} -> {'+'.join(sorted(after['roles'])) or 'none'}")
+    write_audit(db, actor, "user.update", "user", str(user.id), f"Updated {user.username}: {', '.join(fields) or 'nothing'}")
+    user_changed(db, actor, before, after, password=bool(payload.password))
+    return after
 
 
 @app.delete("/users/{user_id}")
@@ -511,9 +522,10 @@ def remove_user(user_id: int, db: Session = Depends(get_db), actor: User = Depen
     user = load_user(db, user_id)
     if not user:
         raise HTTPException(404, "User not found")
-    username = user.username
+    username, before = user.username, user_dict(user)
     delete_user(db, user, actor.id)
     write_audit(db, actor, "user.delete", "user", str(user_id), f"Deleted {username}")
+    user_changed(db, actor, before, None)
     return {"ok": True}
 
 

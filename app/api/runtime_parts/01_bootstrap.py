@@ -1077,6 +1077,8 @@ def create_kiosk_device(payload: dict = Body(default_factory=dict), db: Session 
     )
     write_audit(db, actor, "kiosk_device.create", "kiosk_device", str(row.id), row.name)
     db.commit()
+    from app.services.owner_alerts import tell
+    tell(db, actor, f"kiosk \"{row.name}\" added")
     created = {**device_dict(row), "credential": credential}
     if row.kind == "ANDROID_CASH":
         # For the enrolment QR: the TLS port and certificate pin, when kiosk TLS is on.

@@ -112,9 +112,11 @@ def register() -> APIRouter:
         db: Session = Depends(get_db),
         user: User = Depends(require_confirmed("settings.manage")),
     ):
-        from app.services.alerts import provider_status, save_alert_settings
+        from app.services.alerts import alert_settings, provider_status, save_alert_settings
         from app.services.audit import write_audit
+        from app.services.owner_alerts import recipients, tell
 
+        old = alert_settings(db)
         try:
             saved = save_alert_settings(db, payload or {})
         except (ValueError, KeyError, TypeError) as exc:
@@ -122,6 +124,14 @@ def register() -> APIRouter:
         write_audit(db, user, "settings.alerts", "site_setting", "alerts",
                     f"{len(saved.get('recipients') or [])} recipients, enabled={saved.get('enabled')}")
         db.commit()
+        def addresses(rows):
+            return {(row["channel"], row["to"]) for row in rows}
+
+        changed = ["recipients"] if addresses(old["recipients"]) != addresses(recipients(db)) else []
+        changed += [name for name in ("enabled", "notify_zero_fee", "notify_failed_commands") if old.get(name) != saved.get(name)]
+        if changed:
+            # Those who were removed hear about it too.
+            tell(db, user, "alert settings changed", changed, also_to=old["recipients"])
         return {**saved, "providers": provider_status()}
 
     @router.post("/settings/alerts/test")

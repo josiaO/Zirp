@@ -52,10 +52,14 @@ def notify(
     ref_id: int | None = None,
     to_staff: bool = True,
     extra_sms: list[tuple[str, str]] | None = None,
+    even_if_off: bool = False,
+    also_to: list[dict[str, str]] | None = None,
 ) -> StaffNotification:
     """Store a notification and queue its deliveries. Caller commits.
 
     ``extra_sms``: (phone, text) pairs, e.g. the applicant's own number.
+    ``even_if_off``: also when alerts are switched off. ``also_to``: recipients
+    besides the saved ones, e.g. those that were just removed.
     """
     note = StaffNotification(kind=kind, title=title[:200], body=body, ref_type=ref_type, ref_id=ref_id)
     db.add(note)
@@ -65,8 +69,8 @@ def notify(
         from app.services.alerts import alert_settings
 
         cfg = alert_settings(db)
-        if cfg.get("enabled", True):
-            for recipient in cfg.get("recipients") or []:
+        if even_if_off or cfg.get("enabled", True):
+            for recipient in [*(cfg.get("recipients") or []), *(also_to or [])]:
                 channel = str(recipient.get("channel") or "").lower()
                 to = str(recipient.get("to") or "").strip()
                 if channel in {"sms", "email", "webhook"} and to:
@@ -128,7 +132,8 @@ def _send(delivery: NotificationDelivery, note: StaffNotification) -> str:
     if delivery.channel == "sms":
         return alerts.send_sms(delivery.recipient, delivery.text or note.title)
     if delivery.channel == "email":
-        return alerts.send_email(delivery.recipient, f"Zirp: {note.title}", delivery.text or note.body,
+        subject = note.title if note.title.startswith("Zirp") else f"Zirp: {note.title}"
+        return alerts.send_email(delivery.recipient, subject, delivery.text or note.body,
                                  reference=f"notice-{delivery.id}")
     if delivery.channel == "webhook":
         return alerts.send_webhook(delivery.recipient, {

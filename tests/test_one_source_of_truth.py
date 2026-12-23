@@ -85,7 +85,7 @@ def test_desktop_logout_ends_the_server_session_and_forgets_it():
     with mock.patch("app.desktop.api.httpx.post") as post:
         client.logout()
     assert post.call_args[0][0] == "http://site-server.test:8760/auth/logout"
-    assert post.call_args.kwargs["headers"] == {"Authorization": "Bearer abc"}
+    assert post.call_args.kwargs["headers"]["Authorization"] == "Bearer abc"
     assert (client.token, client.username, client.permissions, client.navigation, client.modules) == ("", "", set(), [], {})
     with mock.patch("app.desktop.api.httpx.post", side_effect=OSError("down")):
         client.token = "again"

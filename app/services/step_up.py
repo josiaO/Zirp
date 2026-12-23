@@ -30,6 +30,7 @@ log = logging.getLogger("smartpark")
 WINDOW = timedelta(minutes=5)
 CHANGES_A_MINUTE = 30
 TESTS_A_MINUTE = 6
+TELL_THE_OWNER_AFTER = 3        # wrong passwords within the throttle's window
 
 _throttle = LoginThrottle()      # its own counters: guesses here never lock the sign-in page, or the reverse
 _limiter = _RateLimiter()
@@ -62,6 +63,10 @@ def confirm(db: Session, token: str | None, user: User, password: str) -> dict:
         _throttle.record_failure(who, who)
         log.warning("password confirmation failed user_id=%s", user.id)
         write_audit(db, user, "auth.confirm_failed", "user", str(user.id), "Wrong password when confirming a protected change")
+        if _throttle.failures(who, who) == TELL_THE_OWNER_AFTER:
+            from app.services.owner_alerts import tell
+
+            tell(db, user, f"{TELL_THE_OWNER_AFTER} wrong passwords while confirming a protected change")
         # Not 401: clients read that as "your sign-in has ended".
         raise _refused(403, "wrong_password", "That password is not correct.")
     _throttle.record_success(who, who)

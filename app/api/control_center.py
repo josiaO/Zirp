@@ -80,6 +80,11 @@ def register() -> APIRouter:
                 f"{name} ({key_change(before[name], values[name])})" if control_center.is_secret(name)
                 else f"{name}={values[name]}" for name in changed)[:2000])
             db.commit()
+            protected = [name for name in changed if control_center.needs_password(name)]
+            if protected:
+                from app.services.owner_alerts import tell
+
+                tell(db, user, "protected settings changed", protected)
         return {**control_center.view(db), "saved": changed}
 
     @router.post("/settings/control/test")

@@ -305,7 +305,8 @@ def register() -> APIRouter:
                 "message": "This turns on real money: drivers will be charged through ClickPesa. ClickPesa reports "
                            f"payments to {named['webhook_url'] or '(no public address is set)'}.",
             })
-        old_keys = {key: getattr(settings, key) for key in ("clickpesa_api_key", "clickpesa_checksum_key")}
+        before = {key: getattr(settings, key) for key in PaymentSettingsUpdate.model_fields if key != "confirm_live"}
+        old_keys = {key: before[key] for key in ("clickpesa_api_key", "clickpesa_checksum_key")}
         try:
             saved = save_payment_settings(data, db=db)
         except ValueError as exc:
@@ -318,6 +319,11 @@ def register() -> APIRouter:
             write_audit(db, user, "settings.payments.live_on", "site", "payments",
                         f"Real money confirmed: provider=clickpesa, webhook={named['webhook_url'] or 'none'}")
         db.commit()
+        different = [key for key, value in before.items() if getattr(settings, key) != value]
+        if different:
+            from app.services.owner_alerts import tell
+
+            tell(db, user, "REAL MONEY switched on" if going_live else "mobile-money settings changed", different)
         return saved
 
     @router.post("/settings/payments/test")

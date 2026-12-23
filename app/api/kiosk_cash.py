@@ -294,6 +294,9 @@ def register() -> APIRouter:
         device = kiosk_pairing.approve(db, request_id, created_by=user.id, name=(payload or {}).get("name"))
         write_audit(db, user, "kiosk_device.pair", "kiosk_device", str(device["id"]), device["name"])
         db.commit()
+        from app.services.owner_alerts import tell
+
+        tell(db, user, f"cash kiosk \"{device['name']}\" approved")
         return device
 
     @router.post("/kiosk-cash/pairing/{request_id}/reject")

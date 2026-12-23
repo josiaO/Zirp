@@ -235,3 +235,17 @@ database. Restoring an older backup is reported the same way, because the newest
 entries are then really missing. After moving the database to a new server, older
 entries are counted as `sealed_by_earlier_server`: that server's key is gone, so
 they can no longer be checked.
+
+## What the owner is told
+
+Everyone under **Settings → Alerts** also gets a message when somebody changes
+mobile-money settings, switches real money on or off, changes alert settings or
+other protected settings, changes the public address or the barrier switch in
+Developer Playground, adds, changes or removes an administrator, changes anybody's
+roles, adds or approves a kiosk, or types three wrong passwords when asked to
+confirm. The message says what, who, when and from which computer, never a key.
+
+These messages go out even when alerts are switched off, and a recipient who was
+just removed still gets the one about it. They use the same SMS, e-mail or
+webhook settings: if those are what was broken, the message waits in the queue,
+and the change is still in the audit log.

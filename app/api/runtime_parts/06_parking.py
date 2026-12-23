@@ -554,7 +554,8 @@ def patch_site_policy(payload: SitePolicyUpdate, db: Session = Depends(get_db), 
         if forbidden:
             raise HTTPException(403, "Only timezone and display locale can be changed with settings.view")
     address = data.get("public_base_url")
-    if address is not None and str(address).strip().rstrip("/") != str(site_policy(db).get("public_base_url") or "").strip().rstrip("/"):
+    new_address = address is not None and str(address).strip().rstrip("/") != str(site_policy(db).get("public_base_url") or "").strip().rstrip("/")
+    if new_address:
         # Drivers open this address to pay, and ClickPesa reports payments to it.
         from app.services import step_up
 
@@ -563,7 +564,11 @@ def patch_site_policy(payload: SitePolicyUpdate, db: Session = Depends(get_db), 
         saved = save_site_policy(db, data)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    write_audit(db, user, "settings.site", "site", "site", str(saved.get("timezone")))
+    write_audit(db, user, "settings.site", "site", "site", str(saved.get("timezone")) + (", public_base_url" if new_address else ""))
+    if new_address:
+        from app.services.owner_alerts import tell
+
+        tell(db, user, "public pay-page address changed", ["public_base_url"])
     return saved
 
 
@@ -662,12 +667,17 @@ def patch_developer_settings(
     db: Session = Depends(get_db),
     user: User = Depends(require("settings.manage")),
 ):
-    from app.services.developer import save_developer_settings
+    from app.services.developer import gate_opening_enabled, save_developer_settings
+    barriers = gate_opening_enabled(db)
     saved = save_developer_settings(db, payload.model_dump(exclude_unset=True))
     # Here at once; the other Zirp services follow within seconds (runtime_settings).
     from app.services.developer import apply_log_level
     apply_log_level(db)
     write_audit(db, user, "settings.developer", "site", "developer", str(saved))
+    if gate_opening_enabled(db) != barriers:
+        from app.services.owner_alerts import tell
+
+        tell(db, user, f"barrier opening switched {'off' if barriers else 'on'} in Developer Playground", ["gate_opening_enabled"])
     return saved
 
 
