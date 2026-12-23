@@ -117,7 +117,7 @@ it setup stops before writing anything.
 After every successful installation or update, and whenever you run
 
 ```powershell
-& "C:\Program Files\Zirpin\zirpctl.ps1" report
+& "C:\Program Files\Zirp\bin\zirpctl.ps1" report
 ```
 
 Zirp writes `C:\ProgramData\SmartParkEdge\logs\install\deployment-report-latest.md`
@@ -224,7 +224,11 @@ More `zirpctl` commands are in [operations.md](operations.md).
 ## Troubleshooting installation
 
 Start with the deployment report (`zirpctl report`, see above): every failed
-check names the cause and the fix. The files behind it:
+check names the cause and the fix. Every message the installer and `zirpctl`
+can show, with its cause and fix, is in
+[installation/troubleshooting.md](installation/troubleshooting.md). On a site
+with Edge Nodes, **upgrade the Site Server first, then the Edge Nodes**. The
+files behind it:
 
 | File | What it holds |
 |---|---|
@@ -236,7 +240,9 @@ check names the cause and the fix. The files behind it:
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| Installer says the activation failed and it switched back | The new version did not pass its health check | Read the Site Service error in the message and `logs\services`; the previous version is running, nothing was lost. |
+| Installer says the activation failed and it switched back | The new version did not pass its health check, or its services could not be registered | Read the first sentence of the reason and the activate log; the previous version is running, nothing was lost. |
+| "Error creating service!" / "marked for deletion" | A window (Services, Task Manager, Event Viewer) holds the old service open | Close them and run the installer again; if it repeats, restart the PC first. |
+| Edge Node: "requires the Site Server database schema to be current" | The Site Server is still on the older version | Upgrade the Site Server first, then the node. |
 | "An earlier activation ... did not finish" | Power cut or the installer was closed mid-way | Run the same installer again; it repairs the activation. |
 | Wizard: PostgreSQL not found | PostgreSQL is not installed on this PC, or its service is stopped | Install PostgreSQL (18 tested) or start `postgresql-x64-<version>`; see [database.md](database.md). |
 | Wizard: password authentication failed / no pg_hba entry | Wrong login, or PostgreSQL does not allow this computer | The wizard's "What to do" text says which; [database.md](database.md) has the failure table. |

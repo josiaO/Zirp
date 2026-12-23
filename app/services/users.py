@@ -146,6 +146,34 @@ def delete_user(db: Session, user: User, acting_user_id: int) -> None:
         raise HTTPException(409, "Cannot delete the signed-in account")
     require_person_account(user)
     ensure_not_last_admin(db, user, deleting=True)
-    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    release_user_references(db, user.id)
+    db.expire(user)                    # its role links are already gone; don't delete them twice
     db.delete(user)
     db.commit()
+
+
+def release_user_references(db: Session, user_id: int) -> None:
+    """Clear every row that points at a user, so the user row can go.
+
+    Found from the model metadata, so a table added later is covered too:
+    rows that exist only for that user (role links, sign-in sessions) are
+    deleted; history that merely names the user (audit log, payments, cash
+    counts, reviews) is kept with the link set to NULL. Without this a user
+    who had ever signed in could not be deleted (foreign-key violation).
+    """
+    from sqlalchemy import update
+
+    from app.db import Base
+
+    users_id = User.__table__.c.id
+    for table in Base.metadata.sorted_tables:
+        if table.name == User.__tablename__:
+            continue
+        for fk in table.foreign_keys:
+            if fk.column is not users_id:
+                continue
+            column = fk.parent
+            if column.nullable and not column.primary_key:
+                db.execute(update(table).where(column == user_id).values({column.name: None}))
+            else:
+                db.execute(delete(table).where(column == user_id))

@@ -96,3 +96,74 @@ def test_saving_an_unused_zone_asks_to_use_it():
     source = inspect.getsource(CalibrationWindow.save)
     assert "Use them for this camera now?" in source
     assert 'payload["enabled"] = True' in source
+
+
+class _Stream:
+    """A stream that never delivers; only start_live's bookkeeping matters here."""
+
+    def __init__(self, _camera_id):
+        from types import SimpleNamespace
+
+        self.frame = self.failed = SimpleNamespace(connect=lambda _slot: None)
+
+    def start(self): ...
+    def stop(self): ...
+    def isRunning(self): return False
+    def wait(self, _ms=0): return True
+
+
+def _live_pane(app, monkeypatch, down: set):
+    from app.desktop import live_pane
+
+    class Api:
+        def get(self, path, timeout=0):
+            name = path.rsplit("/", 1)[1]
+            if name in down:
+                raise RuntimeError("no answer")
+            if name == "calibration":
+                return {"calibration": {"enabled": True, "zone": ZONE, "version": 1}}
+            return {}
+
+    monkeypatch.setattr(live_pane, "MjpegStream", _Stream)
+    pane = live_pane.CameraLivePane("Left")
+    monkeypatch.setattr(pane, "_runtime_api", lambda: Api())
+    pane.camera = {"id": 1}
+    pane.show()
+    return pane
+
+
+def _until(app, condition, seconds=4.0) -> bool:
+    import time
+
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        if condition():
+            return True
+        time.sleep(0.005)
+    return condition()
+
+
+def test_lines_stay_when_the_video_reconnects(app, monkeypatch):
+    down: set = set()
+    pane = _live_pane(app, monkeypatch, down)
+    try:
+        pane.start_live()
+        assert _until(app, lambda: pane._calib["config"].get("zone") == ZONE)
+        down.update({"calibration", "live"})             # nothing answers during the reconnect
+        pane.start_live()
+        assert pane._calib["config"].get("zone") == ZONE
+        pane.camera = {"id": 2}                          # another camera never shows these lines
+        pane.start_live()
+        assert pane._calib["config"] == {}
+    finally:
+        pane.stop_live(); pane.hide()
+
+
+def test_lines_load_when_only_the_plate_boxes_fail(app, monkeypatch):
+    pane = _live_pane(app, monkeypatch, {"live"})
+    try:
+        pane.start_live()
+        assert _until(app, lambda: pane._calib["config"].get("zone") == ZONE)
+    finally:
+        pane.stop_live(); pane.hide()

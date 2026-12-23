@@ -371,17 +371,81 @@ function Move-LegacyRegistrations {
 function Invoke-Nssm {
     param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
     $nssm = Join-Path $Current "vendor\nssm\nssm.exe"
-    & $nssm @Arguments 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "nssm $($Arguments -join ' ') failed with exit $LASTEXITCODE." }
+    # nssm writes its errors to stderr; with ErrorActionPreference Stop,
+    # PowerShell 5.1 turned that into a bare "Error creating service!" with no
+    # service name. Capture the text and report it with the command.
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { $out = (& $nssm @Arguments 2>&1 | ForEach-Object { "$_" }) -join " "; $code = $LASTEXITCODE }
+    finally { $ErrorActionPreference = $previousPreference }
+    if ($code -ne 0) {
+        $text = ($out -replace '\s+', ' ').Trim()
+        throw "nssm $($Arguments[0]) $($Arguments[1]) failed (exit $code): $text"
+    }
+}
+
+function Get-ZirpServiceState([string]$Name) {
+    # sc.exe rather than Get-Service: no service handle stays open in this
+    # PowerShell process, and an open handle is what keeps a deleted service
+    # "marked for deletion".
+    $out = (& sc.exe queryex $Name 2>$null) -join "`n"
+    if ($LASTEXITCODE -eq 1060 -or $out -notmatch 'STATE') { return @{ Exists = $false; State = ""; ProcessId = 0 } }
+    $state = if ($out -match 'STATE\s*:\s*\d+\s+(\w+)') { $Matches[1] } else { "UNKNOWN" }
+    $procId = if ($out -match 'PID\s*:\s*(\d+)') { [int]$Matches[1] } else { 0 }
+    return @{ Exists = $true; State = $state; ProcessId = $procId }
+}
+
+function Stop-ZirpProcessTree([int]$ProcessId) {
+    if ($ProcessId -le 0) { return }
+    & taskkill.exe /PID $ProcessId /T /F 2>$null | Out-Null
+}
+
+$ServiceStopSeconds = 45   # nssm alone may take 25 s (Ctrl+C 15 s, window 5 s, threads 5 s)
+$script:ForcedStops = @()
+
+function Stop-ZirpService([string]$Name) {
+    # One service, waited for. Callers stop dependents first: Windows refuses
+    # to stop a service while a service that depends on it is running, which
+    # is how the Site Service used to ignore an upgrade's stop and get killed.
+    $s = Get-ZirpServiceState $Name
+    if (-not $s.Exists -or $s.State -eq "STOPPED") { return }
+    & sc.exe stop $Name 2>$null | Out-Null
+    $deadline = (Get-Date).AddSeconds($ServiceStopSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $s = Get-ZirpServiceState $Name
+        if (-not $s.Exists -or $s.State -eq "STOPPED") { return }
+        Start-Sleep -Milliseconds 500
+    }
+    # Still running: force it. Disable it first, or Windows counts the kill as
+    # a crash and starts it again 5 s later (sc failure restart/5000) while
+    # files are being switched - a half-old, half-new Site Service.
+    Write-Warning "$Name did not stop within $ServiceStopSeconds s; stopping it by force."
+    & sc.exe config $Name start= disabled 2>$null | Out-Null
+    $script:ForcedStops += $Name
+    Stop-ZirpProcessTree $s.ProcessId
+    for ($i = 0; $i -lt 30; $i++) {
+        $s = Get-ZirpServiceState $Name
+        if (-not $s.Exists -or $s.State -eq "STOPPED") { return }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Warning "$Name could not be stopped (state $($s.State), process $($s.ProcessId)). If setup fails, restart the PC and run Zirp Setup again (Repair)."
 }
 
 function Remove-ZirpService([string]$Name) {
-    if (Get-Service -Name $Name -ErrorAction SilentlyContinue) {
-        & sc.exe stop $Name 2>$null | Out-Null
-        for ($i = 0; $i -lt 30 -and (Get-Service $Name -ErrorAction SilentlyContinue).Status -ne "Stopped"; $i++) { Start-Sleep -Milliseconds 500 }
-        & sc.exe delete $Name 2>$null | Out-Null
+    if (-not (Get-ZirpServiceState $Name).Exists) { return }
+    Stop-ZirpService $Name
+    & sc.exe delete $Name 2>$null | Out-Null
+    # Deletion completes only when no program holds the service open
+    # (Services, Task Manager, Event Viewer, a monitoring tool). Creating it
+    # again before that fails with nssm's "Error creating service!".
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        if (-not (Get-ZirpServiceState $Name).Exists) { return }
         Start-Sleep -Milliseconds 500
     }
+    throw ("Windows has not finished removing the service $Name (it is marked for deletion because a program " +
+           "still has it open). Close the Services, Task Manager and Event Viewer windows, then run Zirp Setup " +
+           "again (Repair). If it still fails, restart the PC first.")
 }
 
 function Register-ZirpService {
@@ -669,18 +733,9 @@ function Stop-ZirpServices([switch]$Hold) {
         }
         Disable-ScheduledTask -TaskName $HvxTask -ErrorAction SilentlyContinue | Out-Null
     }
-    foreach ($name in $StopOrder) {
-        if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
-            & sc.exe stop $name 2>$null | Out-Null
-        }
-    }
+    # One at a time, dependents first, each waited for (Stop-ZirpService).
+    foreach ($name in $StopOrder) { Stop-ZirpService $name }
     Stop-ScheduledTask -TaskName $HvxTask -ErrorAction SilentlyContinue
-    $deadline = (Get-Date).AddSeconds(45)
-    while ((Get-Date) -lt $deadline) {
-        $running = @($AllServices | ForEach-Object { Get-Service $_ -ErrorAction SilentlyContinue } | Where-Object { $_.Status -ne "Stopped" })
-        if (-not $running.Count) { break }
-        Start-Sleep -Milliseconds 500
-    }
     # Anything still running from this installation (desktop, the 32-bit SDK
     # host, stray workers), until nothing is left holding a file.
     for ($pass = 0; $pass -lt 10; $pass++) {
@@ -692,6 +747,10 @@ function Stop-ZirpServices([switch]$Hold) {
     $left = Get-ZirpProcesses
     if ($left.Count) {
         Write-Warning ("Still running from Zirp: " + (($left | ForEach-Object { "$($_.Name) ($($_.ProcessId))" }) -join ", "))
+    }
+    if ($script:ForcedStops.Count -and -not $Hold) {
+        Write-Warning ("Stopped by force and held off: " + ($script:ForcedStops -join ", ") +
+                       ". 'zirpctl services start' turns them back on.")
     }
 }
 
@@ -709,7 +768,11 @@ function Get-SiteServiceError {
     $log = Join-Path $ServiceLogDir "$SiteService.log"
     if (-not (Test-Path $log)) { return "" }
     $tail = @(Get-Content $log -Tail 200 -ErrorAction SilentlyContinue)
-    $err = @($tail | Where-Object { $_ -match '(Error|Exception|failed)' -and $_ -notmatch '^\s+File ' } | Select-Object -Last 4)
+    # Errors only: the camera's "WARNING ... error=..." lines are not why it failed.
+    $err = @($tail | Where-Object {
+        $_ -match '( ERROR | CRITICAL |Traceback|Error:|Exception|Application startup failed)' -and
+        $_ -notmatch '^\s+File ' -and $_ -notmatch ' (WARNING|INFO|DEBUG) '
+    } | Select-Object -Last 4)
     return ($err -join " | ")
 }
 
@@ -925,10 +988,12 @@ function Invoke-Activate {
     $backup = ""
     if ($info.Services -and (Test-Path (Join-Path $DataDir "deployment.json"))) {
         $from = if ($previous -and $previous -ne $Version) { Join-Path $Versions $previous } else { $newDir }
-        Stop-ZirpServices
+        # Held: neither Windows' restart-after-crash nor the Site Service's
+        # watchdog may start a service while 'current' switches versions.
+        Stop-ZirpServices -Hold
         $backup = Backup-Database $from ("{0}-before-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Version)
     } else {
-        Stop-ZirpServices
+        Stop-ZirpServices -Hold
     }
 
     Set-ActiveVersion $Version
@@ -947,7 +1012,7 @@ function Invoke-Activate {
         Add-History "activate-failed" @{ version = $Version; previous = $previous; error = $err; backup = $backup }
         if ($previous -and $previous -ne $Version) {
             Write-Warning "Activation failed: $err"
-            Stop-ZirpServices
+            Stop-ZirpServices -Hold
             # The previous version cannot run on a database the new one already
             # upgraded: put back the dump taken moments before the switch.
             $revisionNow = ""
@@ -968,8 +1033,10 @@ function Invoke-Activate {
             # Nothing to go back to: do not leave services restarting in a loop.
             Stop-ZirpServices
         }
-        $why = Get-SiteServiceError
-        if ($why) { $err = "$err Site Service: $why" }
+        if ($err -like "*did not become healthy*") {
+            $why = Get-SiteServiceError
+            if ($why) { $err = "$err Site Service: $why" }
+        }
         # The failure and what was done about it are recorded: not "in progress".
         Remove-Item $ActivationMarker -Force -ErrorAction SilentlyContinue
         throw "Activation of $Version failed: $err. Log: $RunLog"
@@ -1010,7 +1077,7 @@ function Invoke-Rollback {
         }
     }
     Write-Host "Rolling back $active -> $target"
-    Stop-ZirpServices
+    Stop-ZirpServices -Hold
     Set-ActiveVersion $target
     if ($restoreFile) {
         $res = Invoke-ReleaseTool (Join-Path $Versions $target) @("restore", "--in", $restoreFile, "--yes")
