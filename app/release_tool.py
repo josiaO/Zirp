@@ -4,6 +4,7 @@
     python -m app.release_tool backup  --out FILE.sql
     python -m app.release_tool restore --in  FILE.sql --yes
     python -m app.release_tool version
+    python -m app.release_tool kiosk-tls      (the secure kiosk port; makes its certificate if there is none)
 
 ``backup`` writes the same consistent SQL dump as the Backups page
 (app/services/backup.dump_sql) plus ``FILE.sql.json`` with the schema revision,
@@ -218,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("revision")
     sub.add_parser("version")
     sub.add_parser("check")
+    sub.add_parser("kiosk-tls")
     h = sub.add_parser("health")
     h.add_argument("--url", required=True)
     h.add_argument("--timeout", type=float, default=4.0)
@@ -241,6 +243,12 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"{type(exc).__name__}: {exc}"[:300])
             return 1
+    if args.command == "kiosk-tls":
+        from app.services.kiosk_tls import kiosk_tls_info
+
+        info = kiosk_tls_info()
+        print(json.dumps({"port": info["port"] if info else 0}))
+        return 0
     _configure_database()
     pg_dump = _postgres_tool("pg_dump", "SMARTPARK_PG_DUMP")
     if pg_dump:

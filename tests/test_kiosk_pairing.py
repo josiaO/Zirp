@@ -78,7 +78,8 @@ class KioskPairingTests(unittest.TestCase):
             return self.client.get("/kiosk-cash/pairing", headers=self.admin).json()["setup_code"]
 
         with patch("app.services.kiosk_pairing.server_addresses", return_value=["192.0.2.10"]):
-            self.assertIn("http://192.0.2.10:", code())
+            with patch("app.services.kiosk_tls.kiosk_tls_info", return_value=None):        # switched off
+                self.assertIn("http://192.0.2.10:", code())
             with patch("app.services.kiosk_tls.kiosk_tls_info", return_value={"port": 8761, "pin": "sha256/x"}):
                 self.assertIn('"https://192.0.2.10:8761"],"server_pin":"sha256/x"', code())
             # A certificate that cannot be read: no code, never a plain one.

@@ -124,9 +124,9 @@ class Settings(BaseSettings):
     ticket_language: Literal["en", "sw", "both"] = "both"
     api_host: str = "127.0.0.1"
     api_port: int = 8760
-    # Optional TLS listener for Android kiosks (0 = off). Blank cert/key: a self-signed
-    # pair is created under <data dir>/kiosk-tls; kiosks are enrolled with its pin.
-    kiosk_tls_port: int = 0
+    # TLS listener for Android kiosks on the Site Server (0 = off, kiosks then talk plain HTTP). Blank
+    # cert/key: a self-signed pair is created under <data dir>/kiosk-tls; kiosks are enrolled with its pin.
+    kiosk_tls_port: int = 8761
     kiosk_tls_host: str = "0.0.0.0"
     kiosk_tls_cert: str = ""
     kiosk_tls_key: str = ""

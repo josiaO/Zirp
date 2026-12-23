@@ -1,6 +1,6 @@
-"""TLS for Android kiosks on the LAN (optional, off by default).
+"""TLS for Android kiosks on the LAN (on by default, port 8761).
 
-When ``SMARTPARK_KIOSK_TLS_PORT`` is set, the Site Service also listens on that
+Unless ``SMARTPARK_KIOSK_TLS_PORT`` is 0, the Site Service also listens on that
 port with TLS, alongside its usual plain port (which the desktop app and gate
 runtime keep using). Without a configured certificate it creates a self-signed
 one under ``<data dir>/kiosk-tls`` on first start.
@@ -23,6 +23,9 @@ from pathlib import Path
 CERT_NAME = "kiosk-tls-cert.pem"
 KEY_NAME = "kiosk-tls-key.pem"
 
+# Why the secure listener is not running in this Site Service ("" = no problem known).
+listener_problem = ""
+
 
 def ensure_certificate(directory: Path, cert_path: str = "", key_path: str = "") -> tuple[Path, Path]:
     """Return (cert, key): the configured pair, or a self-signed pair in ``directory`` (created once)."""
@@ -34,7 +37,8 @@ def ensure_certificate(directory: Path, cert_path: str = "", key_path: str = "")
     directory.mkdir(parents=True, exist_ok=True)
     cert, key = directory / CERT_NAME, directory / KEY_NAME
     if not (cert.is_file() and key.is_file()):
-        cert_pem, key_pem = self_signed_certificate()
+        # A key that is still there is kept: kiosks know the server by it.
+        cert_pem, key_pem = self_signed_certificate(key_pem=key.read_bytes() if key.is_file() else None)
         key.write_bytes(key_pem)
         try:
             key.chmod(0o600)
@@ -44,14 +48,14 @@ def ensure_certificate(directory: Path, cert_path: str = "", key_path: str = "")
     return cert, key
 
 
-def self_signed_certificate(hostnames: list[str] | None = None, days: int = 3650) -> tuple[bytes, bytes]:
+def self_signed_certificate(hostnames: list[str] | None = None, days: int = 3650, key_pem: bytes | None = None) -> tuple[bytes, bytes]:
     """A P-256 key and a self-signed certificate (PEM). Names are informational: kiosks check the pin."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.x509.oid import NameOID
 
-    key = ec.generate_private_key(ec.SECP256R1())
+    key = serialization.load_pem_private_key(key_pem, None) if key_pem else ec.generate_private_key(ec.SECP256R1())
     host = socket.gethostname() or "zirp-site-service"
     names: list[x509.GeneralName] = [x509.DNSName(n) for n in {host, "localhost", *(hostnames or [])}]
     names.append(x509.IPAddress(ipaddress.ip_address("127.0.0.1")))
@@ -86,12 +90,17 @@ def certificate_pin(cert_path: Path) -> str:
 
 
 def kiosk_tls_info() -> dict | None:
-    """{"port": ..., "pin": ...} when the kiosk TLS listener is configured, else None. For the enrolment QR."""
+    """{"port": ..., "pin": ...} when the kiosk TLS listener is switched on, else None. For the enrolment QR.
+
+    Raises when it is on but not working: a kiosk must then be told so, not sent to the plain port.
+    """
     from app.config import settings
 
     port = int(getattr(settings, "kiosk_tls_port", 0) or 0)
     if port <= 0:
         return None
+    if listener_problem:
+        raise RuntimeError(listener_problem)
     cert, _key = ensure_certificate(settings.data_dir / "kiosk-tls", settings.kiosk_tls_cert, settings.kiosk_tls_key)
     return {"port": port, "pin": certificate_pin(cert)}
 

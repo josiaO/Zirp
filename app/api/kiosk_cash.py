@@ -271,6 +271,18 @@ def register() -> APIRouter:
         return kiosk_pairing.create_request(db, name=payload.name, secret=payload.secret, address=address,
                                             app_version=payload.app_version)
 
+    @router.get("/kiosk/v1/pairing/server")
+    def kiosk_pairing_server() -> dict[str, Any]:
+        """Asked over the plain port by a kiosk whose address was typed, before it sends its pairing secret."""
+        from app.services.kiosk_tls import kiosk_tls_info
+
+        try:
+            return {"tls": kiosk_tls_info()}
+        except Exception as exc:  # noqa: BLE001 - never "no encryption" when it is only broken
+            logging.getLogger("smartpark.kiosk").warning("kiosk TLS is not usable: %s", exc)
+            raise HTTPException(503, {"code": "kiosk_tls_unusable", "message": "The encrypted connection for kiosks is not working "
+                                      "on the Zirp PC. Its Site Service log says why (KIOSK TLS)."}) from None
+
     @router.get("/kiosk/v1/pairing/{request_id}")
     def kiosk_pairing_status(request_id: str, x_pairing_secret: str = Header(default=""),
                              db: Session = Depends(get_db)) -> dict[str, Any]:

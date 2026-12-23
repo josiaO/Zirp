@@ -9,6 +9,9 @@ import pytest
 # trace files into the developer's log folders.
 os.environ.setdefault("SMARTPARK_LATENCY_TRACE", "0")
 os.environ.setdefault("SMARTPARK_LOOP_BOARD_ENABLED", "false")  # never bind the live board port (UDP 8000)
+# On by default in the product: tests that need it switch it on in a folder of their own, so that
+# no test creates the kiosk certificate in this PC's real data folder.
+os.environ.setdefault("SMARTPARK_KIOSK_TLS_PORT", "0")
 
 # Never read this PC's installed settings (%ProgramData%\SmartParkEdge\config\
 # zirp.env): on a site PC it sets things like SMARTPARK_ALPR_COUNTRY and the

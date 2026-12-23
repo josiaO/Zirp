@@ -579,7 +579,7 @@ function Register-FirewallRules([bool]$Cameras, [bool]$Portal = $true) {
         New-NetFirewallRule -DisplayName $rule.Name -Group "Zirp" -Direction Inbound -Action Allow -Protocol $rule.Protocol `
             -LocalPort $rule.Port -Profile Any -RemoteAddress LocalSubnet | Out-Null
     }
-    if ($Portal) { Register-KioskNetworkRule } else { Remove-NetFirewallRule -DisplayName $KioskRule -ErrorAction SilentlyContinue }
+    if ($Portal) { Update-KioskTlsPort; Register-KioskNetworkRule } else { Remove-NetFirewallRule -DisplayName $KioskRule -ErrorAction SilentlyContinue }
 }
 
 # ------------------------------------------------------------------ payment kiosks on another network
@@ -614,6 +614,18 @@ function Get-KioskNetworks {
         } catch { Write-Warning "Ignoring $KioskNetworksFile`: $($_.Exception.Message)" }
     }
     return $saved
+}
+
+function Update-KioskTlsPort {
+    <# The secure kiosk port as the settings have it. Asking also creates the site's kiosk certificate,
+       before Protect-SiteSecrets closes its folder. A release without it (rollback) changes nothing. #>
+    try {
+        $answer = Invoke-ReleaseTool $Current @("kiosk-tls")
+        if ($answer.Code -ne 0) { throw $answer.Output }
+        $port = [int](($answer.Output -split "`r?`n" | Select-Object -Last 1) | ConvertFrom-Json).port
+        $saved = Get-KioskNetworks
+        Write-TextFile $KioskNetworksFile (@{ networks = @($saved.Networks); tls_port = $port } | ConvertTo-Json)
+    } catch { $Warnings.Add("The secure kiosk port was not checked: $($_.Exception.Message)") }
 }
 
 function Register-KioskNetworkRule {
@@ -825,7 +837,10 @@ function Protect-SiteSecrets([string]$R = "") {
        The first-run administrator password file is protected on every role. #>
     if (-not $R) { $R = (Get-State).Role }
     $lock = $R -and (Get-RoleInfo $R).Services
-    foreach ($dir in @((Join-Path $DataDir "secrets"), $ConfigDir)) {
+    $dirs = @((Join-Path $DataDir "secrets"), $ConfigDir)
+    # The kiosk certificate's private key: whoever has it can pose as this Site Server to every kiosk.
+    if ($lock -or (Test-Path (Join-Path $DataDir "kiosk-tls"))) { $dirs += Join-Path $DataDir "kiosk-tls" }
+    foreach ($dir in $dirs) {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         if ($lock) {
             & icacls.exe $dir /setowner "*S-1-5-32-544" /T /C /Q | Out-Null

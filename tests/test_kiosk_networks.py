@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 SCRIPT = Path(__file__).resolve().parents[1] / "packaging" / "installer" / "bin" / "zirpctl.ps1"
 windows = pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
-NAMES = "ConvertTo-KioskNetwork,Get-KioskNetworks,Register-KioskNetworkRule,Invoke-KioskNetwork,Write-TextFile"
+NAMES = "ConvertTo-KioskNetwork,Get-KioskNetworks,Register-KioskNetworkRule,Invoke-KioskNetwork,Write-TextFile,Update-KioskTlsPort"
 
 STAGE = r"""
 $ErrorActionPreference = "Stop"
@@ -97,10 +97,27 @@ $Network = "10.20.30.0/24"; $role = "EDGE"; Attempt { Invoke-KioskNetwork 3>$nul
     assert "too large" in rows[1] and "Site Server" in rows[2]
 
 
+@windows
+def test_an_activation_takes_the_secure_port_from_the_settings(tmp_path):
+    rows = run(tmp_path, r"""
+$Warnings = New-Object System.Collections.Generic.List[string]; $Current = "x"
+function Invoke-ReleaseTool($v, $a) { @{ Code = $script:code; Output = $script:out } }
+$script:code = 0; $script:out = "a line from Python`r`n{""port"": 8761}"
+Attempt { Update-KioskTlsPort; Register-KioskNetworkRule }
+$script:code = 2; $script:out = "invalid choice: kiosk-tls"          # an older release: keep what was there
+Attempt { Update-KioskTlsPort; Register-KioskNetworkRule }
+Show "warnings $($Warnings.Count)"
+""")
+    allow = "allow Inbound TCP 8761 from LocalSubnet group Zirp"
+    assert rows == ["remove Zirp payment kiosks", allow, "remove Zirp payment kiosks", allow, "warnings 1"]
+
+
 def test_every_activation_applies_the_rule_and_the_command_is_listed():
     text = SCRIPT.read_text(encoding="utf-8")
     body = re.search(r"function Register-FirewallRules.*?\n}\n", text, re.S).group()
-    assert "Register-KioskNetworkRule" in body
+    assert "Update-KioskTlsPort; Register-KioskNetworkRule" in body
+    protect = text.split("function Protect-SiteSecrets", 1)[1].split("\nfunction ", 1)[0]
+    assert 'if ($lock -or (Test-Path (Join-Path $DataDir "kiosk-tls")))' in protect      # the private key
     assert '"kiosk-network" { Invoke-KioskNetwork }' in text
 
 
