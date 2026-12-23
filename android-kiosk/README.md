@@ -125,19 +125,21 @@ holds addresses and the certificate pin, no secret.
 *Enrol kiosk…* on the PC still gives a device id and credential for the
 kiosk's *Advanced* fields, for when pairing is not possible.
 
-### Kiosk TLS (recommended)
+### Kiosk TLS
 
-Set the kiosk TLS port (for example 8761) in Settings → Integrations
-and restart the Site Service.
-It keeps its plain port for the desktop app and gates and adds a TLS port for
-kiosks, with a self-signed certificate created once under
-`%ProgramData%\SmartParkEdge\kiosk-tls` (or your own pair via
-`SMARTPARK_KIOSK_TLS_CERT` / `SMARTPARK_KIOSK_TLS_KEY`). Kiosks trust only that
-certificate's key (the pin, which the kiosk reads from the setup code or receives when it is approved), so keep the key file: a new
-key means re-enrolling the kiosks. Then open the port:
-Kiosk devices → *Allow another network…* → *Open the secure kiosk port*, or
-`zirpctl kiosk-network apply -TlsPort 8761` as administrator. Kiosks on other
-networks then reach only this port.
+On by default, on port 8761 of the Site Server; 0 in Settings → Integrations
+switches it off. The plain port stays for the desktop app and gates. The
+self-signed certificate is made once under `%ProgramData%\SmartParkEdge\kiosk-tls`
+(or your own pair via `SMARTPARK_KIOSK_TLS_CERT` / `SMARTPARK_KIOSK_TLS_KEY`).
+Kiosks trust only that certificate's key (the pin, from the setup code or from
+pairing), so keep that folder when the server moves to another PC: with a new
+key every kiosk must be connected again. The installer opens the port; after
+changing it, use Kiosk devices → *Allow another network…* → *Open the secure
+kiosk port*, or `zirpctl kiosk-network apply -TlsPort <port>` as administrator.
+Kiosks on other networks reach only this port.
+
+Where it is off, setup shows *Not encrypted* and the app talks only to private
+addresses.
 
 ## Bring up the kiosk board
 

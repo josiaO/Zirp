@@ -71,7 +71,7 @@ match*, the kiosk has the old test build: see
 4. The kiosk says *Connected as "Exit kiosk"*. Its key is now saved on the
    kiosk (encrypted); nobody had to see or type it.
 
-The code holds the PC's address and, when the secure kiosk port is on, the
+The connection is encrypted. The code holds the PC's address and the
 fingerprint of its certificate, so the kiosk refuses any other computer. It is
 not a password.
 
@@ -276,6 +276,9 @@ the launcher. The icon and a logo for stickers and documents are in
 | The kiosk never appears under *waiting for approval* | Same as above: its request is not arriving. Open `http://<PC address>:8760/health` from the kiosk's network |
 | *Too many kiosks are waiting* | Approve or reject the waiting ones on the PC |
 | *This code is from a newer Zirp* | Update the kiosk app |
+| Setup shows *Not encrypted* | The kiosk was connected before encryption was on, or the site switched it off. Update Zirp on the PC, then scan the setup code and approve the kiosk again; **Revoke** its old entry |
+| *not on its secure kiosk port* | On the Site Server: Kiosk devices → *Allow another network…* → *Open the secure kiosk port* |
+| *The encrypted connection for kiosks is not working on the Zirp PC* | Another program uses port 8761, or the certificate is damaged. The Site Service log says which (*KIOSK TLS*) |
 | *The PC … is not the one this code came from* | The certificate changed, or it is another computer. Show the setup code again and scan it |
 | The kiosk cannot connect after the secure kiosk port was switched on | On the Site Server: Kiosk devices → *Allow another network…* → *Open the secure kiosk port*, then scan the code again |
 | Main screen says *Not configured* | Long-press the top bar and Connect |

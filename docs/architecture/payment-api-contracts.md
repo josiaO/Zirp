@@ -50,6 +50,12 @@ A `Kiosk Cash Device` account cannot use `/p/{token}/kiosk-pay`,
 A kiosk that is not enrolled asks to be; nothing happens until an
 administrator approves it in the desktop app.
 
+`GET /kiosk/v1/pairing/server` → `{"tls": {"port": 8761, "pin": "sha256/…"}}`, or
+`{"tls": null}` when the site switched kiosk TLS off. A kiosk whose address was
+typed asks this over the plain port and then pairs over TLS. 503
+`kiosk_tls_unusable`: it is on but not working; the kiosk stops there and does
+not fall back to plain text.
+
 `POST /kiosk/v1/pairing` `{"name": "Exit kiosk", "secret": "<43+ random chars>", "app_version": "0.1.0"}`
 → `{"request_id": "...", "code": "4821", "expires_in": 900}`. At most five
 requests wait at once (429 `too_many_requests`); ten per address per ten minutes.

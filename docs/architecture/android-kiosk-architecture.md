@@ -44,7 +44,7 @@ the vendor will not provide a library).
 | API level | `minSdkVersion 25`, `targetSdkVersion` as high as still runs correctly on 25 |
 | Language / UI | Kotlin, native Android views. No WebView UI: the system WebView on 7.1 images is old and often not updatable without Play services |
 | HTTP | OkHttp 4.x (supports API 21+). TLS 1.2 is available on API 25 |
-| Certificate trust | The app trusts exactly the Site Service public key whose SHA-256 pin came in the enrolment QR (`PinnedTls`, a custom trust manager: the certificate is self-signed, so system CAs play no part). Plain HTTP stays possible for sites that have not turned kiosk TLS on |
+| Certificate trust | The app trusts exactly the Site Service public key whose SHA-256 pin came in the setup code or from pairing (`PinnedTls`, a custom trust manager: the certificate is self-signed, so system CAs play no part; host name and dates are not checked, the key is). Plain HTTP only where a site switched kiosk TLS off: `LanOnly` then refuses any address that is not private, because Android's `domain-config` cannot name ranges, and setup says *Not encrypted* |
 | Credential storage | AES key in Android Keystore wrapping the device credential in app-private storage. Keystore on RK3288 is likely software-backed: acceptable because the credential is revocable and LAN-scoped |
 | Local journal | SQLite (Room) in WAL mode with `synchronous=FULL` |
 | Kiosk lock | device-owner provisioning (`dpm set-device-owner` over ADB once) + `startLockTask()`; boot to the app; disable status bar and settings |
@@ -299,14 +299,14 @@ be paid by mobile money, at the kiosk again, or at the desk.
 - Enrollment reuses `KioskDevice` and `/kiosk/auth`, by **pairing with
   approval** (`app/services/kiosk_pairing.py`): the kiosk's setup takes the
   Site Service address and a name and sends `POST /kiosk/v1/pairing` with a
-  random secret only it knows; the server answers a 4-digit check number. The
+  random secret only it knows (over TLS: a scanned code brings the pin, and for
+  a typed address the app first asks `GET /kiosk/v1/pairing/server`); the server answers a 4-digit check number. The
   request appears in the desktop (Users → Kiosk devices); an administrator
   approves it when the number matches the kiosk screen, which creates the
   device. The kiosk, polling with its secret, then collects its device id and
   a credential made at that moment, once. The credential is never typed,
-  shown or stored in clear on the server. With kiosk TLS on, the answer also
-  carries the TLS port and pin (trusted on first use over the LAN, backed by
-  the approval). *Enrol kiosk…* in the desktop still gives values to type by
+  shown or stored in clear on the server. A scanned pin is certain; one asked
+  for by a typed address is trusted on first use over the LAN. *Enrol kiosk…* in the desktop still gives values to type by
   hand. Setup itself is behind a setup PIN (PBKDF2 hash on the device; five
   wrong tries lock it for five minutes).
 - The kiosk re-authenticates automatically when its token expires or a 401
