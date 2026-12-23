@@ -94,7 +94,8 @@ class WindowsInstallerTests(unittest.TestCase):
         self.assertIn("Secret scan", build)
         self.assertIn("deployment.json", build)
         self.assertIn("Set-AuthenticodeSignature", build)
-        self.assertIn("/tr $TimestampUrl /td sha256", build)
+        self.assertIn("/tr $TimestampUrl /td sha256", _read(INSTALLER / "signing.ps1"))
+        self.assertNotIn("ZIRP_SIGN_PFX_PASSWORD`", build)               # never on a command line
         iss = _read(INSTALLER / "Zirp.iss")
         self.assertIn("SignedUninstaller=yes", iss)
 

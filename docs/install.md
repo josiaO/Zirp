@@ -15,8 +15,10 @@ Get-FileHash .\Zirp-Setup-<version>.exe -Algorithm SHA256
 
 The hash should match the one in the `.sha256` file and in the release notes.
 
-> Builds are not code-signed yet, so Windows SmartScreen may say "Unknown
-> publisher" the first time. Click **More info → Run anyway** after you've
+> Until a release is code-signed, Windows SmartScreen may say "Unknown
+> publisher". A signed release names its publisher in the Windows prompt; a new
+> signature can still bring the SmartScreen warning until enough people have
+> installed it. Click **More info → Run anyway** after you've
 > checked the hash.
 
 ## Before you start

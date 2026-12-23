@@ -90,7 +90,11 @@ powershell -ExecutionPolicy Bypass -File packaging\installer\build.ps1 -Version 
 
 Third-party files that can't live in git (camera SDK DLLs, FFmpeg, MediaMTX,
 NSSM, VC++ runtimes, models and wheels) go in `packaging\thirdparty` and
-`packaging\cache`. Redis for Windows is optional: put `redis-server.exe` and
+`packaging\cache`. PostgreSQL 18 for the Site Server is one of them: download
+the "zip archive" for Windows x86-64 from EDB (linked from postgresql.org) and
+copy `bin`, `lib` and `share` from its `pgsql` folder to
+`packaging\thirdparty\postgresql`. The build starts a test server from it and
+throws that away; `-SkipPostgres` builds without it. Redis for Windows is optional: put `redis-server.exe` and
 its DLLs in `packaging\thirdparty\vendor\redis` and camera PCs get the
 `SmartParkCache` service. Zirp talks to it with its own small client
 (`app/services/shared_cache.py`), so no extra Python package is needed. The build:
@@ -100,12 +104,44 @@ its DLLs in `packaging\thirdparty\vendor\redis` and camera PCs get the
 3. smoke-tests the staged runtime (imports, ONNX),
 4. builds the portal as a standalone bundle with its own `node.exe`,
 5. scans the payload for secrets,
-6. signs (if you pass `-CertThumbprint`) and compiles
+6. signs (see [Signing](#signing)) and compiles
    `dist\installer\Zirp-Setup-<version>.exe`, plus a `.sha256` and
    `BUILD-INFO.json`.
 
 Build from a clean commit: `BUILD-INFO.json` records the commit and whether
 the tree was dirty.
+
+### Signing
+
+An unsigned installer shows "Unknown publisher". To sign one you need a
+code-signing certificate in the company's name, and `signtool.exe` from the
+Windows SDK (choose only "Windows SDK Signing Tools for Desktop Apps").
+
+- **What to buy:** an "OV" (organization validated) certificate from a public
+  certificate authority. The dearer "EV" kind no longer skips SmartScreen:
+  [both kinds build up reputation the same way](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options).
+  Expect the key on a USB token or in the seller's cloud; ask how it works with
+  `signtool`, and which papers they need from a company in your country.
+- **Azure Artifact Signing** is Microsoft's own service. Check its
+  [list of countries](https://learn.microsoft.com/azure/artifact-signing/faq)
+  first; the build script doesn't support it yet.
+
+With a token or the seller's cloud software, the certificate shows up in the
+Windows certificate store. Copy its thumbprint:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\installer\build.ps1 -Version 1.0.0 -RequireSigned -CertThumbprint <thumbprint>
+```
+
+With a `.pfx` file, set `ZIRP_SIGN_PFX` (its path) and `ZIRP_SIGN_PFX_PASSWORD`
+in that PowerShell window and leave out `-CertThumbprint`. The build puts the
+certificate in the store while it runs and removes it again. Keep the file and
+its password out of the repository.
+
+`-RequireSigned` stops the build at once when it can't be signed. The build
+signs the installer, the uninstaller and the PowerShell tools, adds a timestamp
+(this needs internet), so they stay valid after the certificate expires, and
+checks the result.
 
 ### The installer ships compiled code
 

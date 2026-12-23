@@ -27,9 +27,10 @@
       -SkipPostgres   an installer without PostgreSQL, for sites that bring their own.
       -CacheDir       python-3.11.9-embed-amd64.zip / -win32.zip (default packaging\cache)
 
-    Signing (optional; never stored in the repository):
+    Signing (optional; never stored in the repository; see docs\development.md):
       -CertThumbprint <SHA1>   certificate in CurrentUser\My or LocalMachine\My, or
-      $env:ZIRP_SIGN_PFX + $env:ZIRP_SIGN_PFX_PASSWORD
+      $env:ZIRP_SIGN_PFX + $env:ZIRP_SIGN_PFX_PASSWORD   (a .pfx file)
+      -RequireSigned           stop at once when it cannot be signed: for releases
       -TimestampUrl            default http://timestamp.digicert.com
 
 .EXAMPLE
@@ -52,10 +53,11 @@ param(
     [switch]$SkipPostgres,
     [switch]$StageOnly,
     [switch]$IncludeSource,
-    [switch]$AllowUnsigned = $true
+    [switch]$RequireSigned
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "signing.ps1")
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if ($Version -notmatch '^\d+\.\d+\.\d+([-+][0-9A-Za-z.\-]+)?$') { throw "Version must look like 1.4.0 or 1.4.0-rc1." }
 $Numeric = ($Version -replace '[-+].*$', '') + ".0"
@@ -116,7 +118,7 @@ function Find-SignTool {
     $kits = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
     $tool = Get-ChildItem $kits -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
-    if (-not $tool) { throw "Signing requested but signtool.exe (Windows SDK) is not installed." }
+    if (-not $tool) { throw "Signing needs signtool.exe. Install the Windows SDK (only 'Windows SDK Signing Tools for Desktop Apps')." }
     return $tool.FullName
 }
 
@@ -172,16 +174,15 @@ Write-Host "Build Python: $BuildPy"
 $git = (& git -C $Repo rev-parse --short HEAD 2>$null)
 $dirty = [bool](& git -C $Repo status --porcelain 2>$null)
 
-$Cert = $null
-if ($CertThumbprint) {
-    $Cert = Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My -CodeSigningCert |
-        Where-Object { $_.Thumbprint -eq $CertThumbprint } | Select-Object -First 1
-    if (-not $Cert) { throw "Code-signing certificate $CertThumbprint not found in the certificate store." }
-} elseif ($env:ZIRP_SIGN_PFX) {
-    $Cert = Get-PfxCertificate -FilePath $env:ZIRP_SIGN_PFX
-}
-$Signing = [bool]$Cert -or [bool]$env:ZIRP_SIGN_PFX
-if (-not $Signing -and -not $AllowUnsigned) { throw "No signing certificate supplied." }
+# Everything signing needs is checked now, not after a long build.
+$signtool = ""
+if ($CertThumbprint -or $env:ZIRP_SIGN_PFX) { $signtool = Find-SignTool }
+$SigningCert = Open-SigningCertificate $CertThumbprint $env:ZIRP_SIGN_PFX $env:ZIRP_SIGN_PFX_PASSWORD
+$Signing = [bool]$SigningCert
+if ($Signing) { $Cert = $SigningCert.Certificate; Write-Host "Signing as: $($Cert.Subject) (until $($Cert.NotAfter.ToString('yyyy-MM-dd')))" }
+elseif ($RequireSigned) { throw "No signing certificate: use -CertThumbprint or ZIRP_SIGN_PFX (docs\development.md, 'Signing')." }
+else { Write-Host "  Not signed: Windows will warn about an unknown publisher." -ForegroundColor Yellow }
+try {
 
 # ---------------------------------------------------------------------------- stage
 Step "Staging release $Version"
@@ -390,6 +391,7 @@ if ($Signing) {
     foreach ($ps in Get-ChildItem $BinStage -Filter *.ps1) {
         $sig = Set-AuthenticodeSignature -FilePath $ps.FullName -Certificate $Cert -TimestampServer $TimestampUrl -HashAlgorithm SHA256
         if ($sig.Status -ne "Valid") { throw "Signing $($ps.Name) failed: $($sig.StatusMessage)" }
+        Assert-Signed $ps.FullName
     }
 }
 
@@ -405,9 +407,7 @@ $isccArgs = @("/Q", "/DAppVersion=$Version", "/DAppVersionNumeric=$Numeric", "/D
               "/DBinDir=$BinStage", "/DOutputDir=$OutDir")
 if (-not $SkipPostgres) { $isccArgs += @("/DPostgresDir=$PgStage", "/DPostgresVersion=$pgVersion") }
 if ($Signing) {
-    $signtool = Find-SignTool
-    $who = if ($CertThumbprint) { "/sha1 $CertThumbprint" } else { "/f `"$env:ZIRP_SIGN_PFX`" /p `"$env:ZIRP_SIGN_PFX_PASSWORD`"" }
-    $isccArgs += "/Szirpsign=`"$signtool`" sign /fd sha256 /tr $TimestampUrl /td sha256 $who `$f"
+    $isccArgs += Get-InnoSignArgument $signtool $Cert.Thumbprint $TimestampUrl
     $isccArgs += "/DSignTool=zirpsign"
 }
 & $isccExe @isccArgs (Join-Path $PSScriptRoot "Zirp.iss")
@@ -416,11 +416,9 @@ $setup = Join-Path $OutDir "Zirp-Setup-$Version.exe"
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content "$setup.sha256" "$hash  Zirp-Setup-$Version.exe" -Encoding ASCII
 Copy-Item (Join-Path $Stage "BUILD-INFO.json") (Join-Path $OutDir "Zirp-Setup-$Version.BUILD-INFO.json")
-if ($Signing) {
-    $sig = Get-AuthenticodeSignature $setup
-    if ($sig.Status -ne "Valid") { throw "Installer signature is not valid: $($sig.StatusMessage)" }
-}
+if ($Signing) { Assert-Signed $setup }
 Write-Host ""
 Write-Host "Built: $setup" -ForegroundColor Green
 Write-Host "SHA-256: $hash"
 Write-Host "Signed: $Signing"
+} finally { Close-SigningCertificate $SigningCert }
