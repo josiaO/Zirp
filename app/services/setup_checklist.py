@@ -180,11 +180,11 @@ def _backup(db: Session, _devices: list) -> dict[str, Any]:
 
 def _last_nightly() -> datetime | None:
     """When the newest copy of the "Zirp Nightly Backup" task (zirpctl backup -Daily) was finished."""
-    try:
-        times = [f.stat().st_mtime for f in (Path(settings.data_dir) / "backups" / "daily").glob("*.sql")]
-    except OSError:     # the folder is for the services and administrators only
-        return None
-    return datetime.fromtimestamp(max(times), timezone.utc) if times else None
+    from app.services.database_dump import backup_files
+
+    # No files either when the folder cannot be read: it is for the services and administrators only.
+    files = backup_files(Path(settings.data_dir) / "backups" / "daily")
+    return datetime.fromtimestamp(files[0].stat().st_mtime, timezone.utc) if files else None
 
 
 def _disk(_db: Session, _devices: list) -> dict[str, Any]:

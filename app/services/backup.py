@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import shutil
+import tempfile
+import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-import os
-import shutil
-import sqlite3
-import subprocess
-from typing import Any
+from pathlib import Path
+from typing import Any, Iterator
 
 from sqlalchemy.orm import Session
 
 from app.models import SiteSetting
+from app.services.database_dump import SCRIPT_SUFFIX, dump_suffix, dump_to_file
 
 BACKUP_KEY = "backup"
+TEMP_PREFIX = "zirp-backup-"
+CLOUD_TIMEOUT = 120      # seconds without any progress, not for the whole upload
 
 
 def _now() -> datetime:
@@ -114,6 +118,7 @@ def public_backup_status(db: Session, *, now: datetime | None = None) -> dict[st
         last_cloud is None or moment >= last_cloud + timedelta(hours=interval)
     )
     return {
+        "file_type": dump_suffix(db.get_bind()).lstrip("."),
         "reminder_days": reminder_days,
         "last_offline_at": cfg.get("last_offline_at"),
         "offline_due": offline_due,
@@ -154,52 +159,25 @@ def snooze_offline_reminder(db: Session, *, hours: int = 24) -> dict[str, Any]:
     return public_backup_status(db)
 
 
-def dump_sql(db: Session) -> bytes:
-    """Return a consistent plain SQL backup using the engine-specific provider."""
-    bind = db.get_bind()
-    if bind.dialect.name == "sqlite":
-        conn = db.connection().connection
-        raw = getattr(conn, "driver_connection", None) or getattr(conn, "dbapi_connection", None) or conn
-        if not hasattr(raw, "backup"):
-            raise RuntimeError("SQLite backup is unavailable")
-        destination = sqlite3.connect(":memory:")
-        try:
-            # sqlite backup() takes a consistent snapshot and includes WAL
-            # content; copying the .db file directly would not.
-            raw.backup(destination)
-            return ("\n".join(destination.iterdump()) + "\n").encode("utf-8")
-        finally:
-            destination.close()
+@contextmanager
+def temporary_dump(db: Session) -> Iterator[Path]:
+    """A backup that is gone when the caller is done with it."""
+    folder = _new_dump_folder()
+    try:
+        yield dump_to_file(db, folder / backup_filename(db))
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
-    if bind.dialect.name == "postgresql":
-        pg_dump = os.environ.get("SMARTPARK_PG_DUMP") or shutil.which("pg_dump")
-        if not pg_dump:
-            raise RuntimeError("PostgreSQL backup requires pg_dump from the approved PostgreSQL installation")
-        url = bind.url
-        command = [
-            str(pg_dump), "--format=plain", "--no-owner", "--no-privileges",
-            "--host", str(url.host or "127.0.0.1"),
-            "--port", str(url.port or 5432),
-            "--username", str(url.username or ""),
-            str(url.database or "smartpark"),
-        ]
-        env = os.environ.copy()
-        # PGPASSWORD is process-scoped and avoids exposing credentials in the
-        # command line/process arguments. It is removed as soon as pg_dump exits.
-        if url.password:
-            env["PGPASSWORD"] = str(url.password)
-        try:
-            completed = subprocess.run(command, capture_output=True, check=False, env=env, timeout=120)
-        except OSError as exc:
-            raise RuntimeError(f"Could not start pg_dump: {exc}") from exc
-        if completed.returncode != 0:
-            detail = completed.stderr.decode("utf-8", "replace").strip()[-800:]
-            raise RuntimeError(f"pg_dump failed ({completed.returncode}): {detail}")
-        if not completed.stdout:
-            raise RuntimeError("pg_dump returned an empty backup")
-        return completed.stdout
 
-    raise RuntimeError(f"Unsupported database backup engine: {bind.dialect.name}")
+def _new_dump_folder() -> Path:
+    base = Path(tempfile.gettempdir())
+    for left in base.glob(f"{TEMP_PREFIX}*"):      # a copy that a stopped service could not remove
+        try:
+            if time.time() - left.stat().st_mtime > 86400:
+                shutil.rmtree(left, ignore_errors=True)
+        except OSError:
+            continue
+    return Path(tempfile.mkdtemp(prefix=TEMP_PREFIX))
 
 
 def push_cloud_backup(db: Session) -> dict[str, Any]:
@@ -207,19 +185,21 @@ def push_cloud_backup(db: Session) -> dict[str, Any]:
     url = str(cfg.get("cloud_url") or "").strip()
     if not cfg.get("cloud_enabled") or not url:
         raise ValueError("Turn on cloud backup and set an address first")
-    body = dump_sql(db)
-    request = urllib.request.Request(url, data=body, method="POST")
-    request.add_header("Content-Type", "application/sql")
-    token = str(cfg.get("cloud_token") or "")
-    if token:
-        request.add_header("Authorization", f"Bearer {token}")
     error = ""
     ok = False
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            ok = 200 <= int(response.status) < 300
-            if not ok:
-                error = f"Cloud backup returned {response.status}"
+        with temporary_dump(db) as dump, open(dump, "rb") as body:
+            # Sent from the disk as it is read; the size is known, so no chunking.
+            request = urllib.request.Request(url, data=body, method="POST")
+            request.add_header("Content-Type", content_type(dump))
+            request.add_header("Content-Length", str(dump.stat().st_size))
+            token = str(cfg.get("cloud_token") or "")
+            if token:
+                request.add_header("Authorization", f"Bearer {token}")
+            with urllib.request.urlopen(request, timeout=CLOUD_TIMEOUT) as response:
+                ok = 200 <= int(response.status) < 300
+                if not ok:
+                    error = f"Cloud backup returned {response.status}"
     except urllib.error.HTTPError as exc:
         error = f"Cloud backup returned {exc.code}"
     except Exception as exc:
@@ -240,6 +220,10 @@ def push_cloud_backup(db: Session) -> dict[str, Any]:
     return status
 
 
-def backup_filename(now: datetime | None = None) -> str:
+def backup_filename(db: Session, now: datetime | None = None) -> str:
     stamp = (now or _now()).strftime("%Y%m%d-%H%M")
-    return f"smartpark-backup-{stamp}.sql"
+    return f"smartpark-backup-{stamp}{dump_suffix(db.get_bind())}"
+
+
+def content_type(path: Path) -> str:
+    return "application/sql" if path.suffix == SCRIPT_SUFFIX else "application/octet-stream"

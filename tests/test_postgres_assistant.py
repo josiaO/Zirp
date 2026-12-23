@@ -371,7 +371,7 @@ def test_backup_before_migration_writes_a_complete_file(tmp_path):
 def test_backup_failure_raises_and_leaves_no_file(tmp_path):
     engine = _sqlite_engine(tmp_path / "site.db", rows=1)
     try:
-        with patch("app.services.backup.dump_sql", side_effect=RuntimeError("pg_dump missing")):
+        with patch("app.services.database_dump._dump_sqlite", side_effect=RuntimeError("pg_dump missing")):
             with pytest.raises(RuntimeError, match="pg_dump missing"):
                 pa.backup_before_migration(engine, tmp_path / "backups")
     finally:

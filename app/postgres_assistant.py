@@ -591,37 +591,16 @@ def remote_access_advice(listen_addresses: str, hba_rules: list, *, database: st
 
 # ---------------------------------------------------------------- backups
 
-def backup_before_migration(engine, out_dir: Path, *, label: str = "pre-setup", find_pg_dump=None) -> Path:
-    """A full SQL backup of the database ``engine`` points at, written atomically.
+def backup_before_migration(engine, out_dir: Path, *, label: str = "pre-setup") -> Path:
+    """A full backup of the database ``engine`` points at, written atomically.
 
     Uses the same dump code as the Backup page and installer upgrades. Raises
     if no complete backup could be written; the caller must then not migrate.
     """
     from sqlalchemy.orm import Session
 
-    from app.services.backup import dump_sql
+    from app.services.database_dump import dump_to_file
 
-    restore_env = None
-    if engine.dialect.name == "postgresql" and not os.environ.get("SMARTPARK_PG_DUMP"):
-        from app.release_tool import _postgres_tool
-
-        tool = (find_pg_dump or _postgres_tool)("pg_dump", "SMARTPARK_PG_DUMP")
-        if tool:
-            restore_env = True
-            os.environ["SMARTPARK_PG_DUMP"] = str(tool)
-    try:
-        with Session(engine) as db:
-            body = dump_sql(db)
-    finally:
-        if restore_env:
-            os.environ.pop("SMARTPARK_PG_DUMP", None)
-    if not body:
-        raise RuntimeError("The backup came back empty; nothing was changed.")
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    out = out_dir / f"{stamp}-{label}.sql"
-    partial = out.with_suffix(".sql.partial")
-    partial.write_bytes(body)
-    os.replace(partial, out)
-    return out
+    with Session(engine) as db:
+        return dump_to_file(db, Path(out_dir) / f"{stamp}-{label}")

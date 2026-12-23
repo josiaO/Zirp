@@ -287,14 +287,14 @@ def test_wizard_keeps_a_database_that_was_already_chosen(wizard):
 
 
 def test_backups_use_the_tools_of_the_sites_own_server(monkeypatch, tmp_path):
-    from app import release_tool
+    from app.services import database_dump
 
     (tmp_path / "pg_dump.exe").write_bytes(b"")
     monkeypatch.delenv("SMARTPARK_PG_DUMP", raising=False)
-    monkeypatch.setattr(release_tool.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(database_dump.shutil, "which", lambda _name: None)
     monkeypatch.setattr(pb, "managed", lambda *_a: {"bin_dir": str(tmp_path)})
     if os.name == "nt":
-        assert release_tool._postgres_tool("pg_dump", "SMARTPARK_PG_DUMP") == str(tmp_path / "pg_dump.exe")
+        assert database_dump.find_tool("pg_dump") == str(tmp_path / "pg_dump.exe")
 
 
 # ----------------------------------------------------------------- zirpctl

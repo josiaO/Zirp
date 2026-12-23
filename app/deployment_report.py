@@ -383,10 +383,12 @@ def _product_version() -> str:
 
 
 def _recovery_info(data_dir: Path) -> dict:
+    from app.services.database_dump import backup_files
+
     info: dict[str, Any] = {"backups": {}, "previous_version": "", "recent_events": []}
     for label in ("pre-upgrade", "pre-setup"):
         folder = data_dir / "backups" / label
-        files = sorted(folder.glob("*.sql"), key=lambda p: p.stat().st_mtime, reverse=True) if folder.is_dir() else []
+        files = backup_files(folder)
         info["backups"][label] = [{"file": str(p), "utc": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat(timespec="minutes")}
                                   for p in files[:3]]
     try:

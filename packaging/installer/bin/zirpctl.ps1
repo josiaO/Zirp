@@ -1014,12 +1014,43 @@ function Invoke-ReleaseTool([string]$VersionDir, [string[]]$Arguments) {
     return @{ Code = $code; Output = ($out | Out-String).Trim() }
 }
 
+function Get-ToolAnswer([string]$Output, [string]$Field) {
+    # The release tool answers with one line of JSON; warnings may stand around it.
+    foreach ($line in ($Output -split "`r?`n")) {
+        if (-not $line.StartsWith("{")) { continue }
+        try { $answer = $line | ConvertFrom-Json } catch { continue }
+        if ($answer.PSObject.Properties[$Field]) { return [string]$answer.$Field }
+    }
+    return ""
+}
+
+function Get-BackupFiles([string]$Dir, [string]$Name = "*") {
+    # Newest first. .dump: PostgreSQL; .sql: SQLite, and every backup of an earlier version.
+    Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in @(".dump", ".sql") -and $_.BaseName -like $Name } |
+        Sort-Object LastWriteTime -Descending
+}
+
+function Remove-OldBackups([string]$Dir, [int]$Keep) {
+    Get-BackupFiles $Dir | Select-Object -Skip $Keep |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName, "$($_.FullName).json" -Force -ErrorAction SilentlyContinue }
+    # What a backup that was cut off (power, a full disk) left behind.
+    Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in @(".partial", ".copy", ".restoring") -and $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+}
+
 function Backup-Database([string]$VersionDir, [string]$Name, [string]$Dir = $BackupDir) {
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     & icacls.exe $Dir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /Q | Out-Null
     $file = Join-Path $Dir "$Name.sql"
     $res = Invoke-ReleaseTool $VersionDir @("backup", "--out", $file)
     if ($res.Code -ne 0) { throw "Database backup failed; nothing was changed.`n$($res.Output)" }
+    # A version from before the streamed backups writes the .sql file as asked;
+    # later ones give a PostgreSQL backup its own extension and say which.
+    $wrote = Get-ToolAnswer $res.Output "path"
+    if ($wrote) { $file = $wrote }
+    if (-not (Test-Path -LiteralPath $file)) { throw "Database backup failed: $file was not written." }
     Write-Host "Database backup: $file"
     return $file
 }
@@ -1066,8 +1097,7 @@ function Clear-OldVersions([string]$Keep1, [string]$Keep2) {
         Write-Host "Removing old version $v"
         Remove-Item -LiteralPath (Join-Path $Versions $v) -Recurse -Force -ErrorAction SilentlyContinue
     }
-    Get-ChildItem $BackupDir -Filter "*.sql" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending |
-        Select-Object -Skip 5 | ForEach-Object { Remove-Item $_.FullName, "$($_.FullName).json" -Force -ErrorAction SilentlyContinue }
+    Remove-OldBackups $BackupDir 5
 }
 
 function Write-LauncherConfig([string]$R) {
@@ -1239,7 +1269,7 @@ function Invoke-Rollback {
     $R = if ($state.Role) { $state.Role } else { "COMBINED" }
     $restoreFile = ""
     if ($RestoreDatabase) {
-        $candidates = Get-ChildItem $BackupDir -Filter "*-before-$active.sql" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+        $candidates = @(Get-BackupFiles $BackupDir "*-before-$active")
         if (-not $candidates) { throw "No pre-upgrade backup for $active was found in $BackupDir." }
         $restoreFile = $candidates[0].FullName
         if (-not $Force) {
@@ -1252,7 +1282,8 @@ function Invoke-Rollback {
     Stop-ZirpServices -Hold
     Set-ActiveVersion $target
     if ($restoreFile) {
-        $res = Invoke-ReleaseTool (Join-Path $Versions $target) @("restore", "--in", $restoreFile, "--yes")
+        # The newer version's tool: an older one may not know this kind of backup.
+        $res = Invoke-ReleaseTool (Join-Path $Versions $active) @("restore", "--in", $restoreFile, "--yes")
         if ($res.Code -ne 0) { throw "Database restore failed: $($res.Output)" }
         Write-Host $res.Output
     }
@@ -1428,8 +1459,7 @@ try {
                 Write-Host "This computer is not set up yet (no deployment.json): nothing to back up."
             } elseif ($Daily) {
                 Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) $DailyBackupDir | Out-Null
-                Get-ChildItem $DailyBackupDir -Filter "*.sql" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending |
-                    Select-Object -Skip $DailyBackupsKept | ForEach-Object { Remove-Item $_.FullName, "$($_.FullName).json" -Force -ErrorAction SilentlyContinue }
+                Remove-OldBackups $DailyBackupDir $DailyBackupsKept
                 Add-History "backup-daily" @{ label = $Label }
             } else {
                 Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) | Out-Null

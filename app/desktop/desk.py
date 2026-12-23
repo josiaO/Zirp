@@ -18,6 +18,8 @@ from .common import run_task, show_status
 from .presentation import label_for
 from app.branding import PRODUCT_NAME
 
+BACKUP_TIMEOUT = 2 * 3600
+
 
 REPORTS = (
     ("overview", "Overview"),
@@ -266,6 +268,7 @@ class ReportsPage(QWidget):
         actions.addStretch()
         layout.addLayout(actions)
         self.pack = None
+        self.backup_type = "dump"
         self._load_backup()
 
     def _range(self) -> str:
@@ -322,6 +325,7 @@ class ReportsPage(QWidget):
     def _apply_backup(self, status: dict):
         status = status or {}
         self.backup_status.setText(f"{status.get('offline_message') or ''} {status.get('cloud_message') or ''}".strip())
+        self.backup_type = status.get("file_type") or self.backup_type
         self.days.setText(str(status.get("reminder_days") or 7))
         self.url.setText(status.get("cloud_url") or "")
         self.hours.setText(str(status.get("cloud_interval_hours") or 24))
@@ -347,19 +351,19 @@ class ReportsPage(QWidget):
         run_task(self, lambda: api.patch("/backup", payload), done, buttons=self.save_btn, busy_text="Saving…", title="Backup")
 
     def download_backup(self):
-        def save(data):
-            path, _ = QFileDialog.getSaveFileName(self, "Save offline backup", "smartpark-backup.sql", "SQL (*.sql)")
-            if not path:
-                return
-            with open(path, "wb") as handle:
-                handle.write(data)
+        kind = self.backup_type
+        path, _ = QFileDialog.getSaveFileName(self, "Save offline backup", f"smartpark-backup.{kind}", f"Backup (*.{kind})")
+        if not path:
+            return
+        def saved(_path):
             self._load_backup()
             QMessageBox.information(self, "Backup", f"Saved {path}")
-        run_task(self, lambda: api.get_bytes("/backup/download", timeout=60), save,
+        # The server first makes the backup, then sends it: a big site takes minutes, not seconds.
+        run_task(self, lambda: api.download("/backup/download", path, timeout=BACKUP_TIMEOUT), saved,
                  buttons=self.offline_btn, busy_text="Preparing backup…", title="Backup")
 
     def run_cloud(self):
-        run_task(self, lambda: api.post("/backup/cloud", {}, timeout=60), self._apply_backup,
+        run_task(self, lambda: api.post("/backup/cloud", {}, timeout=BACKUP_TIMEOUT), self._apply_backup,
                  buttons=self.cloud_btn, busy_text="Uploading…", title="Backup")
 
     def snooze(self):

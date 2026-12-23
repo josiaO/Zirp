@@ -155,6 +155,11 @@ to the previous version if the new one doesn't come up healthy.
 | Offline copy | Desktop **Backup** page: save to a USB drive; Zirp reminds you when it's overdue | where you save it |
 | Cloud copy | Optional, scheduled (24 h by default), **Backup** page | your backup URL |
 
+PostgreSQL backups are `.dump` files (`pg_dump` custom format: compressed, and
+written straight to the disk whatever the size of the database). SQLite
+backups, and every backup of an earlier Zirp version, are `.sql` files; both
+kinds restore the same way.
+
 Manual backup from an administrator PowerShell:
 
 ```powershell
@@ -170,7 +175,7 @@ database next to the backup.
 
 ```powershell
 cd "C:\Program Files\Zirp\current"
-.\python64\python.exe -m app.release_tool restore --in "C:\ProgramData\SmartParkEdge\backups\pre-upgrade\<file>.sql" --yes
+.\python64\python.exe -m app.release_tool restore --in "C:\ProgramData\SmartParkEdge\backups\pre-upgrade\<file>.dump" --yes
 ```
 
 Stop the Zirp services first (`zirpctl services stop`) and start them again

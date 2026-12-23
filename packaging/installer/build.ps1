@@ -161,7 +161,7 @@ $pgVersion = ""
 if ($SkipPostgres) {
     Write-Host "  PostgreSQL: not bundled (-SkipPostgres). A Site Server then needs its own." -ForegroundColor Yellow
 } else {
-    foreach ($f in @("postgres", "initdb", "pg_ctl", "pg_dump", "psql")) {
+    foreach ($f in @("postgres", "initdb", "pg_ctl", "pg_dump", "pg_restore", "psql")) {
         Need (Join-Path $pgSource "bin\$f.exe") "PostgreSQL $PgMajor for the Site Server (put bin, lib and share in packaging\thirdparty\postgresql, or use -SkipPostgres)"
     }
     foreach ($d in @("lib", "share")) { Need (Join-Path $pgSource $d) "PostgreSQL's $d folder" }

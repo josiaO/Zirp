@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import platform
+from pathlib import Path
 
 import httpx
 from app.deployment import central_server_base_url, desktop_base_url, local_node_runtime_url
@@ -433,6 +435,27 @@ class ApiClient:
 
     def get_bytes(self, path, timeout=8):
         return self._send("get", path, timeout=timeout).content
+
+    def download(self, path, target, timeout=60):
+        """GET a file of any size straight to the disk. ``target`` appears only when it is complete."""
+        target = Path(target)
+        partial = target.with_name(target.name + ".partial")
+        try:
+            with httpx.stream("get", self.base_url+path, headers=self._headers(), trust_env=False, timeout=timeout) as response:
+                if response.status_code >= 400:
+                    response.read()
+                _check(response)
+                with open(partial, "wb") as out:
+                    for piece in response.iter_bytes():
+                        out.write(piece)
+            os.replace(partial, target)
+        except httpx.TimeoutException as exc:
+            raise SiteServerUnreachable(self.base_url, str(exc), timed_out=True) from exc
+        except httpx.TransportError as exc:
+            raise SiteServerUnreachable(self.base_url, str(exc)) from exc
+        finally:
+            partial.unlink(missing_ok=True)
+        return target
 
     def post(self, path, payload=None, timeout=15):
         return self._send("post", path, json=payload or {}, timeout=timeout).json()

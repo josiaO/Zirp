@@ -86,19 +86,26 @@ def backup_snooze(db: Session = Depends(get_db), _: User = Depends(require_any("
 
 @app.get("/backup/download")
 def backup_download(db: Session = Depends(get_db), user: User = Depends(require("settings.manage"))):
-    from app.services.backup import backup_filename, dump_sql, mark_offline_saved
+    from starlette.background import BackgroundTask
+
+    from app.services.backup import content_type, mark_offline_saved, temporary_dump
+
+    # Sent from the disk, in pieces: a backup can be larger than this service may grow.
+    release_connection(db)      # pg_dump has its own; do not keep one of the pool's for as long as it runs
+    holder = temporary_dump(db)
     try:
-        body = dump_sql(db)
+        dump = holder.__enter__()
     except Exception as exc:
         raise HTTPException(409, str(exc)) from exc
-    mark_offline_saved(db)
-    write_audit(db, user, "backup.download", "site", "backup", backup_filename())
-    db.commit()
-    return Response(
-        content=body,
-        media_type="application/sql",
-        headers={"Content-Disposition": f'attachment; filename="{backup_filename()}"'},
-    )
+    done = BackgroundTask(holder.__exit__, None, None, None)
+    try:
+        mark_offline_saved(db)
+        write_audit(db, user, "backup.download", "site", "backup", dump.name)
+        db.commit()
+    except Exception:
+        holder.__exit__(None, None, None)
+        raise
+    return FileResponse(dump, media_type=content_type(dump), filename=dump.name, background=done)
 
 
 @app.post("/backup/cloud")
