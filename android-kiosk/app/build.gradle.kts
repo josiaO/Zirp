@@ -40,7 +40,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 drops unused code; names stay readable, see proguard-rules.pro.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // One key forever, kept off the site PCs (architecture doc). Without it the build stops, see below.
             signingConfig = signingConfigs.findByName("release")
         }
