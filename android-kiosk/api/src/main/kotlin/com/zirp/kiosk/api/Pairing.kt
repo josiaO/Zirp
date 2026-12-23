@@ -10,16 +10,23 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import java.security.SecureRandom
+import javax.net.ssl.SSLException
 
 /**
  * Pairing by approval: the kiosk asks the Site Service to be enrolled, someone
  * approves it in the desktop app (Users → Kiosk devices) after checking the
  * 4-digit number on both screens, and the kiosk collects its device id and
- * credential. Nothing to scan, paste or type apart from the server address.
+ * credential. The address is typed, or scanned from the PC ([SetupCode]); a scanned
+ * code may bring the server's certificate [pin], and then the first message is already
+ * encrypted and goes to that server only.
  */
-class KioskPairing(serverAddress: String, private val client: OkHttpClient = HttpKioskApi.defaultClient()) {
+class KioskPairing(serverAddress: String, pin: String = "") {
     val baseUrl: String = ServerAddress.normalize(serverAddress)
+    /** Only an https address has a certificate to check. */
+    private val pin: String = if (baseUrl.startsWith("https://")) pin.trim() else ""
+    private val client: OkHttpClient = HttpKioskApi.clientFor(baseUrl, this.pin)
     private val base: HttpUrl = baseUrl.toHttpUrl()
 
     /** Only this kiosk knows it; the server keeps a hash and answers polls only with it. */
@@ -42,6 +49,9 @@ class KioskPairing(serverAddress: String, private val client: OkHttpClient = Htt
         return base.newBuilder().scheme("https").port(tls.port).build().toString().trimEnd('/')
     }
 
+    /** The certificate pin to keep after pairing: the server's own word, else the one it was reached with. */
+    fun pinFor(status: PairingStatus): String = status.tls?.pin ?: pin
+
     private fun url(path: String, vararg ids: String): HttpUrl {
         val builder = base.newBuilder()
         path.split('/').filter { it.isNotEmpty() }.forEach { builder.addPathSegment(it) }
@@ -57,10 +67,31 @@ class KioskPairing(serverAddress: String, private val client: OkHttpClient = Htt
         }
     }
 
-    private companion object {
-        val JSON = "application/json; charset=utf-8".toMediaType()
+    companion object {
+        private val JSON = "application/json; charset=utf-8".toMediaType()
 
-        fun newSecret(): String {
+        /**
+         * Asks the first of [addresses] that answers. They are the same PC on different networks,
+         * and the kiosk is usually on only one of them. When none does, the most telling reason
+         * is thrown: an answer, then a wrong certificate, then no connection.
+         */
+        suspend fun startAny(addresses: List<String>, pin: String, name: String, appVersion: String): Pair<KioskPairing, PairingStart> {
+            require(addresses.isNotEmpty()) { "no address" }
+            var reason: Exception? = null
+            for (address in addresses) {
+                val pairing = KioskPairing(address, pin)
+                try {
+                    return pairing to pairing.start(name, appVersion)
+                } catch (e: ApiException) {
+                    if (reason !is ApiException) reason = e
+                } catch (e: IOException) {
+                    if (reason == null || (e is SSLException && reason !is ApiException)) reason = e
+                }
+            }
+            throw reason!!
+        }
+
+        private fun newSecret(): String {
             // Hex, not java.util.Base64: that class only exists from Android 8, and kiosk boards run 7.1.
             val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
             return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }

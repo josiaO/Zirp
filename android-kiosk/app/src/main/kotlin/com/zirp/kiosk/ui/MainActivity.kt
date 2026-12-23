@@ -100,6 +100,14 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         vm.startIfNeeded()
         applyLockTask()
+        updateCamera()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Setup may use the camera meanwhile: give it back, and bind it again on return.
+        camera.stop()
+        cameraMode = ""
     }
 
     /** A HID barcode scanner types into the activity; route its keys away from any text field. */

@@ -128,7 +128,9 @@
     <string translatable="false" name="setup">Setup</string>
     <string translatable="false" name="setup_title">Kiosk setup</string>
     <string translatable="false" name="connect_title">1. Connect to the Zirp PC</string>
-    <string translatable="false" name="server_address">Zirp PC address (shown in the desktop app: Users → Kiosk devices)</string>
+    <string translatable="false" name="scan_code">Scan the code on the Zirp PC</string>
+    <string translatable="false" name="scan_code_stop">Stop scanning</string>
+    <string translatable="false" name="server_address">Or type the Zirp PC address (shown in the desktop app: Users → Kiosk devices)</string>
     <string translatable="false" name="server_address_hint">e.g. 192.168.1.10</string>
     <string translatable="false" name="kiosk_name">Kiosk name</string>
     <string translatable="false" name="kiosk_name_hint">e.g. Exit kiosk</string>
