@@ -217,6 +217,24 @@ Stop the Zirp services first (`zirpctl services stop`) and start them again
 afterwards. To go back to the database from before the last update in one step,
 use `zirpctl rollback -RestoreDatabase` instead.
 
+## How long records are kept
+
+| What | Kept |
+|---|---|
+| Visits, payments, receipts, manual openings, audit log | For good; Zirp never deletes them |
+| Plate reads, decisions and automatic barrier commands, with their photos | 180 days (`record_retention_days`, at least 30) |
+| Photos that no plate read uses | 14 days (`media_retention_days`) |
+
+Both are under **Settings → Advanced**. Reads, decisions and commands of a visit
+are kept longer than that while the visit is open or not fully paid, when one of
+its payments is open, blocked or did not match, when a barrier was opened by hand
+for it, or when its exit was in doubt. Old records are removed in small steps
+every six hours, by the Site Server only.
+
+The dashboard warns when the fullest disk Zirp uses on the Site Server has less
+than 20% free, and again below 10% (or 2 GB): with a full disk PostgreSQL stops.
+An Edge Node's own disk is not in that warning; look at its health page.
+
 ## When the database link drops
 
 Connections are set to fail fast, so a dead link is noticed in seconds instead

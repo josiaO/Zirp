@@ -99,8 +99,7 @@ def _media_exists(stored: str | None) -> bool:
 def image_fields(db: Session, row: ParkingSession) -> dict:
     capture, matches = _capture_for_session(db, row)
     token = row.public_token or ""
-    # Offer a URL only while the file exists: media older than
-    # media_retention_days is pruned, but the capture row keeps its path.
+    # Offer a URL only while the file exists.
     snapshot_url = f"/p/{token}/snapshot.jpg" if token and _media_exists(capture.snapshot_path if capture else "") else None
     crop_url = f"/p/{token}/crop.jpg" if token and _media_exists(capture.crop_path if capture else "") else None
     read_plate = capture.plate if capture else ""

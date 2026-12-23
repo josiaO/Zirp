@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, Callable
 
 from sqlalchemy import select, text
@@ -26,8 +24,6 @@ ANSWERS_KEY = "setup_barrier_tests"
 SIDES = ("ENTRY", "EXIT")
 BACKUP_WITHIN = timedelta(hours=36)     # as STALE_AFTER in app/services/backup.py
 COPY_ELSEWHERE_WITHIN = timedelta(days=7)
-LOW_DISK_PERCENT = 20
-LOW_DISK_BYTES = 2 * 1024**3
 
 
 def _row(state: str, text_: str, **more: Any) -> dict[str, Any]:
@@ -179,14 +175,11 @@ def _backup(db: Session, _devices: list) -> dict[str, Any]:
 
 
 def _disk(_db: Session, _devices: list) -> dict[str, Any]:
-    folder = Path(settings.data_dir)
-    while not folder.exists() and folder.parent != folder:
-        folder = folder.parent
-    usage = shutil.disk_usage(folder)
-    percent = int(100 * usage.free / max(1, usage.total))
-    low = percent < LOW_DISK_PERCENT or usage.free < LOW_DISK_BYTES
-    words = f"{usage.free / 1024**3:.0f} GB free ({percent}%) on the Site Server."
-    return _row(ATTENTION if low else READY, words + (" Make room before photos and backups stop." if low else ""))
+    from app.services.retention import disk_state
+
+    state = disk_state()
+    words = f"{state['free_bytes'] / 1024**3:.0f} GB free ({state['percent']}%) on the Site Server."
+    return _row(READY if state["level"] == "ok" else ATTENTION, state["text"] or words)
 
 
 ROWS: tuple[tuple[str, str, Callable[[Session, list], dict[str, Any]]], ...] = (

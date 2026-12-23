@@ -222,7 +222,8 @@ class Settings(BaseSettings):
     coil_gpio_index: int = 1
     coil_active_value: int = 1
     coil_poll_indexes: str = "1,2,3,4,5,6,7"
-    media_retention_days: int = 14
+    media_retention_days: int = 14          # photo files that no lane record points at
+    record_retention_days: int = 180        # reads, decisions and automatic barrier commands, with their photos
     log_level: str = "INFO"
     log_max_bytes: int = 5_000_000
     log_backup_count: int = 8

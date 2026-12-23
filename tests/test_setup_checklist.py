@@ -8,11 +8,13 @@ from __future__ import annotations
 import os
 from collections import namedtuple
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from app.config import settings
 from app.models import AuditLog, Camera, Gate, KioskDevice, Site, SiteSetting, VehicleCapture
 from app.services import setup_checklist as sc
 from tests.test_runtime_settings import site  # noqa: F401  (fixture)
@@ -123,7 +125,7 @@ def test_backup_and_disk(site, db, monkeypatch):  # noqa: F811
     db.commit()
     assert rows(client, headers)[0]["backup"]["state"] == "attention"
     # The nightly task's own copies count, and one that stopped is said even when a hand-made one is fresh.
-    daily = sc.Path(sc.settings.data_dir) / "backups" / "daily"
+    daily = Path(settings.data_dir) / "backups" / "daily"
     daily.mkdir(parents=True)
     copy = daily / "20260101-023000-nightly.sql"
     copy.write_text("-- made up")
@@ -138,7 +140,7 @@ def test_backup_and_disk(site, db, monkeypatch):  # noqa: F811
     assert found["state"] == "attention" and "last nightly copy" in found["text"]
     Usage = namedtuple("Usage", "total used free")
     for free, state in ((50, "ready"), (15, "attention")):
-        monkeypatch.setattr(sc.shutil, "disk_usage", lambda _p, free=free: Usage(100 * 1024**3, 0, free * 1024**3))
+        monkeypatch.setattr("shutil.disk_usage", lambda _p, free=free: Usage(100 * 1024**3, 0, free * 1024**3))
         assert rows(client, headers)[0]["disk"]["state"] == state
 
 

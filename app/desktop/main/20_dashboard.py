@@ -102,6 +102,8 @@ class Dashboard(QWidget):
         self.lanes.setMinimumHeight(110)
         self.layout.addWidget(self.lanes)
         self.alert=QLabel(""); self.alert.setWordWrap(True); self.layout.addWidget(self.alert)
+        self.disk_problem=QLabel(""); self.disk_problem.setWordWrap(True); self.disk_problem.setVisible(False)
+        self.layout.addWidget(self.disk_problem)
         self.backup_problem=QLabel(""); self.backup_problem.setWordWrap(True); self.backup_problem.setVisible(False)
         self.layout.addWidget(self.backup_problem)
         self.backup=QLabel(""); self.backup.setWordWrap(True); self.layout.addWidget(self.backup)
@@ -243,6 +245,10 @@ class Dashboard(QWidget):
         self.lanes.setFixedHeight(min(360, self.lanes.horizontalHeader().sizeHint().height() + rows_height + 6))
         alerts=data.get("alerts") or []
         self.alert.setText("  ·  ".join(alerts) if alerts else "No hardware alerts.")
+        disk=data.get("disk") or {}
+        self.disk_problem.setText(disk.get("text") or "")
+        self.disk_problem.setVisible(bool(disk.get("text")))
+        self.disk_problem.setStyleSheet(f"color:{state_colour('bad' if disk.get('level') == 'critical' else 'warning')};font-weight:700")
         # Backup status changes daily at most; the figures refresh every 15 s.
         now=time.monotonic()
         if now - getattr(self, "_backup_checked_at", -BACKUP_RECHECK_SECONDS) >= BACKUP_RECHECK_SECONDS:

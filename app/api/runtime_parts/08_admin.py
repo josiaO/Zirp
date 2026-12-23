@@ -196,6 +196,8 @@ def dashboard_stats(db: Session = Depends(get_db), _: User = Depends(require_any
         alerts.append(f"{offline} camera(s) not live")
     if review:
         alerts.append(f"{int(review)} recent hold/unpaid decisions")
+    from app.services.retention import disk_state
+    disk = disk_state()
     body = {
         "cameras": len(cams),
         "sdk_connected": connected,
@@ -208,6 +210,7 @@ def dashboard_stats(db: Session = Depends(get_db), _: User = Depends(require_any
         "unpaid_active": int(unpaid_active),
         "subscribers_inside": int(subscribers_inside),
         "alerts": alerts,
+        "disk": disk,
         "receipt_policies": list(RECEIPT_POLICIES),
         "runtime": {"state": startup_state(), "version": settings.app_version},
         "currency": policy.get("currency"),

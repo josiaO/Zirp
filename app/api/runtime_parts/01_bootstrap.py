@@ -310,13 +310,19 @@ async def _diagnostic_heartbeat_loop() -> None:
                 last_media_prune = time.monotonic()
                 from app.services.captures import prune_unreferenced_media
 
+                from app.services.node_scope import is_processing_node
+                from app.services.retention import prune_records
+
                 def _prune() -> dict:
+                    # Records first: the photos of a deleted one are free in the same run.
+                    if not is_processing_node():
+                        log.info("RECORD retention %s", prune_records(short_session))
                     with short_session() as db:
                         return prune_unreferenced_media(db)
 
-                # Off the event loop: the scan reads every capture row and
-                # lists the photo folders, which takes seconds on a busy site
-                # and would otherwise stall lane decisions and live video.
+                # Off the event loop: it lists the photo folders, which takes
+                # seconds on a busy site and would otherwise stall lane
+                # decisions and live video.
                 try:
                     cleanup = await asyncio.to_thread(_prune)
                     log.info("MEDIA retention cleanup scanned=%s removed=%s days=%s", cleanup["scanned"], cleanup["removed"], cleanup["retention_days"])

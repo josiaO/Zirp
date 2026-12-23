@@ -127,7 +127,10 @@ HELP: dict[str, str] = {
     "live_plate_fresh_seconds": "How long Live Gates keeps showing a plate after it was last seen.",
     "outbox_max_action_age_seconds": "A safety rule. If a read arrives late, for example after a network fault, it is still stored but does not open "
         "the barrier, because another car may be there now.",
-    "media_retention_days": "Photos of cars older than this are deleted to save space. Visits, payments and reports stay. Check your own rules on how long photos may be kept.",
+    "record_retention_days": "Plate reads, decisions and automatic barrier openings older than this are deleted with their photos, to save space. "
+        "Visits, payments, receipts and manual openings stay. So does everything of a visit that is still open, not fully paid, opened by hand or "
+        "with a payment that did not match. The plate accuracy report cannot look further back. Check your own rules on how long photos may be kept.",
+    "media_retention_days": "Photos that no plate read uses, for example from a read that was not stored. The photos of a stored read stay as long as the read.",
     # -------------------------------------------------------------- video --
     "detect_fps": "How many pictures a second Zirp searches for a plate, per camera. More catches fast cars and uses more of the processor.",
     "recognition_sample_fps": "How many live pictures a second reach the reader. Keep it equal to or above the number searched.",
