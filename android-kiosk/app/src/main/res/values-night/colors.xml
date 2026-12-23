@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Cyber look (KioskLook.kt chooses it; it does not follow the device). -->
+<resources>
+    <color name="brand">#22D3EE</color>
+    <color name="brand_dark">#1DB1C8</color>
+    <color name="brand_soft">#1B3350</color>
+    <color name="accent">#FFC861</color>
+    <color name="accent_dark">#E8AE45</color>
+    <color name="ink">#E8F6FF</color>
+    <color name="ink_soft">#C4DAEA</color>
+    <color name="muted">#A3BFD6</color>
+    <color name="surface">#0A1424</color>
+    <color name="page">#060B16</color>
+    <color name="on_brand">#03131B</color>
+    <color name="on_accent">#1A1204</color>
+    <color name="heading">#67E3F6</color>
+    <color name="placeholder">#86A5BE</color>
+    <color name="details">#E8F6FF</color>
+    <color name="faint">#86A5BE</color>
+    <color name="status_bar">#060B16</color>
+    <color name="plain_button">#24405A</color>
+    <color name="test">#FFC861</color>
+
+    <!-- Raised slabs, lit from above, standing on a coloured side. -->
+    <color name="slab_top">#22324A</color>
+    <color name="slab_mid">#12203A</color>
+    <color name="slab_low">#0A1424</color>
+    <color name="slab_edge">#3A6A8C</color>
+    <color name="side">#0C4C56</color>
+</resources>

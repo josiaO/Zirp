@@ -18,10 +18,13 @@ from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject, QSettings
 
-from .i18n_sw import KISWAHILI
+from .i18n_sw import KISWAHILI as SCREENS
+from .settings_help import KISWAHILI as SETTINGS_HELP
+from app.services.settings_help import HELP, HELP_SW
 
 LANGUAGES = (("en", "English"), ("sw", "Kiswahili"))
 CHOICES = ("site", "en", "sw")
+KISWAHILI = {**{HELP[name]: words for name, words in HELP_SW.items()}, **SETTINGS_HELP, **SCREENS}
 _CATALOGS = {"sw": KISWAHILI}
 
 _language = "en"

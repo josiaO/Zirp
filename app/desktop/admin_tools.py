@@ -23,7 +23,9 @@ from PySide6.QtWidgets import (
 
 from app.desktop.api import api
 from app.desktop.common import run_task
+from app.desktop.fold_help import add_help, with_help
 from app.desktop.presentation import configure_table
+from app.desktop.settings_help import HELP as SETTINGS_HELP, MODULE_HELP
 
 REQUIRED_MODULES = {"core.identity", "core.sites"}
 DEVELOPER_COUNT_LABELS = (
@@ -161,7 +163,7 @@ class NodeAssignmentsBox(QGroupBox):
         row.addWidget(QLabel("Gate")); row.addWidget(self.gate, 1)
         for b in (self.assign_btn, self.unassign_btn, self.revoke_btn, self.refresh_btn):
             row.addWidget(b)
-        v.addLayout(row)
+        v.addWidget(with_help(row, "Gate", SETTINGS_HELP["tools"]))
         self.status = _status(); v.addWidget(self.status)
 
     def refresh(self):
@@ -225,6 +227,7 @@ class ModulesBox(QGroupBox):
         form = QFormLayout()
         self.profile = QComboBox(); self.profile.currentIndexChanged.connect(self._render)
         form.addRow("Profile", self.profile)
+        add_help(form, SETTINGS_HELP["tools"])
         v.addLayout(form)
         self.help = QLabel(""); self.help.setWordWrap(True); self.help.setObjectName("muted"); v.addWidget(self.help)
         self.list = QVBoxLayout(); v.addLayout(self.list)
@@ -274,7 +277,7 @@ class ModulesBox(QGroupBox):
             box.setChecked((bool(m.get("enabled")) or mid in REQUIRED_MODULES) if custom else mid in in_profile)
             box.setEnabled(custom and mid not in REQUIRED_MODULES)
             self.boxes[mid] = box
-            self.list.addWidget(box)
+            self.list.addWidget(with_help(box, mid, MODULE_HELP) if mid in MODULE_HELP else box)
 
     def request(self) -> tuple[str, dict]:
         """(path, body) to send for the current choice."""
@@ -304,7 +307,7 @@ class DeveloperDataBox(QGroupBox):
         super().__init__("Test data", parent)
         v = QVBoxLayout(self)
         self.counts = QLabel("—"); self.counts.setWordWrap(True); v.addWidget(self.counts)
-        note = QLabel("Deleting needs Developer mode and Destructive test-data tools switched on above. "
+        note = QLabel("Deleting needs Developer mode and Allow deleting test data switched on above. "
                       "Use it on test data only: a deleted session takes its receipts and payments with it.")
         note.setWordWrap(True); note.setObjectName("muted"); v.addWidget(note)
         form = QFormLayout()
@@ -315,6 +318,7 @@ class DeveloperDataBox(QGroupBox):
         r1 = QHBoxLayout(); r1.addWidget(self.capture_ids, 1); r1.addWidget(self.del_captures)
         r2 = QHBoxLayout(); r2.addWidget(self.session_ids, 1); r2.addWidget(self.del_sessions)
         form.addRow("Captures", r1); form.addRow("Sessions", r2)
+        add_help(form, SETTINGS_HELP["developer"])
         v.addLayout(form)
         self.refresh_btn = QPushButton("Refresh counts"); self.refresh_btn.setObjectName("secondary")
         self.refresh_btn.clicked.connect(self.refresh)
@@ -404,6 +408,7 @@ class TariffQuoteBox(QGroupBox):
         self.car_type = QLineEdit("Car1")
         form.addRow("Entry (site time)", self.entry); form.addRow("Exit (site time)", self.exit)
         form.addRow("Vehicle class", self.car_type)
+        add_help(form, SETTINGS_HELP["tariff"])
         v.addLayout(form)
         self.quote_btn = QPushButton("Calculate"); self.quote_btn.clicked.connect(self.quote); v.addWidget(self.quote_btn)
         self.result = QLabel(""); self.result.setWordWrap(True); v.addWidget(self.result)

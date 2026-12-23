@@ -102,12 +102,13 @@ class VoiceActivity : AppCompatActivity() {
         list.removeAllViews()
         list.addView(text(if (language == "sw") "Voice prompts · Kiswahili" else "Voice prompts · English", 20f, bold = true, top = 16))
         for (prompt in Prompt.entries) {
-            val clip = MediaFiles.voiceClip(this, language, prompt.key)
+            val clip = MediaFiles.ownVoice(this, language, prompt.key)
+            val fromPc = clip == null && MediaFiles.voiceClip(this, language, prompt.key) != null
             val card = card()
             card.addView(text(prompt.label, 17f, bold = true))
-            card.addView(text("“" + audio.voice.sentence(prompt, language, "X") .replace("X", "…") + "”", 15f))
+            card.addView(text("“" + audio.voice.sentence(prompt, language, "…", "…") + "”", 15f))
             card.addView(text(
-                "Name: ${prompt.key} · " + (clip?.let { "your recording (${it.extension})" } ?: "device voice"),
+                "Name: ${prompt.key} · " + (clip?.let { "your recording (${it.extension})" } ?: if (fromPc) "recording from the Zirp PC" else "device voice"),
                 13f,
             ).also { it.setTextColor(ContextCompat.getColor(this, R.color.muted)) })
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -119,7 +120,7 @@ class VoiceActivity : AppCompatActivity() {
             row.addView(button(if (recording) "Stop" else "Record", weight = 1f) {
                 if (recording) stopRecording() else startRecording(prompt)
             })
-            row.addView(button("Use device voice", weight = 1f) {
+            row.addView(button("Remove my recording", weight = 1f) {
                 stopRecording()
                 MediaFiles.delete(MediaFiles.voiceDir(this, language), prompt.key)
                 render()
@@ -130,14 +131,15 @@ class VoiceActivity : AppCompatActivity() {
 
         list.addView(text("Alert sounds", 20f, bold = true, top = 24))
         for (sound in Sound.entries) {
-            val custom = MediaFiles.soundFile(this, sound.key)
+            val custom = MediaFiles.ownSound(this, sound.key)
+            val fromPc = custom == null && MediaFiles.soundFile(this, sound.key) != null
             val card = card()
             card.addView(text(sound.label, 17f, bold = true))
-            card.addView(text("Name: ${sound.key} · " + (custom?.let { "your sound (${it.extension})" } ?: "built in"), 13f)
+            card.addView(text("Name: ${sound.key} · " + (custom?.let { "your sound (${it.extension})" } ?: if (fromPc) "sound from the Zirp PC" else "built in"), 13f)
                 .also { it.setTextColor(ContextCompat.getColor(this, R.color.muted)) })
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(button("Play", weight = 1f) { audio.sounds.play(sound, force = true) })
-            row.addView(button("Use built-in sound", weight = 1f) {
+            row.addView(button("Remove my sound", weight = 1f) {
                 MediaFiles.delete(MediaFiles.soundsDir(this), sound.key)
                 audio.sounds.reload()
                 render()

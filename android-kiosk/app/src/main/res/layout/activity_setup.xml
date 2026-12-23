@@ -170,7 +170,7 @@
         </LinearLayout>
 
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingTop="16dp">
-            <Button android:id="@+id/save" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:backgroundTint="@color/brand" android:text="@string/save" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" />
+            <Button android:id="@+id/save" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:backgroundTint="@color/brand" android:text="@string/save" android:textColor="@color/on_brand" android:textSize="18sp" android:textStyle="bold" />
             <Button android:id="@+id/test" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1" android:text="@string/test_connection" />
         </LinearLayout>
 

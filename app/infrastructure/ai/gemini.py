@@ -65,7 +65,7 @@ class GeminiAIReviewProvider:
 
         self._http = http
         self.breaker = breaker("ai-gemini")
-        self.model = str(settings.ai_model or "gemini-2.5-flash-lite").strip()
+        self.model = str(settings.ai_model or "gemini-3.5-flash-lite").strip()
         self.base_url = str(settings.gemini_base_url or "").rstrip("/")
         self.timeout = float(settings.ai_timeout_seconds or 4.0)
 
@@ -106,10 +106,10 @@ class GeminiAIReviewProvider:
 
     async def _generate(self, parts: list[dict], *, schema: dict | None) -> tuple[Any, float]:
         if not self.configured():
-            raise GeminiError("gemini not configured", code="unconfigured")
+            raise GeminiError("gemini not configured: there is no API key", code="unconfigured")
         if not self.breaker.allow():
             raise GeminiError("gemini circuit open", code="circuit_open", retryable=True)
-        generation: dict[str, Any] = {"temperature": 0, "maxOutputTokens": 256}
+        generation: dict[str, Any] = {"temperature": 0, "maxOutputTokens": 2048}   # includes the model's own thinking
         if schema is not None:
             generation["responseMimeType"] = "application/json"
             generation["responseSchema"] = schema
@@ -130,7 +130,7 @@ class GeminiAIReviewProvider:
         if status >= 400:
             self.breaker.success()  # our fault, not the service's; do not trip the breaker
             message = str(((data or {}).get("error") or {}).get("message") or f"http {status}")
-            raise GeminiError(f"gemini rejected request: {message[:160]}", code="rejected")
+            raise GeminiError(_what_to_do(status, message, self.model), code="rejected")
         self.breaker.success()
         text = _first_text(data)
         if text is None:
@@ -184,6 +184,15 @@ class GeminiAIReviewProvider:
         summary.text = str(text).strip()[:2000]
         summary.latency_ms = round(latency, 1)
         return summary
+
+
+def _what_to_do(status: int, message: str, model: str) -> str:
+    said = " ".join(message.split())[:200]
+    if status == 404 or "no longer available" in said.lower():
+        return f"Google does not offer the model \"{model}\" to this account ({said}). Type another model name."
+    if "api key" in said.lower() or status in (401, 403):
+        return f"Google refused the API key ({said})"
+    return f"gemini rejected request: {said}"
 
 
 def _image_part(jpeg: bytes) -> dict:

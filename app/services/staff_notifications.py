@@ -128,7 +128,8 @@ def _send(delivery: NotificationDelivery, note: StaffNotification) -> str:
     if delivery.channel == "sms":
         return alerts.send_sms(delivery.recipient, delivery.text or note.title)
     if delivery.channel == "email":
-        return alerts.send_email(delivery.recipient, f"Zirp: {note.title}", delivery.text or note.body)
+        return alerts.send_email(delivery.recipient, f"Zirp: {note.title}", delivery.text or note.body,
+                                 reference=f"notice-{delivery.id}")
     if delivery.channel == "webhook":
         return alerts.send_webhook(delivery.recipient, {
             "type": f"zirp.{note.kind.lower()}", "title": note.title, "text": note.body,

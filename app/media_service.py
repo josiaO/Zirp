@@ -116,6 +116,9 @@ def main() -> int:
         print("Media Service is disabled until a configured Site Server exists.", file=sys.stderr)
         return 2
     apply_runtime_database_config(deployment.database)
+    from app.services.control_center import load_at_start
+
+    load_at_start("media-service")
     from app.services import mediamtx
 
     from sqlalchemy.exc import OperationalError

@@ -499,7 +499,9 @@ class CameraLivePane(QFrame):
             self.decision.setText("Check plate" if held or low else "Plate read")
             if conf_txt:
                 self.plate.setText(f"{chars}    {conf_txt}")
-            self.hold_label.setText("Confirm or correct this plate before the barrier decides." if held else "")
+            opinion=shown.get("ai_review") or {}
+            hint=f" The AI reads {opinion['plate_candidate']}." if opinion.get("plate_candidate") and not opinion.get("error") else ""
+            self.hold_label.setText(("Confirm or correct this plate before the barrier decides." if held else "") + (hint if held or low else ""))
         else:
             mode=(payload.get("camera") or self.camera or {}).get("recognition_mode") or ""
             if mode == "NATIVE_ONLY":

@@ -163,9 +163,9 @@ class Hardware(QWidget):
         for r, (item, value) in enumerate(rows):
             cell=QTableWidgetItem(value)
             if value=="Yes":
-                cell.setForeground(QColor("#1a7f37"))
+                cell.setForeground(QColor(state_colour("good")))
             elif value=="No":
-                cell.setForeground(QColor("#b42318"))
+                cell.setForeground(QColor(state_colour("bad")))
             self.summary.setItem(r, 0, QTableWidgetItem(item))
             self.summary.setItem(r, 1, cell)
     def _check(self, path):
@@ -203,7 +203,7 @@ class OnboardingWizard(QWidget):
         self.subtitle.setObjectName("muted")
         root.addWidget(self.subtitle)
         self.step_label = QLabel("Step 1 of 8")
-        self.step_label.setStyleSheet("font-weight:700;color:#0E7C72")
+        self.step_label.setStyleSheet("font-weight:700")
         root.addWidget(self.step_label)
 
         self.stack = QStackedWidget()
@@ -336,7 +336,7 @@ class OnboardingWizard(QWidget):
         self.act_btn = QPushButton("Activate deployment"); self.act_btn.clicked.connect(self._activate)
         nav.addWidget(self.back_btn); nav.addStretch(); nav.addWidget(self.skip_btn); nav.addWidget(self.next_btn); nav.addWidget(self.act_btn)
         root.addLayout(nav)
-        self.err = QLabel(""); self.err.setStyleSheet("color:#C0372E"); self.err.setWordWrap(True)
+        self.err = QLabel(""); self.err.setStyleSheet(f"color:{state_colour('bad')}"); self.err.setWordWrap(True)
         root.addWidget(self.err)
         QTimer.singleShot(0, self._load)
 
@@ -480,6 +480,20 @@ class OnboardingWizard(QWidget):
         run_task(self, lambda: api.post("/onboarding/step", payload), done, buttons=self.act_btn, busy_text="Activating…",
                  on_error=lambda message, _e: self.err.setText(message))
 
+NETWORK_PRINTER = "::network"      # not a possible Windows printer name
+
+
+def ai_opinion(review) -> str:
+    """What the AI said about one car, in a few words."""
+    if not isinstance(review, dict) or not review:
+        return ""
+    if review.get("error"):
+        return f"No answer: {review['error']}"
+    if review.get("verdict") == "unreadable" or not review.get("plate_candidate"):
+        return "Could not read it"
+    return f"{review['plate_candidate']} · {'agrees' if review.get('verdict') == 'supporting' else 'reads it differently'}"
+
+
 class PlateEnginePage(QWidget):
     """Recent plate reads. Engine files stay in the technician view."""
 
@@ -493,9 +507,12 @@ class PlateEnginePage(QWidget):
         intro.setWordWrap(True)
         intro.setObjectName("muted")
         root.addWidget(intro)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Time", "Plate", "Camera", "Lane", "Confidence"])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["Time", "Plate", "Camera", "Lane", "Confidence", "AI second opinion"])
         configure_table(self.table)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.itemSelectionChanged.connect(self._ai_button)
+        self._rows = []
         root.addWidget(self.table, 1)
         self.card = QLabel("")
         self.card.setWordWrap(True)
@@ -520,6 +537,11 @@ class PlateEnginePage(QWidget):
         pack.clicked.connect(self.apply_pack)
         pack.setVisible(is_technician())
         row.addWidget(refresh)
+        self.ask_btn = QPushButton("Ask the AI"); self.ask_btn.setObjectName("secondary")
+        self.ask_btn.setToolTip("Sends the photo of the selected car to the AI and shows what it reads. "
+                                "Set up under Settings → Integrations. The plate and the barrier never change by it.")
+        self.ask_btn.clicked.connect(self.ask_ai); self.ask_btn.setVisible(api.can("cameras.connect")); self.ask_btn.setEnabled(False)
+        row.addWidget(self.ask_btn)
         row.addWidget(pack)
         row.addStretch()
         root.addLayout(row)
@@ -545,8 +567,27 @@ class PlateEnginePage(QWidget):
         run_task(self, fetch, lambda pair: self._show(*pair), buttons=getattr(self, "refresh_btn", None), busy_text="Loading…",
                  on_error=lambda message, _e: self.status.setText(f"Detections could not be loaded. {message}"))
 
+    def _ai_button(self):
+        self.ask_btn.setEnabled(0 <= self.table.currentRow() < len(self._rows))
+
+    def ask_ai(self):
+        index = self.table.currentRow()
+        if not 0 <= index < len(self._rows):
+            return
+        capture = self._rows[index]["id"]
+        self.status.setText("Asking the AI…")
+        def done(result):
+            self.status.setText("AI second opinion: " + ai_opinion((result or {}).get("review") or result))
+            for r, row in enumerate(self._rows):
+                if row.get("id") == capture:
+                    row["ai_review"] = (result or {}).get("review") or result
+                    self.table.setItem(r, 5, QTableWidgetItem(ai_opinion(row["ai_review"])))
+        run_task(self, lambda: api.post(f"/ai/review/{capture}", {}, timeout=60), done, buttons=self.ask_btn, busy_text="Asking…",
+                 on_error=lambda message, _e: self.status.setText(message))
+
     def _show(self, rows, data):
         rows = rows or []
+        self._rows = rows
         self.table.setRowCount(len(rows))
         for r, row in enumerate(rows):
             conf = row.get("confidence")
@@ -559,6 +600,7 @@ class PlateEnginePage(QWidget):
                 row.get("camera_id") if row.get("camera_id") is not None else "—",
                 row.get("lane_direction") or "—",
                 pct or "—",
+                ai_opinion(row.get("ai_review")),
             ]
             for c, val in enumerate(vals):
                 self.table.setItem(r, c, QTableWidgetItem(str(val)))
@@ -610,7 +652,8 @@ class SettingsPage(QWidget):
 
     def __init__(self, window):
         super().__init__(); self.window=window; l=QVBoxLayout(self)
-        title=QLabel("Settings"); title.setStyleSheet("font-size:24px;font-weight:700"); l.addWidget(title)
+        head=QHBoxLayout(); title=QLabel("Settings"); title.setStyleSheet("font-size:24px;font-weight:700"); head.addWidget(title)
+        head.addStretch(1); self.help_all=all_help_button(self); head.addWidget(self.help_all); l.addLayout(head)
         self.tabs=QTabWidget(); l.addWidget(self.tabs, 1)
         manage=api.can("settings.manage")
         self._build_general(window, manage)
@@ -627,7 +670,10 @@ class SettingsPage(QWidget):
             self._build_recognition()
             self._build_payments()
             self._build_alerts()
+            self.integrations=ControlCenter("integrations"); self.tabs.addTab(self.integrations, "Integrations")
+            self.kiosk_site=KioskSitePage(); self.tabs.addTab(self._scroll(self.kiosk_site), "Kiosks")
             self._build_admin_tools()
+            self.advanced=ControlCenter("advanced"); self.tabs.addTab(self.advanced, "Advanced")
             self._build_developer()
 
     # ------------------------------------------------------------ helpers --
@@ -664,6 +710,12 @@ class SettingsPage(QWidget):
         combo.currentTextChanged.connect(self.change)
         window.appearanceChanged.connect(lambda name: self._sync_appearance(combo, name))
         form.addRow("Appearance (this computer)", combo)
+        self.accent=QComboBox(); self.accent.addItems(list(ACCENTS)); self.accent.setCurrentText(getattr(window, "accent", ""))
+        self.accent.setToolTip("The highlight colour of the Cyber appearance")
+        self.accent.setEnabled(window.appearance == CYBER)
+        self.accent.currentTextChanged.connect(lambda name: window.apply_accent(name))
+        window.appearanceChanged.connect(lambda name: self.accent.setEnabled(name == CYBER))
+        form.addRow("Highlight colour (Cyber)", self.accent)
         self.site_name=QLineEdit(); self.site_name.setPlaceholderText("Main car park")
         self.timezone=QLineEdit(); self.timezone.setPlaceholderText("Africa/Dar_es_Salaam")
         self.currency=QLineEdit(); self.currency.setPlaceholderText("TZS"); self.currency.setMaxLength(8)
@@ -677,13 +729,16 @@ class SettingsPage(QWidget):
         self.language.setToolTip("The language drivers see on the pay page and the payment kiosk. "
                                  "Ticket wording is set under Tickets. Computers set to follow the site show their screens in it too "
                                  "(View › Language).")
-        self.date_format=QComboBox(); self.date_format.setEditable(True); self.date_format.addItems(["YYYY-MM-DD","DD/MM/YYYY","MM/DD/YYYY"])
-        self.time_format=QComboBox(); self.time_format.setEditable(True); self.time_format.addItems(["HH:mm:ss","HH:mm","hh:mm a"])
+        from app.domain.site import DATE_FORMATS, TIME_FORMATS
+        self.date_format=QComboBox(); self.time_format=QComboBox()
+        for box, formats in ((self.date_format, DATE_FORMATS), (self.time_format, TIME_FORMATS)):
+            for code in formats:
+                box.addItem(code, code)
         self.plate_validation=QComboBox()
         for code, name in (("NONE", "Any plate"), ("TZ", "Tanzania"), ("KE", "Kenya"), ("ZA", "South Africa"), ("AE", "United Arab Emirates")):
             self.plate_validation.addItem(f"{code} · {name}", code)
         self.public_base_url=QLineEdit(); self.public_base_url.setPlaceholderText("http://smartpark-server:8760")
-        self.support_contacts=QLineEdit(); self.support_contacts.setPlaceholderText("Phone or e-mail shown on receipts")
+        self.support_contacts=QLineEdit(); self.support_contacts.setPlaceholderText("Phone or e-mail shown on the driver's payment page")
         form.addRow("Site name", self.site_name)
         form.addRow("Timezone (IANA)", self.timezone)
         form.addRow("Currency (ISO 4217)", self.currency)
@@ -694,6 +749,7 @@ class SettingsPage(QWidget):
         form.addRow("Plate validation", self.plate_validation)
         form.addRow("Public receipt URL (QR scans)", self.public_base_url)
         form.addRow("Support contact", self.support_contacts)
+        add_help(form, SETTINGS_HELP["site"])
         v.addLayout(form)
         self.site_save=QPushButton("Save site settings"); self.site_save.clicked.connect(self.save_site)
         self.site_reload=QPushButton("Reload"); self.site_reload.setObjectName("secondary"); self.site_reload.clicked.connect(self.load_site)
@@ -713,7 +769,6 @@ class SettingsPage(QWidget):
     def _build_parking(self):
         page=QWidget(); v=QVBoxLayout(page)
         v.addWidget(self._note("Parking rules. Live lanes and simulation share these."))
-        self.receipt=QCheckBox("Receipt must be taken before the entry barrier opens")
         self.policy=QComboBox()
         for value, label in (("REQUIRE_TAKEN_BEFORE_OPEN", "Print, wait until the driver takes it, then open"),
                              ("PRINT_AND_OPEN", "Print and open at once"),
@@ -729,20 +784,20 @@ class SettingsPage(QWidget):
         self.passage.setToolTip("How long a lane waits for the car to pass the open barrier before it gives up.")
         self.stranded=QSpinBox(); self.stranded.setRange(0, 1440); self.stranded.setSuffix(" min")
         self.stranded.setToolTip("An entry that never completed is cleared after this many minutes (0 = never).")
-        self.prompt=QLineEdit()
+        self.prompt=QLineEdit(); self.prompt.setMaxLength(120); self.prompt.setPlaceholderText("PAY {amount} {currency}")
         self.printer=QComboBox(); self.printer.setEditable(False)
         pf=QFormLayout()
         pf.addRow("Entry receipt", self.policy)
-        pf.addRow("", self.receipt)
         pf.addRow("", self.pay)
         pf.addRow("", self.kiosk_cash)
         pf.addRow("Time to leave after paying", self.grace)
         pf.addRow("Wait for car to pass barrier", self.passage)
         pf.addRow("Clear unfinished entries after", self.stranded)
-        pf.addRow("Pay prompt on receipt", self.prompt)
-        pf.addRow("Thermal receipt printer", self.printer)
+        pf.addRow("Text on the exit display", self.prompt)
+        pf.addRow("Ticket and receipt printer", self.printer)
+        add_help(pf, SETTINGS_HELP["parking"])
         v.addLayout(pf)
-        v.addWidget(self._note("Thermal receipt printer (58 mm / 80 mm USB roll): plug it in, pick it here, Save. A detected car prints a ticket, then the gate opens."))
+        self.park_fixed=self._note(""); self.park_fixed.hide(); v.addWidget(self.park_fixed)
         row=QHBoxLayout()
         self.park_save=QPushButton("Save parking rules"); self.park_save.clicked.connect(self.save_parking)
         self.park_test=QPushButton("Print test ticket"); self.park_test.setObjectName("secondary"); self.park_test.clicked.connect(self.test_printer)
@@ -781,6 +836,7 @@ class SettingsPage(QWidget):
         form.addRow("Help phone", self.ticket_help)
         for box in (self.ticket_show_rate, self.ticket_show_gate, self.ticket_show_reference, self.ticket_show_exit):
             form.addRow("", box)
+        add_help(form, SETTINGS_HELP["tickets"])
         v.addLayout(form)
         row=QHBoxLayout()
         self.ticket_save=QPushButton("Save ticket settings"); self.ticket_save.clicked.connect(self.save_tickets)
@@ -948,6 +1004,7 @@ class SettingsPage(QWidget):
         form.addRow("ClickPesa address", self.cp_url)
         form.addRow("", self.cp_live)
         form.addRow("", self.cp_confirm)
+        add_help(form, SETTINGS_HELP["payments"])
         v.addLayout(form)
         row=QHBoxLayout()
         self.pay_save=QPushButton("Save mobile money"); self.pay_save.clicked.connect(self.save_payments)
@@ -966,14 +1023,18 @@ class SettingsPage(QWidget):
     # -------------------------------------------------------------- alerts --
     def _build_alerts(self):
         page=QWidget(); v=QVBoxLayout(page)
-        v.addWidget(self._note("Who is told when a barrier is opened by hand, a free exit happens, or a gate command fails."))
+        v.addWidget(self._note("Who is told when a barrier is opened by hand, a free exit happens, or a gate command fails. "
+                               "The SMS, e-mail and webhook connections are under Integrations."))
         self.al_enabled=QCheckBox("Send alerts")
         self.al_zero=QCheckBox("Also alert on free (zero-fee) exits")
         self.al_failed=QCheckBox("Also alert when a gate command fails")
-        v.addWidget(self.al_enabled); v.addWidget(self.al_zero); v.addWidget(self.al_failed)
-        v.addWidget(QLabel("Recipients, one per line: channel, address, name   (channel = sms, email or webhook)"))
+        for box in (self.al_enabled, self.al_zero, self.al_failed):
+            v.addWidget(with_help(box, box.text(), SETTINGS_HELP["alerts"]))
         self.al_recipients=QPlainTextEdit(); self.al_recipients.setPlaceholderText("sms, +255700000000, Supervisor\nemail, manager@example.com, Manager")
-        self.al_recipients.setMaximumHeight(140); v.addWidget(self.al_recipients)
+        self.al_recipients.setMaximumHeight(140); self.al_recipients.setAccessibleName("Recipients")
+        v.addWidget(with_help(QLabel("Recipients, one per line: channel, address, name   (channel = sms, email or webhook)"),
+                              "Recipients", SETTINGS_HELP["alerts"]))
+        v.addWidget(self.al_recipients)
         row=QHBoxLayout()
         self.al_save=QPushButton("Save alerts"); self.al_save.clicked.connect(self.save_alerts)
         self.al_test=QPushButton("Send test to first recipient"); self.al_test.setObjectName("secondary"); self.al_test.clicked.connect(self.test_alert)
@@ -1025,6 +1086,7 @@ class SettingsPage(QWidget):
         form.addRow("Photo on the driver's receipt page", self.rec_photo)
         form.addRow("", self.rec_region)
         form.addRow("", self.rec_motion)
+        add_help(form, SETTINGS_HELP["recognition"])
         v.addLayout(form)
         self.rec_limit.toggled.connect(lambda on: [w.setEnabled(on) for w in (self.rec_confident, self.rec_quiet, self.rec_max)])
         v.addWidget(self._note("A loop going high, or the camera reporting a different plate, always starts a new car, "
@@ -1054,7 +1116,7 @@ class SettingsPage(QWidget):
         )
         self.dev_boxes={}
         for key, label in labels:
-            box=QCheckBox(label); self.dev_boxes[key]=box; v.addWidget(box)
+            box=QCheckBox(label); self.dev_boxes[key]=box; v.addWidget(with_help(box, label, SETTINGS_HELP["developer"]))
         row=QHBoxLayout()
         self.dev_save=QPushButton("Save developer controls"); self.dev_save.clicked.connect(self.save_developer)
         row.addWidget(self.dev_save); row.addStretch(); v.addLayout(row)
@@ -1096,6 +1158,8 @@ class SettingsPage(QWidget):
                 self.load_tickets()
             if hasattr(self, "rec_save"):
                 self.load_recognition()
+            if hasattr(self, "integrations"):
+                self.integrations.load(); self.advanced.load(); self.kiosk_site.load()
             if hasattr(self, "dev_save"):
                 self.load_developer()
                 self.dev_data.refresh()
@@ -1135,6 +1199,9 @@ class SettingsPage(QWidget):
         self.site_status.setText(
             f"Server clock (UTC): {clock.get('server_time_utc', '—')} · "
             f"Site clock ({clock.get('timezone', data.get('timezone') or 'UTC')}): {clock.get('site_time', '—')}"
+            + (f"\nCheck the currency: parking is charged in {data['tariff_currency']}, but this page says {data.get('currency')}. "
+               "Type the right one and save; the tariff follows."
+               if data.get("tariff_currency") and data["tariff_currency"] != data.get("currency") else "")
         )
     def save_site(self):
         from app.config import settings as _settings
@@ -1182,7 +1249,6 @@ class SettingsPage(QWidget):
                  on_error=lambda message, _e: self.park_status.setText(message))
     def _show_parking(self, data, status):
         data=data or {}; status=status or {}
-        self.receipt.setChecked(bool(data.get("receipt_required_before_open")))
         SettingsPage._set_combo(self.policy, data.get("receipt_policy") or "PRINT_AND_OPEN")
         self.pay.setChecked(bool(data.get("exit_requires_payment")))
         self.kiosk_cash.setChecked(bool(data.get("kiosk_cash_enabled", True)))
@@ -1190,10 +1256,17 @@ class SettingsPage(QWidget):
         self.passage.setValue(int(data.get("passage_timeout_seconds") or 0))
         self.stranded.setValue(int(data.get("stranded_entry_minutes") or 0))
         self.prompt.setText(str(data.get("pay_prompt") or ""))
+        fixed=data.get("fixed") or []
+        self.policy.setEnabled("receipt_policy" not in fixed); self.pay.setEnabled("exit_requires_payment" not in fixed)
+        self.park_fixed.setVisible(bool(fixed))
+        self.park_fixed.setText("Grey rules are always on at an installed site, so that nobody drives in without a ticket or out without paying. "
+                                "Staff can still open a barrier by hand and give the reason.")
         self.printer.clear()
         self.printer.addItem("File only (no paper)", "")
-        chosen=str(data.get("printer_name") or status.get("printer_name") or "")
-        found=False
+        self.printer.addItem("Network printer (address under Integrations)", NETWORK_PRINTER)
+        network=str(data.get("printer_adapter") or "").lower() in ("escpos", "network")
+        chosen=NETWORK_PRINTER if network else str(data.get("printer_name") or status.get("printer_name") or "")
+        found=network
         for row in status.get("printers") or []:
             name=str(row.get("name") or "")
             if not name: continue
@@ -1210,9 +1283,7 @@ class SettingsPage(QWidget):
         self.printer.setCurrentIndex(idx if idx>=0 else 0)
         self.park_status.setText("")
     def _parking_payload(self):
-        name=self.printer.currentData() or ""
         return {
-            "receipt_required_before_open": self.receipt.isChecked(),
             "receipt_policy": self.policy.currentData() or self.policy.currentText(),
             "exit_requires_payment": self.pay.isChecked(),
             "kiosk_cash_enabled": self.kiosk_cash.isChecked(),
@@ -1220,25 +1291,26 @@ class SettingsPage(QWidget):
             "passage_timeout_seconds": self.passage.value(),
             "stranded_entry_minutes": self.stranded.value(),
             "pay_prompt": self.prompt.text().strip(),
-            "printer_adapter": "system" if name else "simulated",
-            "printer_name": name,
+            **self._printer_choice(),
         }
+    def _printer_choice(self):
+        name=self.printer.currentData() or ""
+        if name == NETWORK_PRINTER:
+            return {"printer_adapter": "escpos", "printer_name": ""}
+        return {"printer_adapter": "system" if name else "simulated", "printer_name": name}
     def save_parking(self):
         payload=self._parking_payload()
         self.park_status.setText("Saving…")
         def done(_saved):
-            self.park_status.setText("Saved. Entry prints a thermal ticket on that printer, then the gate opens."
-                                     if payload["printer_name"] else "Saved. Receipts are stored as files until you pick a printer.")
+            self.park_status.setText("Saved." if payload["printer_adapter"] != "simulated"
+                                     else "Saved. No paper comes out until you pick a printer.")
             show_status(self, "Parking rules saved.")
         run_task(self, lambda: api.patch("/settings/parking", payload), done, buttons=self.park_save, busy_text="Saving…",
                  on_error=lambda message, _e: self.park_status.setText(message))
     def test_printer(self):
-        payload=self._parking_payload()
-        self.park_status.setText("Saving and printing a test ticket…")
-        def send():
-            api.patch("/settings/parking", payload)
-            return api.post("/printers/test", {}, timeout=20)
-        run_task(self, send, lambda result: self.park_status.setText(str((result or {}).get("message") or "Test ticket sent.")),
+        payload=self._printer_choice()
+        self.park_status.setText("Printing a test ticket. Nothing is saved…")
+        run_task(self, lambda: api.post("/printers/test", payload, timeout=20), lambda result: self.park_status.setText(str((result or {}).get("message") or "Test ticket sent.")),
                  buttons=self.park_test, busy_text="Printing…", on_error=lambda message, _e: self.park_status.setText(message))
 
     # ------------------------------------------------------------ payments --
@@ -1390,7 +1462,7 @@ class SettingsPage(QWidget):
         first=recipients[0]
         self.al_status.setText(f"Sending a test to {first['to']}…")
         run_task(self, lambda: api.post("/settings/alerts/test", {"channel": first["channel"], "to": first["to"]}, timeout=30),
-                 lambda result: self.al_status.setText(str((result or {}).get("message") or (result or {}).get("status") or "Test sent.")),
+                 lambda result: self.al_status.setText(provider_test_text(result)),
                  buttons=self.al_test, busy_text="Sending…", on_error=lambda message, _e: self.al_status.setText(message))
 
     # ----------------------------------------------------------- developer --

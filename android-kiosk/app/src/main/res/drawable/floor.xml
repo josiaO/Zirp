@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A floor in perspective; only the Cyber backdrop uses it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp" android:height="100dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:strokeColor="#4022D3EE" android:strokeWidth="0.15" android:pathData="M24.80,66.56L-160,100M27.20,66.56L-140,100M29.60,66.56L-120,100M32.00,66.56L-100,100M34.40,66.56L-80,100M36.80,66.56L-60,100M39.20,66.56L-40,100M41.60,66.56L-20,100M44.00,66.56L0,100M46.40,66.56L20,100M48.80,66.56L40,100M51.20,66.56L60,100M53.60,66.56L80,100M56.00,66.56L100,100M58.40,66.56L120,100M60.80,66.56L140,100M63.20,66.56L160,100M65.60,66.56L180,100M68.00,66.56L200,100M70.40,66.56L220,100M72.80,66.56L240,100M75.20,66.56L260,100M0,66.56H100M0,69.60H100M0,73.78H100M0,79.48H100M0,87.84H100M0,98.10H100" />
+</vector>

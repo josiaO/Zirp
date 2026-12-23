@@ -246,7 +246,9 @@ document.addEventListener("keydown", (e) => {
   }
 });
 const refreshDetections = document.getElementById("refresh-detections");
-if (refreshDetections) refreshDetections.addEventListener("click", loadDetections);
+// Looked up on click: loadDetections is in a file loaded after this one, and
+// naming it here stopped everything below (sidebar button, setup wizard).
+if (refreshDetections) refreshDetections.addEventListener("click", () => loadDetections());
 const detectFilter = document.getElementById("detect-filter");
 if (detectFilter) detectFilter.addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); loadDetections(); }

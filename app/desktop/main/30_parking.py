@@ -1021,7 +1021,7 @@ class Fees(QWidget):
         note=QLabel("Day and night rates for this site. Times and amounts are normal fields — save them here.")
         note.setWordWrap(True); l.addWidget(note)
         form=QFormLayout()
-        self.currency=QLineEdit()
+        self.currency=QLabel("")                   # chosen under Site; one currency for the whole site
         self.day_start=QTimeEdit(); self.day_start.setDisplayFormat("HH:mm")
         self.day_end=QTimeEdit(); self.day_end.setDisplayFormat("HH:mm")
         self.free_day=QSpinBox(); self.free_night=QSpinBox()
@@ -1039,6 +1039,7 @@ class Fees(QWidget):
         form.addRow("Fee per day block", self.day_fee); form.addRow("Fee per night block", self.night_fee)
         form.addRow("Day maximum", self.day_max); form.addRow("Night maximum", self.night_max)
         form.addRow("Fee per full day", self.daily)
+        add_help(form, SETTINGS_HELP["tariff"])
         l.addLayout(form)
         actions=QHBoxLayout()
         save=QPushButton("Save tariff"); save.clicked.connect(self.save)
@@ -1068,7 +1069,7 @@ class Fees(QWidget):
     def _show_tariff(self, data):
         data=data or {}
         editor=(data or {}).get("editor") or {}
-        self.currency.setText(editor.get("currency") or data.get("currency") or "")
+        self.currency.setText(f"{editor.get('currency') or data.get('currency') or ''}  (changed under Site)")
         self._set_time(self.day_start, editor.get("day_start"))
         self._set_time(self.day_end, editor.get("day_end"))
         self.free_day.setValue(int(float(editor.get("free_day_minutes") or 0)))
@@ -1081,10 +1082,9 @@ class Fees(QWidget):
         self.night_max.setValue(int(editor.get("night_max") or 0))
         self.daily.setValue(int(editor.get("daily_wrap_fee") or 0))
         name=data.get("name") or "Tariff"
-        self.out.setText(f"{name} · {self.currency.text()}. Day rate {self.day_fee.value()} per {self.day_block.value()} min.")
+        self.out.setText(f"{name} · {editor.get('currency') or data.get('currency') or ''}. Day rate {self.day_fee.value()} per {self.day_block.value()} min.")
     def save(self):
         payload={
-            "currency": self.currency.text().strip(),
             "day_start": self.day_start.time().toString("HH:mm"),
             "day_end": self.day_end.time().toString("HH:mm"),
             "free_day_minutes": self.free_day.value(),

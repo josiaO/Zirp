@@ -7,6 +7,8 @@ idempotency and gate state transitions are not duplicated in API callbacks.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from sqlalchemy.orm import Session
 
 from app.application.entry_lane import EntryLaneController, policy_from_parking_settings
@@ -74,7 +76,9 @@ async def handle_live_entry(
     capture: VehicleCapture,
     gate: Gate | None,
     source: str = "camera",
+    event_id: str = "",
 ) -> dict:
+    """``event_id``: a repeat read of the same capture is a new lane event."""
     cfg = parking_settings(db)
     adapter_name = str(cfg.get("printer_adapter") or settings.printer_adapter or "simulated").strip().lower()
     policy = policy_from_parking_settings(cfg)
@@ -83,9 +87,12 @@ async def handle_live_entry(
         str(cfg.get("printer_name") or settings.printer_name or ""),
     )
     controller = EntryLaneController(printer=printer)
+    event = event_from_capture(camera, capture, source=source)
+    if event_id:
+        event = replace(event, event_id=event_id)
     return await controller.submit(
         db,
-        event_from_capture(camera, capture, source=source),
+        event,
         gate=gate,
         camera=camera,
         policy=policy,
@@ -104,8 +111,14 @@ async def handle_live_exit(
     capture: VehicleCapture,
     gate: Gate | None,
     source: str = "camera",
+    event_id: str = "",
 ) -> dict:
-    """Route a persisted real-camera exit capture into ExitLaneController."""
+    """Route a persisted real-camera exit capture into ExitLaneController.
+
+    ``event_id``: a repeat read of the same capture is a new exit attempt. The
+    exit answers one event once, so a car denied for payment and then paid
+    would stay denied if its next read reused the first event.
+    """
     from app.application.exit_lane import ExitLaneController
 
     cfg = parking_settings(db)
@@ -114,7 +127,7 @@ async def handle_live_exit(
     return await controller.submit_plate(
         db,
         plate=str(capture.plate or ""),
-        event_id=str(capture.event_id or f"capture-{capture.id}"),
+        event_id=event_id or str(capture.event_id or f"capture-{capture.id}"),
         site_id=int(camera.site_id or DEFAULT_SITE_ID),
         gate=gate,
         camera=camera,

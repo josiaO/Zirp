@@ -1,7 +1,7 @@
 """Aspect-preserving video canvas, independent of streams and recognition."""
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QLabel, QSizePolicy
 
 
@@ -15,6 +15,9 @@ class VideoCanvas(QLabel):
         super().__init__(text, parent)
         self._frame = QPixmap()
         self.fill_view = False
+        # A still whose shape varies (a plate): frame the picture itself, so it
+        # always fills its box instead of sitting between dark bars.
+        self.hug = False
         self.corner_widget = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
@@ -86,6 +89,12 @@ class VideoCanvas(QLabel):
             super().paintEvent(event)
             return
         painter = QPainter(self)
+        if self.hug:
+            picture = self.image_rect()
+            painter.drawPixmap(picture, self._frame)
+            painter.setPen(QPen(self.palette().highlight().color(), 2))
+            painter.drawRect(picture.adjusted(1, 1, -1, -1))
+            return
         painter.fillRect(self.rect(), QColor("#090e16"))
         painter.drawPixmap(self.image_rect(), self._frame)
 

@@ -14,9 +14,7 @@ import hmac
 import json
 import logging
 import re
-import smtplib
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from typing import Any, Callable
 
 from sqlalchemy import or_, select, update
@@ -150,9 +148,9 @@ def _site_local(value: datetime | None, db: Session | None) -> str:
     if value is None:
         return ""
     try:
-        from app.services.site_policy import as_site_local, site_policy
+        from app.services.site_policy import format_when, site_policy
 
-        return as_site_local(value, site_policy(db) if db is not None else None).strftime("%d %b %H:%M")
+        return format_when(value, site_policy(db) if db is not None else None)
     except Exception:
         return _aware(value).strftime("%d %b %H:%M UTC")
 
@@ -288,9 +286,53 @@ def _photo_bytes(event: ManualOpenEvent) -> bytes:
     return _read_media(event.photo_ref) if event.photo_ref else b""
 
 
+def custom_sms_body(template: str, to: str, text: str, sender: str) -> Any:
+    """The JSON a custom SMS provider receives. Raises ValueError when it is not JSON.
+
+    Filled in after parsing, so quotes or line breaks in a message can never
+    change the structure of the request.
+    """
+    try:
+        shape = json.loads(template)
+    except ValueError as exc:
+        raise ValueError("Custom SMS message must be valid JSON") from exc
+    if "{message}" not in template or "{to}" not in template:
+        raise ValueError("Custom SMS message must contain {to} and {message}")
+
+    def fill(value: Any) -> Any:
+        if isinstance(value, str):
+            words = {"{to}": to, "{message}": text, "{sender}": sender}
+            return re.sub(r"\{(?:to|message|sender)\}", lambda match: words[match.group(0)], value)
+        if isinstance(value, list):
+            return [fill(item) for item in value]
+        if isinstance(value, dict):
+            return {key: fill(item) for key, item in value.items()}
+        return value
+
+    return fill(shape)
+
+
+def _send_custom_sms(to: str, text: str) -> str:
+    import httpx
+
+    url = (settings.alerts_sms_custom_url or "").strip()
+    if not url:
+        raise AlertSendError("SMS provider not configured (Settings, Integrations, SMS)")
+    headers = {"Accept": "application/json"}
+    if (settings.alerts_sms_custom_token or "").strip():
+        headers["Authorization"] = settings.alerts_sms_custom_token.strip()
+    body = custom_sms_body(settings.alerts_sms_custom_body, to, text, settings.alerts_africastalking_sender_id or "")
+    response = httpx.post(url, json=body, headers=headers, timeout=float(settings.alerts_http_timeout_seconds or 8.0))
+    if response.status_code >= 300:             # a redirect did not deliver anything either
+        raise AlertSendError(f"SMS HTTP {response.status_code}: {response.text[:200]}")
+    return f"accepted ({response.status_code})"
+
+
 def send_sms(to: str, text: str) -> str:
     import httpx
 
+    if str(settings.alerts_sms_provider or "").lower() == "custom":
+        return _send_custom_sms(to, text)
     username = (settings.alerts_africastalking_username or "").strip()
     api_key = (settings.alerts_africastalking_api_key or "").strip()
     if not username or not api_key:
@@ -318,28 +360,13 @@ def send_sms(to: str, text: str) -> str:
     return str(first.get("messageId") or "sent")
 
 
-def send_email(to: str, subject: str, text: str, photo: bytes = b"") -> str:
-    host = (settings.alerts_smtp_host or "").strip()
-    sender = (settings.alerts_smtp_from or settings.alerts_smtp_username or "").strip()
-    if not host or not sender:
-        raise AlertSendError("E-mail not configured (SMARTPARK_ALERTS_SMTP_HOST/_FROM)")
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = sender
-    message["To"] = to
-    message.set_content(text)
-    if photo:
-        message.add_attachment(photo, maintype="image", subtype="jpeg", filename="manual-open.jpg")
-    timeout = float(settings.alerts_http_timeout_seconds or 8.0) * 2
-    port = int(settings.alerts_smtp_port or 587)
-    smtp_cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
-    with smtp_cls(host, port, timeout=timeout) as client:
-        if smtp_cls is smtplib.SMTP and settings.alerts_smtp_starttls:
-            client.starttls()
-        if settings.alerts_smtp_username:
-            client.login(settings.alerts_smtp_username, settings.alerts_smtp_password or "")
-        client.send_message(message)
-    return "sent"
+def send_email(to: str, subject: str, text: str, photo: bytes = b"", *, reference: str = "") -> str:
+    from app.services.email_sender import EmailError, send
+
+    try:
+        return send(to, subject, text, photo, reference=reference)
+    except EmailError as exc:
+        raise AlertSendError(str(exc)) from exc
 
 
 def send_webhook(url: str, payload: dict[str, Any]) -> str:
@@ -361,7 +388,8 @@ def send_one(db: Session, delivery: AlertDelivery, event: ManualOpenEvent) -> st
     if delivery.channel == "sms":
         return send_sms(delivery.recipient, text["short"])
     if delivery.channel == "email":
-        return send_email(delivery.recipient, text["subject"], text["long"], _photo_bytes(event))
+        return send_email(delivery.recipient, text["subject"], text["long"], _photo_bytes(event),
+                          reference=f"alert-{delivery.id}")
     if delivery.channel == "webhook":
         from app.services.manual_open import event_dict
 
@@ -527,6 +555,15 @@ async def delivery_loop() -> None:
             raise
         except Exception as exc:
             log.warning("NOTIFY delivery pass failed: %s", exc)
+        try:
+            # Uncertain cars read on other Zirp PCs, when AI second opinions are on.
+            from app.services import ai_review
+
+            await ai_review.review_missed_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("AI review pass failed: %s", exc)
         await asyncio.sleep(max(1.0, float(settings.alerts_poll_seconds or 5.0)))
 
 
@@ -543,13 +580,16 @@ def send_test(channel: str, to: str) -> dict[str, Any]:
             ref = send_webhook(rec["to"], {"type": "zirp.test", "text": text})
         return {"ok": True, "channel": rec["channel"], "result": ref}
     except Exception as exc:
-        return {"ok": False, "channel": rec["channel"], "error": f"{type(exc).__name__}: {exc}"[:300]}
+        return {"ok": False, "channel": rec["channel"], "error": (str(exc) if isinstance(exc, AlertSendError) else f"{type(exc).__name__}: {exc}")[:400]}
 
 
 def provider_status() -> dict[str, bool]:
+    from app.services.email_sender import missing as email_missing
+
     return {
-        "sms": bool(settings.alerts_africastalking_username and settings.alerts_africastalking_api_key),
-        "email": bool(settings.alerts_smtp_host and (settings.alerts_smtp_from or settings.alerts_smtp_username)),
+        "sms": bool(settings.alerts_sms_custom_url) if str(settings.alerts_sms_provider or "").lower() == "custom"
+        else bool(settings.alerts_africastalking_username and settings.alerts_africastalking_api_key),
+        "email": not email_missing(),
         "webhook": True,
         "webhook_signed": bool(settings.alerts_webhook_secret),
     }

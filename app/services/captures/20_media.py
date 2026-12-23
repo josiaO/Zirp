@@ -107,6 +107,38 @@ def _crop_from_bbox(jpeg: bytes, box: dict | None, *, pad_ratio: float = PLATE_C
     except Exception:
         return b""
 
+def plate_picture(jpeg: bytes, box: dict | None) -> bytes:
+    """The plate filling the picture, upright, for screens and evidence.
+
+    Never used for reading (the reader keeps its wide margin). Empty when the
+    box is not a believable plate box; callers then use the older crop.
+    """
+    if not jpeg or jpeg[:2] != b"\xff\xd8" or not box:
+        return b""
+    try:
+        import cv2
+        import numpy as np
+        from app.services.plate_crop import fill_with_plate
+
+        frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            return b""
+        height, width = frame.shape[:2]
+        xyxy = _box_on_image(box, width, height)
+        if xyxy is None:
+            return b""
+        box_w, box_h = xyxy[2] - xyxy[0], xyxy[3] - xyxy[1]
+        if box_w >= width * 0.55 or box_h >= height * 0.45 or not 0.8 <= box_w / float(box_h) <= 10:
+            return b""
+        picture = fill_with_plate(frame, xyxy)
+        if picture is None or picture.shape[0] < 8 or picture.shape[1] < 8:
+            return b""
+        ok, encoded = cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        return encoded.tobytes() if ok else b""
+    except Exception:
+        log.debug("plate picture failed", exc_info=True)
+        return b""
+
 def detection_zone_jpeg(
     jpeg: bytes,
     *,
@@ -158,6 +190,9 @@ def _enhance_crop_jpeg(crop: bytes) -> bytes:
 
 def _plate_jpeg(jpeg: bytes, crop: bytes, box: dict | None, capture: dict | None) -> bytes:
     capture = capture or {}
+    picture = plate_picture(jpeg, box)
+    if picture:
+        return _enhance_crop_jpeg(picture) or picture
     # The SDK vehicle-picture buffer is often smaller/softer than the
     # panorama. When the native usLpBox exists, recrop the panorama first so
     # night evidence and OCR use the highest-resolution pixels available.

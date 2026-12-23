@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (
 )
 
 from .presentation import prepare_page
-from .theme import APPEARANCES, apply_appearance
+from .cyber import ACCENTS, Backdrop, apply_depth
+from .theme import APPEARANCES, apply_appearance, saved_appearance
 
 
 PAGE_DESCRIPTIONS = {
@@ -35,9 +36,7 @@ class DesktopShell(QMainWindow):
     def __init__(self, settings=None):
         super().__init__()
         self.display_settings = settings if settings is not None else QSettings("SmartPark", "OperatorDesktop")
-        self.appearance = self.display_settings.value("appearance", "Light")
-        if self.appearance not in APPEARANCES:
-            self.appearance = "Light"
+        self.appearance, self.accent = saved_appearance(self.display_settings)
         try:
             self.text_size = max(10, min(18, int(self.display_settings.value("textSize", 10))))
         except (TypeError, ValueError):
@@ -90,7 +89,7 @@ class DesktopShell(QMainWindow):
         self.navigation_result.setWordWrap(True)
         self.navigation_result.hide()
         self.page_search.textChanged.connect(self._filter_navigation)
-        workspace = QWidget()
+        workspace = Backdrop()
         workspace.setObjectName("workspace")
         content = QVBoxLayout(workspace)
         content.setContentsMargins(0, 0, 0, 0)
@@ -256,12 +255,21 @@ class DesktopShell(QMainWindow):
         if name not in APPEARANCES:
             return
         self.appearance = name
-        apply_appearance(QApplication.instance(), name)
+        apply_appearance(QApplication.instance(), name, self.accent)
         self._set_text_size(self.text_size)
+        apply_depth(self)
         self.display_settings.setValue("appearance", name)
         if name in self._appearance_actions:
             self._appearance_actions[name].setChecked(True)
         self.appearanceChanged.emit(name)
+
+    def apply_accent(self, accent):
+        """The Cyber theme's highlight colour (this computer)."""
+        if accent not in ACCENTS:
+            return
+        self.accent = accent
+        self.display_settings.setValue("cyberAccent", accent)
+        self.apply_theme(self.appearance)
 
     def _set_text_size(self, size):
         self.text_size = max(10, min(18, int(size)))

@@ -74,6 +74,7 @@ export default function ReceiptView({ initial, siteName, supportPhone }: { initi
   const [lang, setLang] = useState<Lang>("en");
   const t = STRINGS[lang];
   const [receipt, setReceipt] = useState<Receipt>(initial);
+  const support = receipt.support_contact || supportPhone;
   const [flow, setFlow] = useState<Flow>(() => {
     const f = flowFromIntent(initial);
     return f === "failed" || f === "expired" ? "idle" : f;      // an old failure is not shown on reopen
@@ -261,8 +262,8 @@ export default function ReceiptView({ initial, siteName, supportPhone }: { initi
 
       <footer className="px-4 pb-2 text-center text-[9px] leading-tight text-[#8a94a6]">
         {t.footer}
-        {supportPhone && (
-          <> · {t.help} <a href={`tel:${supportPhone}`} className="font-semibold text-brand-500">{supportPhone}</a></>
+        {support && (
+          <> · {t.help} <a href={support.includes("@") ? `mailto:${support}` : `tel:${support.replace(/[^+\d]/g, "")}`} className="font-semibold text-brand-500">{support}</a></>
         )}
       </footer>
     </div>
@@ -289,7 +290,7 @@ function TicketCard({ t, receipt, paid, noFee }: { t: Strings; receipt: Receipt;
           </div>
           <div className="mt-1.5 space-y-0.5 text-[11px] text-ink">
             {receipt.entry_gate && <div className="truncate">⌖ {receipt.entry_gate}</div>}
-            <div>◷ {when(receipt.entry_time)}</div>
+            <div>◷ {receipt.entry_time_label || when(receipt.entry_time)}</div>
           </div>
         </div>
         <div className="w-[38%] shrink-0">

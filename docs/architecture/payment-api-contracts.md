@@ -242,8 +242,20 @@ Stored as a `PaymentIntent` with `status="RECOVERY_REQUIRED"`. Returns
 
 Updates `last_seen_at`, `last_heartbeat_at`, `app_version` and `health`
 (flat values only, 30 keys). Returns
-`{"ok": true, "disabled": false, "server_time": "...", "attended": true, "update": null}`.
-`update` is **planned** (APK distribution).
+`{"ok": true, "disabled": false, "server_time": "...", "attended": true, "update": null, "site_version": "9f2c4b7a1d3e5f60"}`.
+`update` is **planned** (APK distribution). `site_version` changes when
+Settings → Kiosks changes: the kiosk then reads `/kiosk/v1/site`. The kiosk
+sends the version it has as `site_version` in its own heartbeat.
+
+### `GET /kiosk/v1/site`
+
+What the PC sets for every kiosk: its voice recordings, alert sounds and
+shared options. An option that is `null` is left to the kiosk's own setup.
+
+`{"version": "9f2c4b7a1d3e5f60", "options": {"look": "cyber", "volume": 80, "welcome_text": null}, "files": [{"name": "sw/paid.mp3", "sha256": "…", "size": 48211, "url": "/kiosk/v1/site/media/sw/paid"}]}`
+
+The kiosk checks each file's SHA-256 before using it and removes files that
+are no longer listed. A recording made on the kiosk itself wins.
 
 ### `POST /kiosk/v1/help`
 

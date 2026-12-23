@@ -665,6 +665,10 @@ def test_render_operator_workspaces(application, fixture_ui, tmp_path):
         ("Sessions", "Light", (1024, 768)),
         ("Reports", "Dark", (1280, 900)),
         ("Settings", "High contrast", (1024, 768)),
+        ("Dashboard", "Cyber", (1280, 800)),
+        ("Live Gates", "Cyber", (1280, 900)),
+        ("Sessions", "Cyber", (1280, 900)),
+        ("Settings", "Cyber", (1280, 900)),
     ):
         window.apply_theme(appearance)
         window.resize(*size)

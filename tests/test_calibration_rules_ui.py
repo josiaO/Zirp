@@ -71,9 +71,9 @@ def test_calibration_settings_open_in_their_own_minimizable_window(monkeypatch):
         from PySide6.QtWidgets import QScrollArea
         scroll = window.findChild(QScrollArea)
         assert not scroll.widget().isAncestorOf(window.save_btn)
-        # Short rule names, the full explanation on pointing.
+        # Short rule names, the full explanation under the "?".
         assert window.rule_checks["zone_before"].text() == "Not in the zone yet"
-        assert "start line" in window.rule_checks["zone_before"].toolTip()
+        assert "start line" in window.rule_checks["zone_before"].parentWidget().toggle.words.text()
     finally:
         window._dirty = False
         window.close()

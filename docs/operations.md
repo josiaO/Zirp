@@ -75,16 +75,59 @@ without a restart:
 
 | Tab | What's there |
 |---|---|
-| Site | Name, currency, timezone, plate validation (also the recognition country), public address |
-| Parking rules | Receipts, exit payment, grace times, printer |
+| Site | Name, currency (tariffs use it too), timezone, date and time format, plate validation (also the recognition country), public address, support contact |
+| Parking rules | Exit grace times, kiosk cash, text on the exit display, printer. On an installed site "take the ticket first" and "pay before exit" are always on and shown in grey |
 | Recognition | Who triggers the camera pictures, the two-reads-per-car limit, the photo on the driver's receipt page, searching only inside the camera's own recognition area (off by default), looking for plates only when the picture moves (on by default; saves CPU) |
 | Camera calibration | Each camera's zone, lines and minimum confidence |
 | Mobile money | ClickPesa keys and switching on real money |
 | Alerts | Who is told about manual openings and failed gate commands |
+| Kiosks | For every Android kiosk: upload voice recordings and alert sounds, choose the look, volume, texts and what drivers may do |
+| Integrations | SMS, e-mail and webhook connections, AI second opinion, network printer, public access and kiosks |
+| Advanced | Plate reading, repeats, photo retention, video, cameras, gates and loops, logs, database link. These are used after a restart unless the screen says otherwise |
 
-Values saved on screen are kept in the site database and override `zirp.env`.
+Every setting has a **?** beside it that folds out an explanation; **Show all
+help** opens them all.
 
-The rest (database connection, ports, low-level tuning) live in
+Each setting is in one place only. The search box in Integrations and Advanced
+says where the others are. Values saved on screen are kept in the site
+database and override `zirp.env`. Keys, passwords and values needed before the
+database opens are kept in this server's `zirp.env` instead; with more than one
+Zirp PC, set those in that PC's own file.
+
+### Setting up e-mail
+
+Settings > Integrations > E-mail. Save, then press **Send a test e-mail**.
+
+- **Resend (recommended).** Create an account at resend.com, verify your
+  domain under Domains, create an API key with "Sending access", then fill in
+  the key and a From address on that domain. Before the domain is verified,
+  `onboarding@resend.dev` works for mail to your own Resend address only.
+- **Your own mail server.** Fill in the server, port 587 with STARTTLS (or
+  465), the user name and the password. Gmail and Outlook need an app password.
+  The server's certificate is checked before the password is sent. A server on
+  your own network without a real certificate needs "Check the server's
+  certificate" switched off.
+
+A site that already used a mail server keeps using it after an update. If its
+certificate isn't valid, e-mail now stops with a message that says so.
+
+Who receives the messages is under Settings > Alerts.
+
+### Setting up the AI second opinion
+
+Settings > Integrations > AI second opinion. Create a key at
+aistudio.google.com/apikey, save it and press **Test the AI**. The test sends a
+drawn plate, never a real car. Real cars are only sent after "Allow real photos
+to be sent" is switched on. The answer is shown on the Detections page and in
+Live Gates; it never changes a plate, a fee or a barrier. The Site Server also
+asks about cars read on other Zirp PCs, so the key is needed there only.
+
+If a saved value ever stops a service from starting, set
+`SMARTPARK_IGNORE_SAVED_SETTINGS=1` as a Windows system environment variable
+and restart the services: Zirp then ignores the values saved under Integrations
+and Advanced until you remove it.
+
+What the setup wizard decides (role, database address, ports) stays in
 `C:\ProgramData\SmartParkEdge\config\zirp.env`, where `zirp.env` also gives
 the starting value for the on-screen settings. Each setting starts with
 `SMARTPARK_`. Editing the file needs an administrator. After a change, restart

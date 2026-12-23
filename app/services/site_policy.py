@@ -9,7 +9,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.domain.site import DEFAULT_SITE_POLICY, PLATE_NORMALIZATION_POLICIES, PLATE_VALIDATION_POLICIES, SUPPORTED_LANGUAGES
+from app.domain.site import (
+    DATE_FORMATS, DEFAULT_SITE_POLICY, PLATE_NORMALIZATION_POLICIES, PLATE_VALIDATION_POLICIES, SUPPORTED_LANGUAGES, TIME_FORMATS,
+)
 from app.models import Site, SiteSetting
 
 
@@ -66,6 +68,8 @@ def site_policy(db: Session | None = None) -> dict[str, Any]:
         for key, value in row.value.items():
             if key in DEFAULT_SITE_POLICY and value not in (None, ""):
                 merged[key] = value
+        if not row.value.get("formats_chosen"):
+            merged.update({key: DEFAULT_SITE_POLICY[key] for key in ("date_format", "time_format")})
     lang = str(merged.get("language") or "en").split("-", 1)[0].lower()
     merged["language"] = lang if lang in SUPPORTED_LANGUAGES else "en"
     merged["currency"] = str(merged.get("currency") or "USD").upper()[:8]
@@ -107,6 +111,12 @@ def save_site_policy(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     if "public_base_url" in payload:
         payload = {**payload, "public_base_url": validate_public_base_url(payload.get("public_base_url"))}
     current = site_policy(db)
+    currency_before = current["currency"]
+    for name, allowed in (("date_format", DATE_FORMATS), ("time_format", TIME_FORMATS)):
+        if payload.get(name) is not None:
+            if payload[name] not in allowed:
+                raise ValueError(f"Choose one of these for the {name.replace('_', ' ')}: {', '.join(allowed)}")
+            current["formats_chosen"] = True
     for key in DEFAULT_SITE_POLICY:
         if key in payload and payload[key] not in (None,):
             current[key] = payload[key]
@@ -127,6 +137,11 @@ def save_site_policy(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         if env_base:
             current["public_base_url"] = env_base
     current["currency"] = str(current.get("currency") or "USD").upper()[:8]
+    if current["currency"] != currency_before:
+        # One currency for the whole site: the tariff follows it.
+        from app.services.fee_engine import set_currency
+
+        set_currency(db, current["currency"])
     row = db.get(SiteSetting, "site")
     if row is None:
         db.add(SiteSetting(key="site", value=current))
@@ -182,6 +197,25 @@ def as_site_utc(when: datetime, policy: dict[str, Any] | None = None) -> datetim
     if when.tzinfo is None:
         when = when.replace(tzinfo=site_zoneinfo(policy))
     return when.astimezone(timezone.utc)
+
+
+# What Settings -> Site offers, as strftime codes. Month names are spelled here
+# because the operating system's language would change them.
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def format_when(when: datetime, policy: dict[str, Any] | None = None, *, zone: bool = False, local: bool = False) -> str:
+    """A moment in site time, written the way Settings -> Site says.
+
+    ``local``: *when* already is site time. ``zone`` adds its short name (EAT).
+    """
+    cfg = policy or DEFAULT_SITE_POLICY
+    if not local:
+        when = as_site_local(when, cfg)
+    pattern = " ".join((DATE_FORMATS.get(str(cfg.get("date_format")), DATE_FORMATS["DD MMM YYYY"]),
+                        TIME_FORMATS.get(str(cfg.get("time_format")), TIME_FORMATS["HH:mm"])))
+    pattern = pattern.replace("{mon}", _MONTHS[when.month - 1]).replace("{ampm}", "AM" if when.hour < 12 else "PM")
+    return when.strftime(pattern + (" %Z" if zone else ""))
 
 
 def format_money(amount, policy: dict[str, Any] | None = None) -> str:

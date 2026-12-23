@@ -30,7 +30,8 @@ def _engine(*, delay: float, fail: bool):
             raise sqlite3.OperationalError("could not connect to server: Connection refused")
         return sqlite3.connect(":memory:", check_same_thread=False)
 
-    return create_engine("sqlite://", creator=creator, poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=1)
+    # Longer than the probe's own 1 s limit, so it is always the probe that gives up first.
+    return create_engine("sqlite://", creator=creator, poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=2.5)
 
 
 def _use(engine):

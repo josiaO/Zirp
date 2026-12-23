@@ -610,7 +610,7 @@ async def _snapshot_for_camera_unlocked(
             "source": session.source or "gateway",
         }
     row = get_state(camera_id)
-    ttl = float(getattr(settings, "snapshot_cache_seconds", 0.4) or 0.4)
+    ttl = float(getattr(settings, "snapshot_cache_seconds", 0.4))
     if row.jpeg[:2] == JPEG_SOI and (time.monotonic() - row.captured_at) < ttl:
         return {
             "ok": True,

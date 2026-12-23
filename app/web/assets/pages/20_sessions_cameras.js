@@ -244,6 +244,11 @@ document.getElementById("site-save").addEventListener("click", async () => {
     error.textContent = err.message;
   }
 });
+function chosenPrinter() {
+  const name = document.getElementById("park-printer").value;
+  if (name === NETWORK_PRINTER) return { printer_adapter: "escpos", printer_name: "" };
+  return { printer_adapter: name ? "system" : "simulated", printer_name: name };
+}
 document.getElementById("park-save").addEventListener("click", async () => {
   const error = document.getElementById("sim-error");
   error.textContent = "";
@@ -252,14 +257,12 @@ document.getElementById("park-save").addEventListener("click", async () => {
       method: "PATCH",
       body: JSON.stringify({
         receipt_policy: document.getElementById("park-policy").value,
-        receipt_required_before_open: document.getElementById("park-receipt").checked,
         exit_requires_payment: document.getElementById("park-pay").checked,
         pay_prompt: document.getElementById("park-prompt").value.trim(),
-        printer_adapter: document.getElementById("park-printer").value ? "system" : "simulated",
-        printer_name: document.getElementById("park-printer").value || "",
+        ...chosenPrinter(),
       }),
     });
-    error.textContent = "Parking rules saved. Entry prints, then the gate opens.";
+    error.textContent = "Parking rules saved.";
   } catch (err) {
     error.textContent = err.message;
   }
@@ -268,18 +271,7 @@ document.getElementById("park-test").addEventListener("click", async () => {
   const error = document.getElementById("sim-error");
   error.textContent = "";
   try {
-    await api("/settings/parking", {
-      method: "PATCH",
-      body: JSON.stringify({
-        receipt_policy: document.getElementById("park-policy").value,
-        receipt_required_before_open: document.getElementById("park-receipt").checked,
-        exit_requires_payment: document.getElementById("park-pay").checked,
-        pay_prompt: document.getElementById("park-prompt").value.trim(),
-        printer_adapter: document.getElementById("park-printer").value ? "system" : "simulated",
-        printer_name: document.getElementById("park-printer").value || "",
-      }),
-    });
-    const result = await api("/printers/test", { method: "POST", body: "{}" });
+    const result = await api("/printers/test", { method: "POST", body: JSON.stringify(chosenPrinter()) });
     error.textContent = result.message || "Test page sent.";
   } catch (err) {
     error.textContent = err.message;

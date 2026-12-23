@@ -205,6 +205,9 @@ class Settings(BaseSettings):
     # while it remains over the trigger line. Keep those callbacks in one visit
     # instead of turning each image ID into another persisted capture.
     native_repeat_window_seconds: float = 8.0
+    # The same plate read again at the same camera this soon after it was last
+    # seen is the same car: no second record. 0 switches this off.
+    capture_repeat_gap_seconds: float = 30.0
     recognition_worker_stall_seconds: float = 5.0
     live_plate_fresh_seconds: float = 4.0
     # Direct/MJPEG preview is independent from recognition_sample_fps.
@@ -320,7 +323,7 @@ class Settings(BaseSettings):
     # Optional cloud AI review (Codex §9). Off by default; never a gate authority.
     ai_enabled: bool = False
     ai_provider: str = "gemini"
-    ai_model: str = "gemini-2.5-flash-lite"
+    ai_model: str = "gemini-3.5-flash-lite"
     ai_timeout_seconds: float = 4.0
     ai_max_concurrency: int = 2
     ai_daily_request_cap: int = 200
@@ -375,12 +378,23 @@ class Settings(BaseSettings):
     alerts_max_attempts: int = 8
     alerts_photo_link_hours: int = 24
     alerts_http_timeout_seconds: float = 8.0
+    # E-mail: "resend", "smtp", or "" = a mail server if one is set, else Resend.
+    alerts_email_provider: str = ""
+    alerts_resend_api_key: str = ""
+    alerts_email_from_name: str = ""
     alerts_smtp_host: str = ""
     alerts_smtp_port: int = 587
     alerts_smtp_username: str = ""
     alerts_smtp_password: str = ""
     alerts_smtp_from: str = ""
     alerts_smtp_starttls: bool = True
+    alerts_smtp_verify_certificate: bool = True
+    # Text messages: Africa's Talking, or any provider with an HTTP API.
+    # {to}, {message} and {sender} are filled into the JSON body.
+    alerts_sms_provider: str = "africastalking"
+    alerts_sms_custom_url: str = ""
+    alerts_sms_custom_token: str = ""         # the whole Authorization header
+    alerts_sms_custom_body: str = '{"to": "{to}", "message": "{message}", "from": "{sender}"}'
     alerts_africastalking_username: str = ""
     alerts_africastalking_api_key: str = ""
     alerts_africastalking_sender_id: str = ""

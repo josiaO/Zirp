@@ -230,6 +230,49 @@ def _recent_native_duplicate(
     )
     return latest
 
+def _same_car_still_here(db: Session, camera: Camera, capture: dict | None, native: dict,
+                         *, force: bool) -> VehicleCapture | None:
+    """The record this read belongs to when the same car is simply read again.
+
+    ``_recent_native_duplicate`` only covers reads labelled as the camera's
+    own. Reads confirmed by Zirp's reader were stored again every few seconds
+    while the car waited (3.6% of the records measured on a live site).
+
+    A read is a repeat when the camera's latest record has exactly the same
+    plate and the car was last seen within ``capture_repeat_gap_seconds``. The
+    time runs from the last sighting, so a long wait is still one record, up
+    to ``REPEAT_MAX_SECONDS``. A record still held for review is never reused:
+    a better read must be able to release the car.
+
+    The caller is told through ``capture["repeat_of_capture"]`` and still runs
+    the lane decision: a waiting car's next read is what retries a barrier or
+    lets a car out after it has paid.
+    """
+    from app.services.visit_reads import row_is_held
+
+    gap = float(getattr(settings, "capture_repeat_gap_seconds", 0) or 0)
+    source = str((capture or {}).get("source") or native.get("source") or "").lower()
+    if force or gap <= 0 or capture is None or source.startswith("simulat"):
+        return None
+    plate = normalize_plate(native.get("plate") or capture.get("plate") or "")
+    if not plate:
+        return None
+    latest = latest_for_camera(db, camera.id)
+    created = as_utc(latest.created_at) if latest is not None else None
+    if created is None or normalize_plate(latest.plate or "") != plate or row_is_held(latest):
+        return None
+    now = time.monotonic()
+    age = (utcnow() - created).total_seconds()
+    seen_id, seen_at = _LAST_SIGHTING.get(int(camera.id), (0, 0.0))
+    since_seen = now - seen_at if seen_id == int(latest.id) else age
+    if age < 0 or age > REPEAT_MAX_SECONDS or since_seen > gap:
+        return None
+    _LAST_SIGHTING[int(camera.id)] = (int(latest.id), now)
+    capture["repeat_of_capture"] = int(latest.id)
+    log.info("camera_id=%s same car read again: capture %s kept (%.0f s old)", camera.id, latest.id, age)
+    return latest
+
+
 def _read_plate(capture: dict | None, native: dict) -> str:
     return str(native.get("plate") or (capture or {}).get("plate") or "").strip().upper()
 
@@ -497,6 +540,9 @@ def persist_event(
                     db.commit()
                     db.refresh(latest)
                 return latest
+    repeat = _same_car_still_here(db, camera, capture, native, force=force)
+    if repeat is not None:
+        return repeat
     recent_duplicate = _recent_native_duplicate(db, camera, capture, native, force=force)
     if recent_duplicate is not None:
         return recent_duplicate

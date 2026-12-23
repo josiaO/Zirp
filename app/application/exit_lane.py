@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from app.services.decision_loop import runs_on_decision_loop
 
+import asyncio
 import logging
 
 from datetime import datetime, timezone
@@ -50,6 +51,7 @@ from app.services.parking_sessions import (
 from app.domain.tariff_engine import quote_stay
 
 log = logging.getLogger("smartpark")
+_display_tasks: set[asyncio.Task] = set()
 
 
 GateOpener = Callable[..., Awaitable[Any]]
@@ -77,6 +79,32 @@ class ExitLaneController:
 
     def __init__(self, *, opener: GateOpener | None = None) -> None:
         self.opener = opener
+
+    @staticmethod
+    def _show_amount(db: Session, row: ParkingSession, cameras: list[Camera], financial: dict[str, Any]) -> None:
+        """Settings -> Parking rules: the text on the exit display. Sent in the
+        background; a missing or broken display never holds the lane."""
+        from app.config import settings
+        from app.services.simulation import parking_settings
+
+        targets = [str(camera.display_ip or "").strip() for camera in cameras]
+        targets = [ip for ip in targets if ip]
+        if not targets or not settings.gate_physical_control_enabled:
+            return                        # another system runs this lane's hardware
+        try:
+            left = max(0.0, float(financial.get("due") or 0) - float(financial.get("paid") or 0))
+            text = str(parking_settings(db).get("pay_prompt") or "").format(amount=f"{left:.0f}", currency=row.currency or "")
+        except Exception:
+            log.warning("exit display text could not be made", exc_info=True)
+            return
+        if not text.strip():
+            return
+        from app.services.led_udp import send_led_text
+
+        for ip in targets:
+            task = asyncio.get_running_loop().create_task(send_led_text(ip, text[:16]))
+            _display_tasks.add(task)
+            task.add_done_callback(_display_tasks.discard)
 
     def _fresh_financial_state(
         self,
@@ -418,6 +446,7 @@ class ExitLaneController:
                 parker_kind=row.parker_kind or "CASUAL", barrier_opened=False,
                 extra={"source": source, **financial},
             )
+            self._show_amount(db, row, _cameras(gate, camera), financial)
             return {
                 "ok": True,
                 "action": "EXIT",

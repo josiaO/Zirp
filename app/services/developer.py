@@ -7,12 +7,15 @@ or a printer while a developer is testing a lane.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.models import SiteSetting
 
+
+log = logging.getLogger("smartpark")
 
 DEFAULT_DEVELOPER_SETTINGS: dict[str, Any] = {
     "developer_mode": False,
@@ -61,6 +64,18 @@ def _enabled(db: Session | None, key: str) -> bool:
     # explicitly enabled.  This keeps a stale database row from changing a
     # production lane after an upgrade.
     return bool(cfg.get(key, True)) if bool(cfg.get("developer_mode")) else True
+
+
+def apply_log_level(db: Session | None) -> None:
+    """Detailed logging on or off in this process. Repeated every few seconds by
+    each service, so it also survives a restart and reaches the workers."""
+    from app.config import settings
+
+    cfg = developer_settings(db)
+    detailed = bool(cfg["developer_mode"] and cfg["logging_enabled"])
+    level = logging.DEBUG if detailed else getattr(logging, str(settings.log_level or "INFO").upper(), logging.INFO)
+    if log.level != level:
+        log.setLevel(level)
 
 
 def gate_opening_enabled(db: Session | None) -> bool:

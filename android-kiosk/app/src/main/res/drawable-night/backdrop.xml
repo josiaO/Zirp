@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape><solid android:color="@color/page" /></shape></item>
+    <item><shape><gradient android:type="radial" android:centerY="0.62" android:gradientRadius="70%p" android:startColor="#3322D3EE" android:endColor="#0022D3EE" /></shape></item>
+    <item android:drawable="@drawable/floor" />
+</layer-list>

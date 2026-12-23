@@ -102,6 +102,7 @@ def build_live_pane(self, slot_title):
     crop_layout.addWidget(crop_caption)
     self.crop = VideoCanvas("Waiting for plate")
     self.crop.setObjectName("video")
+    self.crop.hug = True
     self.crop.setAccessibleName(f"{slot_title} last plate crop")
     self.crop.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     self.crop.setAlignment(Qt.AlignmentFlag.AlignCenter)

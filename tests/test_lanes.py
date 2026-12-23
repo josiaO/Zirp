@@ -252,7 +252,7 @@ class LaneViewTests(unittest.TestCase):
             )
             second = persist_event(
                 db, camera, jpeg=JPEG, crop=CROP,
-                capture={"image_id": 202, "plate": "T123ABC", "score": .9,
+                capture={"image_id": 202, "plate": "T124ABD", "score": .9,
                          "source": "fastalpr", "bbox": {"x1": 11, "y1": 20, "x2": 101, "y2": 50}},
             )
             self.assertNotEqual(first.id, second.id)

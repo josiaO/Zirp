@@ -221,6 +221,11 @@ def ensure_car1_tariff(db: Session, *, site_id: int = DEFAULT_SITE_ID) -> Tariff
     row = db.scalar(select(Tariff).where(Tariff.site_id == site_id, Tariff.name == "Car1"))
     payload = default_tariff_payload()
     if row is None:
+        from app.models import SiteSetting
+
+        saved = db.get(SiteSetting, "site")            # a currency chosen before the first tariff existed
+        if saved is not None and isinstance(saved.value, dict) and saved.value.get("currency"):
+            payload["currency"] = payload["rules"]["currency"] = str(saved.value["currency"])
         row = Tariff(site_id=site_id, **payload)
         db.add(row)
         db.commit()
@@ -281,6 +286,13 @@ def _clock(value: str, fallback: str) -> str:
         raise ValueError("Enter a time like 05:05")
     second = int(parts[2]) if len(parts) > 2 else 0
     return f"{hour:02d}:{minute:02d}:{second:02d}"
+
+
+def set_currency(db: Session, currency: str) -> None:
+    """Settings -> Site changed the currency: every tariff uses it. Caller commits."""
+    for row in db.scalars(select(Tariff)).all():
+        row.currency = currency
+        row.rules = {**(row.rules if isinstance(row.rules, dict) else {}), "currency": currency}
 
 
 def apply_tariff_editor(db: Session, updates: dict[str, Any]) -> Tariff:

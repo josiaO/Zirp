@@ -30,7 +30,12 @@ from app.desktop.api import api, stream_http_error, friendly_error, ApiError, Si
 
 from app.desktop.desk import ReportsPage, clock_summary, health_sentences, link_banner, manual_open_banner
 
-from app.desktop.theme import APPEARANCES, apply_appearance
+from app.desktop.kiosk_site import KioskSitePage
+from app.desktop.control_center import ControlCenter, provider_test_text
+from app.desktop.fold_help import add_help, all_help_button, with_help
+from app.desktop.settings_help import HELP as SETTINGS_HELP
+from app.desktop.cyber import ACCENTS, NAME as CYBER
+from app.desktop.theme import APPEARANCES, apply_appearance, state_colour
 
 from app.desktop.presentation import configure_table, label_for, page_viewport, prepare_page
 

@@ -511,13 +511,19 @@ async def reprint_session_receipt(
 
 @app.get("/settings/parking")
 def get_parking_settings(db: Session = Depends(get_db), _: User = Depends(require("simulation.run"))):
-    return parking_settings(db)
+    from app.services.simulation import fixed_parking_rules
+    fixed = fixed_parking_rules()
+    return {**parking_settings(db), **fixed, "fixed": sorted(fixed)}
 
 
 @app.patch("/settings/parking")
 def patch_parking_settings(payload: ParkingSettingsUpdate, db: Session = Depends(get_db), user: User = Depends(require("simulation.run"))):
     data = {k: v for k, v in payload.model_dump().items() if v is not None}
-    saved = save_parking_settings(db, data)
+    try:
+        saved = save_parking_settings(db, data)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from exc
     write_audit(db, user, "settings.parking", "site", "parking", str(saved))
     db.commit()
     return saved
@@ -526,7 +532,8 @@ def patch_parking_settings(payload: ParkingSettingsUpdate, db: Session = Depends
 @app.get("/settings/site")
 def get_site_policy(db: Session = Depends(get_db), _: User = Depends(require_any("dashboard.view", "fees.view", "simulation.run"))):
     from app.services.site_policy import site_policy
-    return site_policy(db)
+    tariff = db.scalar(select(Tariff).order_by(Tariff.active.desc(), Tariff.id))
+    return {**site_policy(db), "tariff_currency": (tariff.currency or "") if tariff else ""}
 
 
 @app.get("/settings/clock")
@@ -650,10 +657,9 @@ def patch_developer_settings(
 ):
     from app.services.developer import save_developer_settings
     saved = save_developer_settings(db, payload.model_dump(exclude_unset=True))
-    # Apply the diagnostic verbosity immediately for the running Site Service;
-    # the persisted setting is also visible to worker processes on restart.
-    base_level = getattr(logging, str(getattr(settings, "log_level", "INFO") or "INFO").upper(), logging.INFO)
-    log.setLevel(logging.DEBUG if saved.get("developer_mode") and saved.get("logging_enabled") else base_level)
+    # Here at once; the other Zirp services follow within seconds (runtime_settings).
+    from app.services.developer import apply_log_level
+    apply_log_level(db)
     write_audit(db, user, "settings.developer", "site", "developer", str(saved))
     return saved
 

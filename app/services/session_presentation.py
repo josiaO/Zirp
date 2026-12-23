@@ -17,7 +17,7 @@ from app.models import Gate, ParkingSession
 from app.services.access import lookup_entitlement
 from app.services.kiosk_lookup import image_fields, stay_for
 from app.services.simulation import quote_session
-from app.services.site_policy import as_site_local, site_policy
+from app.services.site_policy import as_site_local, format_when, site_policy
 
 
 def _payment_status(row: ParkingSession, *, paid: bool, remaining: float) -> str:
@@ -143,6 +143,9 @@ def session_presentation(db: Session, row: ParkingSession, *, audience: str = "d
         "entry_gate": _entry_gate_name(db, row),
         "entry_time": as_site_local(row.entry_time, site_policy(db)).isoformat() if row.entry_time else None,
         "exit_time": as_site_local(row.exit_time, site_policy(db)).isoformat() if row.exit_time else None,
+        # Written the way Settings -> Site says; the driver pages show it as it is.
+        "entry_time_label": format_when(row.entry_time, site_policy(db)) if row.entry_time else "",
+        "support_contact": " ".join(str(site_policy(db).get("support_contacts") or "").split()),
         "currency": row.currency or "TZS",
         "amount_due": due,
         "amount_paid": paid_amount,

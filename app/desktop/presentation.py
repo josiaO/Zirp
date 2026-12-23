@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (
     QLabel, QLineEdit, QScrollArea, QSizePolicy, QTableWidget, QWidget,
 )
 
+from .cyber import apply_depth
+
 
 def configure_table(table: QTableWidget):
     table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -38,6 +40,7 @@ def label_for(text: str, field: QWidget) -> QLabel:
 def prepare_page(page: QWidget, title: str):
     """Add semantics and scalable typography without changing page callbacks."""
     page.setAccessibleName(title)
+    apply_depth(page)
     layout = QWidget.layout(page)
     if layout:
         compact = bool(page.property("videoWorkspace"))
@@ -113,6 +116,8 @@ def page_viewport(page: QWidget, title: str) -> QScrollArea:
     viewport.setFrameShape(QScrollArea.Shape.NoFrame)
     viewport.setWidget(page)
     if page.__class__.__name__ == "Cameras":
+        # Opaque: the backdrop is not repainted behind every video frame.
+        viewport.setProperty("liveVideo", True)
         viewport.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
     viewport.setFocusPolicy(Qt.FocusPolicy.NoFocus)

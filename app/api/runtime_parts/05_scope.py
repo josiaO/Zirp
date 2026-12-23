@@ -243,6 +243,12 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
     if row is None:
         return capture_dict(previous) if previous else None
     latest = row or previous
+    # The same car read again: no second record, but the lane still decides
+    # (a waiting car's next read retries a barrier, or lets it out once paid).
+    repeat_read = bool(row is not None and capture.get("repeat_of_capture"))
+    if repeat_read and (capture.get("needs_review") or capture.get("pending_confirmation")):
+        # A weaker read must not put an accepted car back on hold.
+        return capture_dict(row)
     if row is not None:
         from app.services.recognition_runtime import runtime
         lane = runtime.lane(int(camera.id))
@@ -294,7 +300,7 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
         # Do not route the same persisted exit visit through the controller on
         # every repeated native callback. A new visit/capture is sufficient to
         # trigger exit handling; repeated reads stay display-only.
-        and (new_capture or registered_auto or needs_session)
+        and (new_capture or repeat_read or registered_auto or needs_session)
     )
     if should_handle:
         from app.services.dedup import camera_events
@@ -302,6 +308,8 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
         dedupe_id = image_id or int(row.id or 0)
         if camera_events.seen(camera_id=camera.id, plate=row.plate, image_id=dedupe_id):
             return capture_dict(latest) if latest else None
+        from uuid import uuid4
+        attempt = {"event_id": f"repeat-{uuid4().hex}"} if repeat_read else {}
         try:
             source_name = str((capture or {}).get("source") or "camera")
             # Printing/payment/gate control may await hardware or a provider.
@@ -326,7 +334,7 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
             if side == "ENTRY":
                 from app.application.live_parking import handle_live_entry
                 result = await handle_live_entry(
-                    db, camera=camera, capture=row, gate=gate, source=source_name,
+                    db, camera=camera, capture=row, gate=gate, source=source_name, **attempt,
                 )
                 from app.services.recognition_runtime import runtime
                 if result.get("created_session"):
@@ -334,7 +342,7 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
             else:
                 from app.application.live_parking import handle_live_exit
                 result = await handle_live_exit(
-                    db, camera=camera, capture=row, gate=gate, source=source_name,
+                    db, camera=camera, capture=row, gate=gate, source=source_name, **attempt,
                 )
             log.info(
                 "plate event decision camera_id=%s side=%s plate=%s capture_id=%s "
