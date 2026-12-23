@@ -269,7 +269,8 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
     if row is not None and row.id != previous_id:
         # Optional cloud second opinion: background task, never on the gate path.
         from app.services import ai_review
-        ai_review.schedule_capture_review(capture_dict(row), crop=crop, jpeg=jpeg, db=db)
+        if await run_db(ai_review.enabled, db):     # its answer is then in memory for the call below
+            ai_review.schedule_capture_review(capture_dict(row), crop=crop, jpeg=jpeg, db=db)
     side = (camera.lane_direction or "ENTRY").upper()
     inputs = await asyncio.to_thread(_decision_inputs, db, camera, row, side)
     if inputs is None:
@@ -314,7 +315,7 @@ async def _persist_capture_event(db: Session, camera: Camera, capture: dict | No
             source_name = str((capture or {}).get("source") or "camera")
             # Printing/payment/gate control may await hardware or a provider.
             # Commit the capture checkpoint before entering that external path.
-            release_connection(db)
+            await run_db(release_connection, db)
             try:
                 # Splits "plate read -> parking controller" into the capture
                 # save and the lookups after it (tools/critical_path_report.py).

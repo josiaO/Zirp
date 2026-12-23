@@ -195,26 +195,12 @@ def test_zirpctl_locks_secrets_on_service_roles_and_unlocks_elsewhere():
 
 # --- H3: synchronous database work on the event loop ------------------------------------------
 
-# Async functions still allowed to open a Session on the main event loop. Each
-# one handles a car that is there now: it saves the capture and its evidence
-# (recognition side) before the barrier decision, which itself runs on the lane
-# decision loop (app/services/decision_loop.py); ``lifespan`` runs once at start-up.
-# Functions decorated ``@runs_on_decision_loop`` run there and are not counted.
-# Polling and housekeeping loops must read in a worker thread (``run_db`` /
-# ``asyncio.to_thread``). Shrink this list; do not grow it.
-_EVENT_LOOP_SESSION_ALLOWED = {
-    ("app/api/runtime_parts/01_bootstrap.py", "lifespan"),
-    ("app/api/runtime_parts/04_media.py", "_read_presence_now"),
-    ("app/api/runtime_parts/04_media.py", "_run_presence_alpr_background"),
-    ("app/api/runtime_parts/05_background_tasks.py", "_outbox_loop"),
-    ("app/api/runtime_parts/05_background_tasks.py", "_onvif_capture"),
-    ("app/api/runtime_parts/05_background_tasks.py", "_restore_hvx_sessions"),
-    ("app/api/runtime_parts/05_background_tasks.py", "_maybe_local_ipcam_alpr"),
-    ("app/api/runtime_parts/05_recognition_ingest.py", "_read_fallback_frame"),
-    ("app/api/runtime_parts/05_recognition_ingest.py", "_process_native_capture"),
-    ("app/api/runtime_parts/05_recognition_ingest.py", "_drain_camera_events"),
-    ("app/api/runtime_parts/05_recognition_ingest.py", "_maybe_watch_local_alpr"),
-}
+# No async function opens a Session on the main event loop. The camera side
+# uses ``loop_session`` and ``run_db`` (tests/test_loop_database_free.py takes a
+# car through it); the barrier decision runs on the lane decision loop
+# (app/services/decision_loop.py, ``@runs_on_decision_loop``, not counted here).
+# Keep this list empty.
+_EVENT_LOOP_SESSION_ALLOWED: set[tuple[str, str]] = set()
 _SESSION_OPENERS = {"short_session", "SessionLocal"}
 
 

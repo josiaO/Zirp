@@ -123,15 +123,23 @@ async def _stop(camera_id: int) -> None:
         pass
 
 
-async def reconcile(db_factory) -> dict[str, int]:
-    """Start/stop pollers to match the database. Cheap; call every few seconds."""
+def _wanted_cameras(db_factory) -> dict[int, Camera]:
+    from app.services.node_scope import camera_active_on_this_installation
+
     with db_factory() as db:
         rows = list(db.scalars(select(Camera).where(Camera.adapter_id == "onvif")).all())
-        from app.services.node_scope import camera_active_on_this_installation
         wanted = {row.id: row for row in rows if wants_events(row) and camera_active_on_this_installation(row, db=db)}
         # detach values we need after the session closes
         for row in wanted.values():
             db.expunge(row)
+    return wanted
+
+
+async def reconcile(db_factory) -> dict[str, int]:
+    """Start/stop pollers to match the database. Cheap; call every few seconds."""
+    from app.db import run_db
+
+    wanted = await run_db(_wanted_cameras, db_factory)
     started = stopped = 0
     for cid in list(_pollers):
         if cid not in wanted or _pollers[cid][0].done():

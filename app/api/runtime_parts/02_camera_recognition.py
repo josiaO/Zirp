@@ -241,7 +241,7 @@ async def _run_local_alpr(
         native = {}
         plate_crop = b""
     from app.services.node_scope import camera_active_on_this_installation
-    if not force and not camera_active_on_this_installation(camera, db=db):
+    if not force and not await run_db(camera_active_on_this_installation, camera, db=db):
         return None
     if not should_run_local(
         native_plate=str(native.get("plate") or ""),
@@ -269,7 +269,7 @@ async def _run_local_alpr(
     _mark_local_alpr(camera.id)
     # OCR is native/CPU work and may take several seconds. Do not keep the
     # caller's PostgreSQL connection checked out while the inference task runs.
-    release_connection(db)
+    await run_db(release_connection, db)
     if not event_still:
         # Live-video reads use the newest mailbox frame. An event read must
         # keep its own still: a newer live frame may no longer show the car.
@@ -567,6 +567,7 @@ async def _run_local_alpr_locked_inner(
     # or with no region (or one that does not fit the picture), the whole
     # picture is searched; the capture calibration decides which plates are read.
     from app.services import runtime_settings
+    await _lane_settings_ready(int(camera.id))
     native_roi = ""
     if runtime_settings.get("camera_region_search"):
         native_roi = native_plate_region_to_roi(
@@ -684,10 +685,11 @@ async def _run_local_alpr_locked_inner(
     # persist a late result, or update lane state from an abandoned task.
     if abandon is not None and abandon.is_set():
         return {"ok": False, "backend": "fastalpr", "error": "timeout", "detail": "recognition timeout"}
+    await _lane_settings_ready(int(camera.id))       # the read may have outlasted them
     gateway.note_ai_sample(camera.id, infer_ms=(time.perf_counter() - started) * 1000, dropped=False)
     if alpr.get("ok") is False:
         runtime.lane(int(camera.id)).last_error = redact_text(str(alpr.get("detail") or "FastALPR crop recognition failed"))
-    alpr = _correct_site_plate(db, alpr)
+    alpr = await run_db(_correct_site_plate, db, alpr)
     local = local_from_fastalpr(alpr)
     plate = str(local.get("plate") or "")
     accepted = True
@@ -697,7 +699,7 @@ async def _run_local_alpr_locked_inner(
             runtime.lane(int(camera.id)).last_error = "Recognition result expired; retrying a fresh frame."
             return {**(alpr or {}), "persist_skipped": "stale recognition result"}
     if not force and alpr.get("ok") is not False:
-        _count_read(db, camera, local)
+        await run_db(_count_read, db, camera, local)
     if plate:
         runtime.lane(int(camera.id)).visit.observe(presence=True, plate=plate, native_event=bool(native.get("plate")))
     else:
@@ -728,7 +730,7 @@ async def _run_local_alpr_locked_inner(
     from app.services.presence import coil_watch
     allowed, reason = should_persist_vehicle_capture(
         capture, coil_occupied=coil_watch.occupied(camera.id),
-        plate_policy=site_policy(db).get("plate_validation", "NONE"),
+        plate_policy=(await run_db(site_policy, db)).get("plate_validation", "NONE"),
     )
     if not allowed:
         alpr = dict(alpr or {})

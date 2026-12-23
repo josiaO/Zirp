@@ -112,15 +112,34 @@ def _zirp_snapshot_missed(camera_id: int, why: str) -> None:
     task.add_done_callback(_consume_background_task)
 
 
+def _read_lane_settings(camera_id: int) -> None:
+    from app.services import capture_calibration, runtime_settings
+
+    runtime_settings.refresh_if_due()
+    capture_calibration.refresh_if_due(camera_id)
+
+
+async def _lane_settings_ready(camera_id: int) -> None:
+    """Read this camera's calibration and the screen settings in a worker thread when they are due.
+
+    Both are kept in memory for a few seconds and read by code on the event
+    loop; without this the loop itself read them again when they ran out.
+    """
+    from app.services import capture_calibration, runtime_settings
+
+    if runtime_settings.due() or capture_calibration.due(camera_id):
+        await run_db(_read_lane_settings, int(camera_id))
+
+
 async def _read_fallback_frame(camera_id: int, fallback) -> None:
     from app.services import capture_calibration
 
     try:
-        with short_session() as db:
-            camera = db.get(Camera, camera_id)
+        async with loop_session(short_session) as db:
+            camera = await run_db(db.get, Camera, camera_id)
             if camera is None:
                 return
-            release_connection(db)
+            await run_db(release_connection, db)
             capture_calibration.gate_for(camera_id).prepared = (hash(fallback.jpeg), list(fallback.boxes), 1.0)
             # event_still: this frame is the car's evidence, read as it is.
             # It comes straight after the failed snapshot read, so the live
@@ -187,8 +206,8 @@ async def _process_native_capture(
     cannot stop the next callback from being drained.
     """
     try:
-        with short_session() as db:
-            row = db.get(Camera, camera_id)
+        async with loop_session(short_session) as db:
+            row = await run_db(db.get, Camera, camera_id)
             if row is None:
                 return
             from app.services.ocr_policy import NATIVE_ONLY, camera_recognition_mode
@@ -200,8 +219,8 @@ async def _process_native_capture(
             real_native = bool(native_plate) and not is_empty_scene_ocr(
                 native_plate, confidence=float(native.get("confidence") or 0),
             )
-            if presence and real_native and hybrid_fusion.routes_camera(row, db):
-                release_connection(db)
+            if presence and real_native and await run_db(hybrid_fusion.routes_camera, row, db):
+                await run_db(release_connection, db)
                 await hybrid_fusion.offer_native(db, row, native, jpeg=jpeg, crop=crop, capture=capture)
                 return
 
@@ -417,8 +436,8 @@ async def _drain_camera_events(
             batch=processed,
             stale=bool(ingest_age_ms is not None and ingest_age_ms > latency_trace.event_age_limit_ms()),
         )
-        with short_session() as db:
-            row = db.get(Camera, camera_id)
+        async with loop_session(short_session) as db:
+            row = await run_db(db.get, Camera, camera_id)
             if row is None:
                 return processed
             from app.services.ocr_policy import LOCAL_ONLY, camera_recognition_mode
@@ -441,7 +460,7 @@ async def _drain_camera_events(
                 detect_zoom=framing["detect_zoom"],
             )
             from app.services import hybrid_fusion
-            if presence and real_native and hybrid_fusion.routes_camera(row, db):
+            if presence and real_native and await run_db(hybrid_fusion.routes_camera, row, db):
                 # HYBRID with a live Recognition Worker: the native reading is one
                 # candidate; the worker's FastALPR reading arrives via the outbox.
                 # The coordinator persists exactly one fused capture per vehicle.
@@ -455,7 +474,7 @@ async def _drain_camera_events(
                     )
                     task.add_done_callback(_consume_background_task)
                 else:
-                    release_connection(db)
+                    await run_db(release_connection, db)
                     await hybrid_fusion.offer_native(db, row, native, jpeg=jpeg, crop=crop, capture=capture)
                 continue
             if defer_local_alpr:
@@ -711,6 +730,7 @@ async def _video_arrival_ready(camera, jpeg: bytes, *, lead_seconds: float = 0.0
         return False
     from app.services import motion_gate
 
+    await _lane_settings_ready(int(camera.id))
     # A still picture with no plate seen lately has nothing new to find; the
     # detector (~80-90 ms of CPU a frame) runs only when the picture moves.
     config = calibration.for_camera(int(camera.id))
@@ -860,7 +880,7 @@ async def _maybe_watch_local_alpr(camera_id: int, handle: int) -> None:
         if camera is None or not software_ocr_enabled(camera):
             return
         spec = _live_spec(camera, need_detect=True)
-        if mediamtx_detect_active(camera_id):
+        if await run_db(mediamtx_detect_active, camera_id):
             from app.services.mediamtx_detect import ensure_detect_consumer
             ensure_detect_consumer(spec)
         else:
@@ -876,6 +896,7 @@ async def _maybe_watch_local_alpr(camera_id: int, handle: int) -> None:
     from app.services import capture_calibration as calibration
     from app.services import runtime_settings, zirp_trigger
 
+    await _lane_settings_ready(camera_id)
     snapshot_mode = (
         str(runtime_settings.get("capture_trigger") or "zirp") in {"zirp", "both"}
         and handle is not None and not calibration.in_test_mode(camera_id)
@@ -884,12 +905,12 @@ async def _maybe_watch_local_alpr(camera_id: int, handle: int) -> None:
     if not await _video_arrival_ready(camera, jpeg, lead_seconds=lead):
         gateway.note_ai_sample(camera_id, dropped=True)
         return
-    with short_session() as db:
-        camera = db.get(Camera, camera_id)
+    async with loop_session(short_session) as db:
+        camera = await run_db(db.get, Camera, camera_id)
         if camera is None or not software_ocr_enabled(camera):
             return
         from app.services.ocr_policy import LOCAL_ONLY, camera_recognition_mode
-        release_connection(db)
+        await run_db(release_connection, db)
 
         gate = calibration.gate_for(int(camera_id))
         from app.services.recognition_runtime import runtime as _runtime

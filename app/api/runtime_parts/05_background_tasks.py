@@ -82,17 +82,17 @@ async def _outbox_loop():
                 action_age_limit = float(getattr(settings, "outbox_max_action_age_seconds", 20.0) or 20.0)
                 stale_event = event_age > action_age_limit
                 try:
-                    with short_session() as db:
+                    async with loop_session(short_session) as db:
                         if recognized is not None:
                             from app.services.modules import is_enabled
-                            if not is_enabled("recognition.alpr", db):
+                            if not await run_db(is_enabled, "recognition.alpr", db):
                                 sleep_for = max(1.0, sleep_for * 10)
                                 continue
-                            camera = db.get(Camera, int(recognized.get("camera_id") or 0)) if recognized.get("camera_id") else None
+                            camera = await run_db(db.get, Camera, int(recognized.get("camera_id") or 0)) if recognized.get("camera_id") else None
                             if camera is None or not camera.enabled:
                                 box.ack(item["id"], processed_key=event_key)
                                 continue
-                            if event_key and db.scalar(select(VehicleCapture.id).where(VehicleCapture.event_id == event_key)) is not None:
+                            if event_key and await run_db(db.scalar, select(VehicleCapture.id).where(VehicleCapture.event_id == event_key)) is not None:
                                 box.ack(item["id"], processed_key=event_key)
                                 continue
                             jpeg = b""
@@ -103,17 +103,17 @@ async def _outbox_loop():
                                 if len(pieces) == 2:
                                     evidence = media_path(*pieces)
                                     if evidence is not None:
-                                        jpeg = evidence.read_bytes()
+                                        jpeg = await run_db(evidence.read_bytes)
                             crop_ref = str(recognized.get("plate_crop_ref") or "")
                             if crop_ref.startswith("/media/"):
                                 pieces = crop_ref.removeprefix("/media/").split("/")
                                 if len(pieces) == 2:
                                     evidence = media_path(*pieces)
                                     if evidence is not None:
-                                        crop = evidence.read_bytes()
+                                        crop = await run_db(evidence.read_bytes)
                             from app.services import hybrid_fusion
-                            if hybrid_fusion.routes_camera(camera, db):
-                                release_connection(db)
+                            if await run_db(hybrid_fusion.routes_camera, camera, db):
+                                await run_db(release_connection, db)
                                 await hybrid_fusion.offer_local(db, camera, recognized, jpeg=jpeg, crop=crop)
                                 box.ack(item["id"], processed_key=event_key)
                                 continue
@@ -137,14 +137,14 @@ async def _outbox_loop():
                             await _persist_capture_event(db, camera, capture, jpeg, crop)
                             box.ack(item["id"], processed_key=event_key)
                             continue
-                        gate = db.get(Gate, int(payload.get("gate_id") or 0)) if payload.get("gate_id") else None
+                        gate = await run_db(db.get, Gate, int(payload.get("gate_id") or 0)) if payload.get("gate_id") else None
                         from app.services.modules import is_enabled
-                        if not is_enabled("parking.sessions", db):
+                        if not await run_db(is_enabled, "parking.sessions", db):
                             # Keep pending business work for an explicit profile
                             # re-enable rather than processing it while disabled.
                             sleep_for = max(1.0, sleep_for * 10)
                             continue
-                        camera = db.get(Camera, int(payload.get("camera_id") or 0)) if payload.get("camera_id") else None
+                        camera = await run_db(db.get, Camera, int(payload.get("camera_id") or 0)) if payload.get("camera_id") else None
                         if gate is None and camera is None and not payload.get("plate"):
                             box.ack(item["id"])
                             continue
@@ -159,7 +159,7 @@ async def _outbox_loop():
                             box.ack(item["id"])
                             continue
                         if camera is not None and capture_id:
-                            capture_row = db.get(VehicleCapture, capture_id)
+                            capture_row = await run_db(db.get, VehicleCapture, capture_id)
                             if capture_row is None or capture_row.camera_id != camera.id:
                                 box.ack(item["id"])
                                 continue
@@ -227,23 +227,26 @@ async def _fusion_flush_loop():
 
 async def _onvif_capture(camera_id: int, capture: dict, jpeg: bytes) -> None:
     """Profile M plate metadata enters the same path as an HVX native read."""
-    from app.services.dedup import camera_events
+    from app.services.dedup import native_callbacks
     from app.services import hybrid_fusion
 
     plate = str(capture.get("plate") or "")
     image_id = int(capture.get("image_id") or 0)
-    if camera_events.seen(camera_id=camera_id, plate=plate, image_id=image_id):
+    # Not ``camera_events``: _persist_capture_event asks that one before the
+    # barrier decision, and a read marked here already was dropped there (the
+    # car got a photo, but no visit and no barrier).
+    if native_callbacks.seen(camera_id=camera_id, plate=plate, image_id=image_id):
         return
     native = native_from_sdk_capture(capture)
     if not native.get("plate"):
         return
     coil_watch.observe(camera_id, True, source="onvif-metadata")
-    with short_session() as db:
-        row = db.get(Camera, camera_id)
+    async with loop_session(short_session) as db:
+        row = await run_db(db.get, Camera, camera_id)
         if row is None or not row.enabled:
             return
-        if hybrid_fusion.routes_camera(row, db):
-            release_connection(db)
+        if await run_db(hybrid_fusion.routes_camera, row, db):
+            await run_db(release_connection, db)
             await hybrid_fusion.offer_native(db, row, native, jpeg=jpeg, crop=b"", capture=capture)
             return
         await _persist_capture_event(db, row, capture, jpeg, b"")
@@ -381,10 +384,10 @@ async def _restore_hvx_sessions(info: dict) -> None:
             continue
         _hvx_restore_attempts[camera.id] = now
         log.info("Restoring SDK session: camera=%s address=%s previous_handle=%s", camera.id, camera.ip_address, camera.sdk_handle)
-        with short_session() as db:
-            current = db.get(Camera, camera.id)
+        async with loop_session(short_session) as db:
+            current = await run_db(db.get, Camera, camera.id)
             if current is not None and current.enabled and current.sdk_handle is not None:
-                release_connection(db)
+                await run_db(release_connection, db)
                 await apply_sdk_connect(current, db, None, raise_on_host_error=False)
 
 
@@ -481,7 +484,7 @@ async def _maybe_local_ipcam_alpr(camera_id: int) -> None:
     # If the optional sidecar became ready after a direct fallback was started,
     # switch the legacy Site Service reader before consuming its old mailbox.
     from app.infrastructure.media.registry import mediamtx_detect_active
-    if mediamtx_detect_active(camera_id):
+    if await run_db(mediamtx_detect_active, camera_id):
         camera = await run_db(_detached_camera, camera_id)
         if camera is None or not software_ocr_enabled(camera):
             return
@@ -494,7 +497,7 @@ async def _maybe_local_ipcam_alpr(camera_id: int) -> None:
         camera = await run_db(_detached_camera, camera_id)
         if camera is None or not software_ocr_enabled(camera):
             return
-        if mediamtx_detect_active(camera_id):
+        if await run_db(mediamtx_detect_active, camera_id):
             from app.services.mediamtx_detect import ensure_detect_consumer
             ensure_detect_consumer(_live_spec(camera, need_detect=True))
             return
@@ -512,11 +515,11 @@ async def _maybe_local_ipcam_alpr(camera_id: int) -> None:
     if not await _video_arrival_ready(camera, jpeg):
         gateway.note_ai_sample(camera_id, dropped=True)
         return
-    with short_session() as db:
-        camera = db.get(Camera, camera_id)
+    async with loop_session(short_session) as db:
+        camera = await run_db(db.get, Camera, camera_id)
         if camera is None or not software_ocr_enabled(camera):
             return
-        release_connection(db)
+        await run_db(release_connection, db)
         alpr = await _run_local_alpr(db, camera, jpeg, presence=True, force=False)
         if _note_arrival_result(camera.id, alpr):
             _alpr_fp[camera_id] = fp

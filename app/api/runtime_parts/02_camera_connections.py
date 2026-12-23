@@ -477,15 +477,15 @@ async def apply_sdk_connect(camera: Camera, db: Session, user: User, *, raise_on
         camera.last_error = (
             f"No TCP on {camera.ip_address}:{port} — skipped SDK login so other cameras can still connect."
         )
-        _commit_camera(db, camera)
-        write_audit(db, user, "camera.sdk_connect", "camera", str(camera.id), camera.last_error)
+        await run_db(_commit_camera, db, camera)
+        await run_db(write_audit, db, user, "camera.sdk_connect", "camera", str(camera.id), camera.last_error)
         return {
-            **camera_dict(camera),
+            **await run_db(camera_dict, camera),
             "sdk_result": {"connected": False, "skipped": True, "error": camera.last_error},
         }
     camera.status = CameraStatus.SDK_CONNECTING.value
     camera.last_error = ""
-    _commit_camera(db, camera)
+    await run_db(_commit_camera, db, camera)
     try:
         result = await adapter.connect(camera)
         if result.get("connected") and adapter.id == "hvx":
@@ -500,43 +500,43 @@ async def apply_sdk_connect(camera: Camera, db: Session, user: User, *, raise_on
             from app.services.stream_roles import default_capabilities, hvx_profiles
             camera.stream_profiles = hvx_profiles(camera.sdk_handle)
             camera.media_capabilities = default_capabilities(native_alpr=True, sdk=True)
-            _commit_camera(db, camera)
+            await run_db(_commit_camera, db, camera)
             try:
                 from app.services.mediamtx_sources import sync_camera
-                sync_camera(camera, db=db)
+                await run_db(sync_camera, camera, db=db)
             except Exception:
                 pass
         else:
             camera.status = CameraStatus.SDK_FAILED.value
             name = result.get("connect_rc_name") or result.get("connect_rc")
             camera.last_error = result.get("error") or f"SDK return code: {name}"
-        _commit_camera(db, camera)
-        write_audit(
-            db, user, "camera.sdk_connect", "camera", str(camera.id),
+        await run_db(_commit_camera, db, camera)
+        await run_db(
+            write_audit, db, user, "camera.sdk_connect", "camera", str(camera.id),
             str(_connect_audit(result)),
         )
-        return {**camera_dict(camera), "sdk_result": result}
+        return {**await run_db(camera_dict, camera), "sdk_result": result}
     except HTTPException:
         raise
     except Exception as exc:
         try:
-            db.rollback()
+            await run_db(db.rollback)
         except Exception:
             pass
         try:
-            fresh = db.get(Camera, camera.id) if getattr(camera, "id", None) else None
+            fresh = await run_db(db.get, Camera, camera.id) if getattr(camera, "id", None) else None
             target = fresh or camera
             target.status = CameraStatus.SDK_FAILED.value
             target.last_error = str(exc)
-            _commit_camera(db, target)
+            await run_db(_commit_camera, db, target)
             if fresh is not None:
                 camera.status = target.status
                 camera.last_error = target.last_error
         except Exception:
             try:
-                db.rollback()
+                await run_db(db.rollback)
             except Exception:
                 pass
         if raise_on_host_error:
             raise HTTPException(502, f"HVX SDK connection failed: {exc}")
-        return {**camera_dict(camera), "sdk_result": {"connected": False, "error": str(exc)}}
+        return {**await run_db(camera_dict, camera), "sdk_result": {"connected": False, "error": str(exc)}}

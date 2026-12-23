@@ -130,6 +130,25 @@ async def run_db(fn, /, *args, **kwargs):
     return await run_in_threadpool(fn, *args, **kwargs)
 
 
+class loop_session:
+    """``async with loop_session(short_session) as db``: a Session for code on the main event loop.
+
+    Opened and closed in a worker thread. Inside, every step that touches the
+    database goes through ``run_db`` too; ``tests/test_loop_database_free.py``
+    fails when a query runs on the loop.
+    """
+
+    def __init__(self, factory):
+        self._factory = factory
+
+    async def __aenter__(self):
+        self._context = await run_db(self._factory)
+        return self._context.__enter__()          # no I/O: returns the Session
+
+    async def __aexit__(self, *exc):
+        await run_db(self._context.__exit__, *exc)
+
+
 @event.listens_for(engine, "before_cursor_execute")
 def _before_cursor(conn, cursor, statement, parameters, context, executemany):
     conn.info["smartpark_query_started"] = time.perf_counter()

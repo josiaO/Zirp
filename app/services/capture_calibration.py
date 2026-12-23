@@ -310,13 +310,31 @@ def invalidate(camera_id: int | None = None) -> None:
             _test_cache.pop(int(camera_id), None)
 
 
-def for_camera(camera_id: int, camera=None) -> dict[str, Any]:
+def due(camera_id: int) -> bool:
+    """Will the calibration in memory run out soon? Then a worker thread should read it again."""
+    return _due(_cache, camera_id, CACHE_SECONDS) or _due(_test_cache, camera_id, TEST_CACHE_SECONDS)
+
+
+def _due(cache: dict, camera_id: int, seconds: float) -> bool:
+    with _cache_lock:
+        hit = cache.get(int(camera_id))
+    return not hit or time.monotonic() - hit[0] >= seconds / 2
+
+
+def refresh_if_due(camera_id: int) -> None:
+    if _due(_cache, camera_id, CACHE_SECONDS):
+        for_camera(camera_id, reread=True)
+    if _due(_test_cache, camera_id, TEST_CACHE_SECONDS):
+        in_test_mode(camera_id, reread=True)
+
+
+def for_camera(camera_id: int, camera=None, *, reread: bool = False) -> dict[str, Any]:
     """Cached calibration for the recognition loop."""
     camera_id = int(camera_id)
     now = time.monotonic()
     with _cache_lock:
         hit = _cache.get(camera_id)
-        if hit and (hit[0] == float("inf") or now - hit[0] < CACHE_SECONDS):
+        if hit and not (reread and hit[0] != float("inf")) and (hit[0] == float("inf") or now - hit[0] < CACHE_SECONDS):
             return hit[1]
     try:
         from app.db import short_session
@@ -390,12 +408,15 @@ def test_mode_status(db, camera_id: int) -> dict[str, Any]:
     return {"enabled": active, "until": until if active else None}
 
 
-def in_test_mode(camera_id: int) -> bool:
+TEST_CACHE_SECONDS = 2.0
+
+
+def in_test_mode(camera_id: int, *, reread: bool = False) -> bool:
     camera_id = int(camera_id)
     now = time.monotonic()
     with _cache_lock:
         hit = _test_cache.get(camera_id)
-        if hit and now - hit[0] < 2.0:
+        if hit and not reread and now - hit[0] < TEST_CACHE_SECONDS:
             return hit[1]
     try:
         from app.db import short_session

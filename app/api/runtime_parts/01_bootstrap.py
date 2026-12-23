@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
-from app.db import Base, engine, ensure_schema, get_db, run_db, short_session, SessionLocal, release_connection
+from app.db import Base, engine, ensure_schema, get_db, run_db, loop_session, short_session, SessionLocal, release_connection
 from app.domain.site import DEFAULT_SITE_ID
 from app.models import AccessPlan, AccessDecision, AuditLog, Camera, CameraStatus, Gate, GateCommandRecord, GateMode, Node, NodeGateAssignment, ParkingEntryClaim, ParkingSession, PaymentIntent, PaymentTransaction, Receipt, RegisteredVehicle, Role, Site, Tariff, User, VehicleCapture, VehicleGroup
 from app.schemas import (
@@ -398,19 +398,8 @@ async def _warmup_alpr_background() -> None:
         log.error("FastALPR warm-up failed: %s", redact_text(f"{type(exc).__name__}: {exc}"), exc_info=True)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    from app.services.logging_setup import configure_logging
-    from app.services.runtime import install_asyncio_exception_filter, mark_core_ready, set_process_name, set_startup_state
-
-    configure_logging("site-service")
-    set_process_name("SmartParkSiteService")
-    set_startup_state("STARTING")
-    install_asyncio_exception_filter()
-    from app.db import engine
-    from app.services.node_scope import is_processing_node
-
-    processing_node = is_processing_node()
+def _prepare_site_database(engine, processing_node: bool) -> None:
+    """Schema, default rows and one-time moves at start-up; runs in a worker thread."""
     if processing_node:
         # A Processing Node joins an already-initialized Site Server database.
         # It must never run migrations, bootstrap an admin, create default site
@@ -495,6 +484,22 @@ async def lifespan(app: FastAPI):
             )
         except Exception as exc:
             log.warning("NODE ownership scope unavailable: %s", redact_text(repr(exc)))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    from app.services.logging_setup import configure_logging
+    from app.services.runtime import install_asyncio_exception_filter, mark_core_ready, set_process_name, set_startup_state
+
+    configure_logging("site-service")
+    set_process_name("SmartParkSiteService")
+    set_startup_state("STARTING")
+    install_asyncio_exception_filter()
+    from app.db import engine
+    from app.services.node_scope import is_processing_node
+
+    processing_node = is_processing_node()
+    await run_db(_prepare_site_database, engine, processing_node)
     alpr_warmup_task = None
     try:
         alpr = alpr_status()

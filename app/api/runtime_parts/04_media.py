@@ -594,15 +594,15 @@ async def _read_presence_now(camera_id: int, handle: int, *, background: bool = 
         if zirp_trigger.expire(camera_id):
             _zirp_snapshot_missed(camera_id, "no_snapshot")
         return
-    with short_session() as db:
-        camera = db.get(Camera, camera_id)
+    async with loop_session(short_session) as db:
+        camera = await run_db(db.get, Camera, camera_id)
         if camera is None:
             return
-        latest = latest_for_camera(db, camera.id)
+        latest = await run_db(latest_for_camera, db, camera.id)
         if latest and latest.plate and (latest.id, latest.image_id, latest.plate) != previous_key:
             return
         # The live SDK read is external I/O; release the read connection first.
-        release_connection(db)
+        await run_db(release_connection, db)
         jpeg = await hvx.live_jpeg(handle)
         if jpeg[:2] != b"\xff\xd8":
             jpeg = get_state(camera_id).jpeg
@@ -619,10 +619,10 @@ async def _read_presence_now(camera_id: int, handle: int, *, background: bool = 
 async def _run_presence_alpr_background(camera_id: int, jpeg: bytes) -> None:
     """Run the coil fallback without blocking the SDK callback poller."""
     try:
-        with short_session() as db:
-            camera = db.get(Camera, camera_id)
+        async with loop_session(short_session) as db:
+            camera = await run_db(db.get, Camera, camera_id)
             if camera is not None:
-                release_connection(db)
+                await run_db(release_connection, db)
                 await _run_local_alpr(db, camera, jpeg, presence=True, force=True)
     except asyncio.CancelledError:
         raise
