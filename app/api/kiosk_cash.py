@@ -293,7 +293,8 @@ def register() -> APIRouter:
         except Exception as exc:  # noqa: BLE001 - a broken certificate: no code rather than one without encryption
             logging.getLogger("smartpark.kiosk").warning("no kiosk setup code, kiosk TLS is not usable: %s", exc)
             code = ""
-        return {"requests": kiosk_pairing.waiting(db), "server_addresses": addresses, "setup_code": code}
+        return {"requests": kiosk_pairing.waiting(db), "server_addresses": addresses, "setup_code": code,
+                "kiosk_tls_port": int(settings.kiosk_tls_port or 0)}
 
     @router.post("/kiosk-cash/pairing/{request_id}/approve")
     def kiosk_pairing_approve(request_id: str, payload: dict = Body(default_factory=dict), db: Session = Depends(get_db),

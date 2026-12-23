@@ -228,6 +228,14 @@ KISWAHILI: dict[str, str] = {
     "Show setup code…": "Onyesha msimbo wa usanidi…",
     "Kiosk setup code": "Msimbo wa usanidi wa kibanda",
     "Save as a picture…": "Hifadhi kama picha…",
+    "Allow another network…": "Ruhusu mtandao mwingine…",
+    "Kiosk networks": "Mitandao ya vibanda",
+    "Kiosks on the same network as this computer can always connect. If a kiosk is on another network, its address starts differently: allow that network here. Windows asks for an administrator.":
+        "Vibanda vilivyo kwenye mtandao wa kompyuta hii vinaweza kuunganishwa daima. Kibanda kikiwa kwenye mtandao mwingine, anwani yake huanza tofauti: ruhusu mtandao huo hapa. Windows itaomba msimamizi.",
+    "Open the secure kiosk port": "Fungua mlango salama wa vibanda",
+    "Close the secure kiosk port": "Funga mlango salama wa vibanda",
+    "Kiosks on {} may connect now.": "Vibanda vya {} vinaweza kuunganishwa sasa.",
+    "Kiosks on {} can no longer connect.": "Vibanda vya {} haviwezi tena kuunganishwa.",
     "To type it instead: {}": "Au andika anwani hii: {}",
     "The code only says where this computer is. It is not a password, and a kiosk still has to be approved.":
         "Msimbo unaonyesha tu kompyuta hii iko wapi. Si nenosiri, na kibanda bado lazima kiidhinishwe.",

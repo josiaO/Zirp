@@ -134,7 +134,8 @@ class KioskDevicesBox(QGroupBox):
         self.pair_hint=QLabel(self.PAIR_HINT)
         self.pair_hint.setWordWrap(True); self.pair_hint.setObjectName("muted"); hint_row.addWidget(self.pair_hint, 1)
         self.code_btn=QPushButton("Show setup code…"); self.code_btn.clicked.connect(self.show_setup_code); hint_row.addWidget(self.code_btn)
-        l.addLayout(hint_row); self.setup_code=""; self.addresses=[]
+        self.net_btn=QPushButton("Allow another network…"); self.net_btn.clicked.connect(lambda: open_kiosk_networks(self, self.kiosk_tls_port)); hint_row.addWidget(self.net_btn)
+        l.addLayout(hint_row); self.setup_code=""; self.addresses=[]; self.kiosk_tls_port=0
         self.pair_title=QLabel("<b>Kiosks waiting for approval</b> — approve only when the number matches the kiosk screen.")
         self.pair_title.setWordWrap(True); l.addWidget(self.pair_title)
         self.pair_table=QTableWidget(0,5); self.pair_table.setHorizontalHeaderLabels(["Kiosk name","Number on screen","Kiosk address","Asked at","Status"])
@@ -170,7 +171,7 @@ class KioskDevicesBox(QGroupBox):
         data=data if isinstance(data, dict) else {}
         addresses=[a for a in (data.get("server_addresses") or []) if a]
         if data:
-            self.setup_code=str(data.get("setup_code") or ""); self.addresses=addresses
+            self.setup_code=str(data.get("setup_code") or ""); self.addresses=addresses; self.kiosk_tls_port=int(data.get("kiosk_tls_port") or 0)
         if addresses:
             self.pair_hint.setText(f"{self.PAIR_HINT} This computer's address is {' or '.join(addresses)}.")
         before=len(self.pairing)

@@ -28,6 +28,8 @@
         zirpctl reset-second-factor -User NAME   (Site Server: turn two-step sign-in off for someone who lost the phone)
         zirpctl postgres-setup       (Site Server: set up, repair or update the PostgreSQL that comes with Zirp)
         zirpctl postgres-lan         (Site Server: let Edge Nodes reach PostgreSQL on the site LAN)
+        zirpctl kiosk-network [list|add|remove|apply] [10.20.30.0/24] [-TlsPort 8761]
+                                     (Site Server: which other private networks payment kiosks may come from)
         zirpctl report               (deployment report: logs\install\deployment-report-latest.md)
         zirpctl uninstall            (services, tasks, firewall rules, junction; no data. The site database's files stay)
         zirpctl purge-data -Force    (deletes C:\ProgramData\SmartParkEdge)
@@ -36,6 +38,9 @@
 param(
     [Parameter(Position = 0)][string]$Command = "status",
     [Parameter(Position = 1)][string]$Action = "",
+    [Parameter(Position = 2)][string]$Network = "",
+    # kiosk-network: the site's secure kiosk port, 0 = off. Remembered until it is given again.
+    [int]$TlsPort = -1,
     [string]$Version = "",
     [string]$To = "",
     [ValidateSet("", "COMBINED", "SERVER", "EDGE", "OPERATOR", "KIOSK")][string]$Role = "",
@@ -574,6 +579,79 @@ function Register-FirewallRules([bool]$Cameras, [bool]$Portal = $true) {
         New-NetFirewallRule -DisplayName $rule.Name -Group "Zirp" -Direction Inbound -Action Allow -Protocol $rule.Protocol `
             -LocalPort $rule.Port -Profile Any -RemoteAddress LocalSubnet | Out-Null
     }
+    if ($Portal) { Register-KioskNetworkRule } else { Remove-NetFirewallRule -DisplayName $KioskRule -ErrorAction SilentlyContinue }
+}
+
+# ------------------------------------------------------------------ payment kiosks on another network
+
+$KioskNetworksFile = Join-Path $DataDir "install\kiosk-networks.json"
+$KioskRule = "Zirp payment kiosks"
+
+function ConvertTo-KioskNetwork([string]$Text) {
+    <# "10.20.30.0/24", or one kiosk's address (then its /24), as a clean private network.
+       Never the internet and never a huge range: whoever is let in reaches the sign-in page. #>
+    $m = [regex]::Match($Text.Trim(), '^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:/(\d{1,2}))?$')
+    if (-not $m.Success) { throw "'$Text' is not a network. Write it like 10.20.30.0/24, or give one kiosk's address." }
+    $bytes = @(1..4 | ForEach-Object { [int]$m.Groups[$_].Value })
+    $bits = if ($m.Groups[5].Success) { [int]$m.Groups[5].Value } else { 24 }
+    if (($bytes | Where-Object { $_ -gt 255 }) -or $bits -gt 32) { throw "'$Text' is not a network. Write it like 10.20.30.0/24." }
+    if ($bits -lt 16) { throw "'$Text' is too large. Allow only the kiosks' own network, for example 10.20.30.0/24." }
+    $private = $bytes[0] -eq 10 -or ($bytes[0] -eq 172 -and $bytes[1] -ge 16 -and $bytes[1] -le 31) -or ($bytes[0] -eq 192 -and $bytes[1] -eq 168)
+    if (-not $private) { throw "'$Text' is not a private network. Kiosks must be on the site's own network, never on the internet." }
+    $value = ([long]$bytes[0] -shl 24) + ([long]$bytes[1] -shl 16) + ([long]$bytes[2] -shl 8) + $bytes[3]
+    $value = $value - ($value % ([long]1 -shl (32 - $bits)))
+    return "{0}.{1}.{2}.{3}/{4}" -f (($value -shr 24) -band 255), (($value -shr 16) -band 255), (($value -shr 8) -band 255), ($value -band 255), $bits
+}
+
+function Get-KioskNetworks {
+    $saved = @{ Networks = @(); TlsPort = 0 }
+    if (Test-Path $KioskNetworksFile) {
+        try {
+            $json = Get-Content $KioskNetworksFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            # Checked again: only what this tool would accept gets a rule.
+            $saved.Networks = @($json.networks | Where-Object { $_ } | ForEach-Object { ConvertTo-KioskNetwork $_ })
+            $saved.TlsPort = [int]$json.tls_port
+        } catch { Write-Warning "Ignoring $KioskNetworksFile`: $($_.Exception.Message)" }
+    }
+    return $saved
+}
+
+function Register-KioskNetworkRule {
+    <# One rule for kiosks. With the secure port on, only that port is opened: it serves nothing
+       but kiosks. The plain port, with the staff screens behind it, stays closed to other networks. #>
+    $saved = Get-KioskNetworks
+    Remove-NetFirewallRule -DisplayName $KioskRule -ErrorAction SilentlyContinue
+    $from = @($saved.Networks)
+    if ($saved.TlsPort -gt 0) { $port = $saved.TlsPort; $from = @("LocalSubnet") + $from }
+    else { $port = Get-ApiPort }     # the site's own network already has it ("Zirp Site API")
+    if (-not $from.Count) { return }
+    New-NetFirewallRule -DisplayName $KioskRule -Group "Zirp" -Direction Inbound -Action Allow -Protocol TCP `
+        -LocalPort $port -Profile Any -RemoteAddress $from | Out-Null
+    Write-Host "Windows Firewall: TCP $port open to payment kiosks on $($from -join ', ')."
+}
+
+function Invoke-KioskNetwork {
+    $saved = Get-KioskNetworks
+    $what = $Action.ToLowerInvariant()
+    if ($what -in @("", "list")) {
+        if (-not $saved.Networks.Count) { Write-Host "Kiosks may connect from this computer's own network only." }
+        else { Write-Host "Kiosks may also connect from: $($saved.Networks -join ', ')" }
+        return
+    }
+    if ($what -notin @("add", "remove", "apply")) { throw "kiosk-network list | add <network> | remove <network> | apply" }
+    Assert-Admin
+    $state = Get-State
+    if (-not $state.Role -or (Get-RoleInfo $state.Role).Deployment -ne "SITE_SERVER") { throw "Run this on the Site Server: kiosks connect to it." }
+    if ($what -ne "apply") {
+        $wanted = ConvertTo-KioskNetwork $Network
+        $saved.Networks = @($saved.Networks | Where-Object { $_ -ne $wanted })
+        if ($what -eq "add") { $saved.Networks += $wanted }
+    }
+    if ($TlsPort -gt 65535) { throw "-TlsPort must be a port number, or 0." }
+    if ($TlsPort -ge 0) { $saved.TlsPort = $TlsPort }
+    Write-TextFile $KioskNetworksFile (@{ networks = @($saved.Networks); tls_port = $saved.TlsPort } | ConvertTo-Json)
+    Register-KioskNetworkRule
+    Add-History "kiosk-network" @{ action = $what; networks = ($saved.Networks -join " "); tls_port = $saved.TlsPort }
 }
 
 # ------------------------------------------------------------------ the site database that comes with Zirp
@@ -1345,6 +1423,7 @@ try {
         "reset-admin" { Invoke-ResetAdmin }
         "reset-second-factor" { Invoke-ResetSecondFactor }
         "postgres-lan" { Invoke-PostgresLan }
+        "kiosk-network" { Invoke-KioskNetwork }
         "postgres-setup" {
             Assert-Admin
             $state = Get-State
