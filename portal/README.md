@@ -26,7 +26,7 @@ The first run creates `.env.local`, installs packages and builds. Later runs jus
 | `ZIRP_API_URL` | Where the Site Service API listens, as seen from this machine. **Required.** |
 | `ZIRP_SITE_NAME` | Name in the header and browser tab. |
 | `PORT` | Port for `npm start` (default 3000). |
-| `ZIRP_SECURE_COOKIES` | `true` when the portal is served over HTTPS. |
+| `ZIRP_SECURE_COOKIES` | Leave out: the staff cookie needs https as soon as the site's public address is https. `true` forces it, `false` allows plain http (the back office then shows a warning). |
 | `ZIRP_SUPPORT_PHONE` | Optional help line on the pay page. |
 
 `npm run check` validates `.env.local` and confirms that the API answers. Changing a setting needs a restart, not a rebuild.
@@ -72,3 +72,17 @@ WantedBy=multi-user.target
 ```
 
 Put a TLS reverse proxy (Caddy or nginx) in front of it for anything reachable from the internet.
+
+## Drivers from anywhere, staff from the site only
+
+The pay pages and the back office share one port. `/admin` and `/api/zirp` answer
+only visitors on the site's own network; everyone else gets "Not Found". The Site
+Service decides (setting *Networks for staff screens*, `SMARTPARK_ADMIN_NETWORKS`)
+and checks every staff call again.
+
+This needs the visitor's real address. A proxy or tunnel must report it in
+`X-Forwarded-For`, `CF-Connecting-IP` or `X-Real-IP`; Caddy and Cloudflare Tunnel
+do so by themselves. nginx needs
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. A proxy that
+reports nothing looks like a computer on the site, so then block `/admin` and
+`/api/zirp` in the proxy itself. Blocking them there is a good second lock anyway.

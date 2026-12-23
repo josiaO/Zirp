@@ -1004,6 +1004,18 @@ def _throttled_login(request: Request, db: Session, username: str, password: str
     return response
 
 
+@app.get("/auth/from-here")
+def staff_from_here(db: Session = Depends(get_db)):
+    """The portal asks this with its visitor's address: an answer means staff pages may be shown there.
+
+    The check itself is PublicIngressGuard's; this only has to be reachable.
+    """
+    from app.services.receipts import resolve_public_base_url
+
+    base = str(resolve_public_base_url(db) or "").strip().lower()
+    return {"ok": True, "public_https": base.startswith("https://")}
+
+
 @app.post("/auth/login", response_model=LoginResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     return _throttled_login(request, db, payload.username, payload.password, payload.code)

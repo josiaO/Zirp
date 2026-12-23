@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { api, type Dashboard, type PaymentsHealth, type Transaction } from "@/lib/zirp";
+import { headers } from "next/headers";
+import { api, secureCookies, type Dashboard, type PaymentsHealth, type Transaction } from "@/lib/zirp";
 import { money, when } from "@/lib/format";
 import { Badge, PageTitle, Stat } from "@/components/ui";
 
@@ -13,11 +14,19 @@ export default async function Overview() {
   ]);
   const waiting = await api<unknown[]>("/subscription-applications?status=SUBMITTED", { auth: true })
     .then((rows) => rows.length).catch(() => 0);
+  const host = ((await headers()).get("host") || "").replace(/:\d+$/, "");
+  const openCookie = !(await secureCookies()) && !["localhost", "127.0.0.1", "[::1]"].includes(host);
   const provider = health?.active_mobile_provider || "—";
   const mode = health?.providers?.[provider]?.mode || (provider === "simulated" ? "SIMULATED" : "—");
   return (
     <>
       <PageTitle title="Overview" subtitle={`Today · ${dash.timezone}`} />
+      {openCookie && (
+        <div role="alert" className="mb-5 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
+          <b>Your sign-in here is not encrypted.</b> Someone on the same network could copy it. Serve this portal over https and set
+          the site&apos;s public address to https; also remove ZIRP_SECURE_COOKIES=false from the portal&apos;s settings if it is there.
+        </div>
+      )}
       {waiting > 0 && (
         <Link href="/admin/applications" className="rise mb-5 flex items-center gap-4 rounded-2xl border border-gold/40 bg-gold-50 p-4 transition hover:shadow-md">
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gold text-lg font-extrabold text-white">{waiting}</span>

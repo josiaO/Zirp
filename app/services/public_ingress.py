@@ -6,6 +6,10 @@ Cloudflare Tunnel `ingress` rule) forwards only the hostnames listed in
 ``SMARTPARK_PUBLIC_INGRESS_HOSTS`` to this Site Service, and this middleware
 refuses everything on those hostnames except the payment surface below.
 
+Whatever the hostname, everything else (sign-in, staff screens, their API)
+answers only the site's own network: see ``staff_allowed``. A tunnel that
+nobody listed here therefore still does not publish the sign-in page.
+
 The Site Service itself keeps binding to 127.0.0.1; the tunnel connector is a
 separate process (PublicIngressProvider) that is optional and never required
 for local parking, cash or kiosk payments.
@@ -14,10 +18,16 @@ for local parking, cash or kiosk payments.
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from functools import lru_cache
+import ipaddress
+import logging
+import re
 import threading
 import time
 
 from app.config import settings
+
+log = logging.getLogger("smartpark")
 
 PUBLIC_EXACT_PATHS: tuple[str, ...] = ("/health",)
 PUBLIC_PROVIDER_WEBHOOKS: frozenset[str] = frozenset({
@@ -157,6 +167,76 @@ def is_public_ingress_request(headers: dict[str, str]) -> bool:
     return host_of(headers) in hosts
 
 
+# ---- staff paths: the site's own network only
+
+LAN_NETWORKS = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7, fe80::/10"
+_LOOPBACK = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128"))
+_FORWARDED_BY = ("x-forwarded-for", "cf-connecting-ip", "true-client-ip", "x-real-ip", "x-client-ip")
+
+
+def parse_networks(raw: str) -> list:
+    """Addresses and subnets separated by commas. ValueError names the one that is wrong."""
+    networks = []
+    for item in re.split(r"[,;\s]+", str(raw or "").strip()):
+        if not item:
+            continue
+        try:
+            network = ipaddress.ip_network(item, strict=False)
+        except ValueError:
+            raise ValueError(f"'{item}' is not a network address. Write for example 192.168.1.0/24.") from None
+        if network.prefixlen == 0:
+            raise ValueError(f"'{item}' is the whole internet. List only your own networks.")
+        networks.append(network)
+    return networks
+
+
+@lru_cache(maxsize=8)
+def _staff_networks(raw: str) -> tuple:
+    try:
+        listed = parse_networks(raw)
+    except ValueError as exc:
+        log.error("SMARTPARK_ADMIN_NETWORKS is ignored, the usual private networks are used: %s", exc)
+        listed = []
+    # This computer always gets in, so a wrong list can be put right.
+    return _LOOPBACK + tuple(listed or parse_networks(LAN_NETWORKS))
+
+
+def _address(text: str):
+    """The IP address in one hop: plain, with a port, or a bracketed IPv6. None when it is not one."""
+    text = text.strip().strip('"')
+    if text.startswith("["):
+        text = text[1:].split("]")[0]
+    elif text.count(":") == 1:
+        text = text.split(":")[0]
+    try:
+        address = ipaddress.ip_address(text.split("%")[0])
+    except ValueError:
+        return None
+    return getattr(address, "ipv4_mapped", None) or address
+
+
+def _forwarded_hops(headers: dict[str, str]) -> list[str]:
+    hops = [hop for name in _FORWARDED_BY for hop in (headers.get(name) or "").split(",") if hop.strip()]
+    return hops + re.findall(r"for=([^;,]+)", headers.get("forwarded") or "", re.IGNORECASE)
+
+
+def staff_allowed(headers: dict[str, str], peer) -> bool:
+    """Whether the sender is on the site's own network.
+
+    Every address a proxy reports must be inside, not just one: a sender can
+    make up the first hop, but not take away the one the proxy adds. A proxy
+    that reports nothing can't be told from its own computer, so such a one
+    must be limited to the payment pages itself (docs/payments.md).
+    """
+    networks = _staff_networks(settings.admin_networks or "")
+    hops = [_address(hop) for hop in _forwarded_hops(headers)]
+    # A TCP peer is always an address; anything else is a caller inside this process.
+    sender = _address(str((peer or ("",))[0] or ""))
+    if sender is not None:
+        hops.append(sender)
+    return all(hop is not None and any(hop in network for network in networks) for hop in hops)
+
+
 def request_allowed(path: str, headers: dict[str, str], method: str | None = None) -> bool:
     """True unless the request arrived via the public tunnel for a non-public path."""
     if not is_public_ingress_request(headers):
@@ -250,7 +330,13 @@ class PublicIngressGuard:
         path = scope.get("path") or "/"
         method = (scope.get("method") or "GET").upper()
         public_request = is_public_ingress_request(headers)
-        if request_allowed(path, headers, method):
+        staff_path = public_route_category(path, method) is None
+        if staff_path and not staff_allowed(headers, scope.get("client")):
+            sender = client_key(headers, scope.get("client"), public=True)[:64]
+            # Once a minute for each sender: a scanner must not fill the log.
+            if _rate_limiter.allow((sender, "refused-log"), limit=1, window_seconds=60):
+                log.warning("refused a staff page to an address outside the site's networks: %r", sender)
+        elif request_allowed(path, headers, method):
             category = public_route_category(path, method)
             # The payment surface is rate-limited for every client, not only
             # via the tunnel hostname: the same routes answer on the LAN.

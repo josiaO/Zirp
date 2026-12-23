@@ -172,6 +172,7 @@ FIELDS: dict[str, Field] = {field.name: field for field in (
     *_fields("public",
         _f("public_ingress_hosts", "Public host names",
            "Names a tunnel forwards here, separated by commas. They reach the payment pages only."),
+        _f("admin_networks", "Networks for staff screens", "For example 192.168.1.0/24. Empty: this site's private network"),
         _f("kiosk_tls_port", "Secure port for Android kiosks", "0 switches it off", low=0, high=65535),
         _f("kiosk_tls_host", "Secure port listens on"),
         _f("kiosk_tls_cert", "Certificate file", "Empty: Zirp makes its own"),
@@ -408,6 +409,10 @@ def clean(name: str, value: Any) -> Any:
         from app.services.alerts import custom_sms_body
 
         custom_sms_body(value, "+255700000000", "test", "Zirp")
+    if name == "admin_networks":
+        from app.services.public_ingress import parse_networks
+
+        parse_networks(value)
     if value != "":
         from app.env_tool import validate
 

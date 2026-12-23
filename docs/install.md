@@ -87,7 +87,9 @@ Ports between the computers:
 | Edge Node | TCP 8760 | The Site Server (node API) |
 
 The installer adds Windows Firewall rules for Zirp's own ports, open to the
-local subnet only. PostgreSQL's rule is yours to add, also limited to the site
+local subnet only. Sign-in and staff screens also refuse any address outside
+private networks ([payments.md](payments.md#publishing-the-pay-page-without-the-sign-in-page)).
+PostgreSQL's rule is yours to add, also limited to the site
 subnet ([database.md](database.md)).
 
 ## First install

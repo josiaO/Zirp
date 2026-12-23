@@ -87,6 +87,8 @@ HELP: dict[str, str] = {
     # ------------------------------------------------------------- public --
     "public_ingress_hosts": "If a tunnel gives your payment page an internet name, write that name here. Requests through it reach only the "
         "payment pages, never the staff screens. Empty: no internet name is used.",
+    "admin_networks": "The sign-in page and the staff screens answer only computers on these networks. Empty means private addresses, which is "
+        "right for most sites. Fill it in to allow only the office network, or to add a VPN. This server itself always gets in.",
     "kiosk_tls_port": "Android kiosks talk to this server over an encrypted connection on this port. Every kiosk must be set to the same number. "
         "0 switches it off, and those kiosks stop working.",
     "kiosk_tls_host": "Which of this server's network addresses accepts kiosks. 0.0.0.0 means all of them and is right for most sites.",

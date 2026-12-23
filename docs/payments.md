@@ -65,6 +65,28 @@ ClickPesa needs to reach the webhook, so the pay page and
 `/api/webhooks/clickpesa` must be reachable from the internet through
 `SMARTPARK_PUBLIC_BASE_URL`. Everything else stays on the LAN.
 
+### Publishing the pay page without the sign-in page
+
+The pay pages share a port with the staff screens: 3000 on the portal, 8760 on
+the Site Service. The staff screens and sign-in answer only private (LAN)
+addresses and this computer, so a tunnel to either port publishes the payment
+pages only. Everyone else gets "Not Found". To allow only the office network, or
+to add a VPN, set **Networks for staff screens** in the control center, or
+`SMARTPARK_ADMIN_NETWORKS=192.168.1.0/24,10.8.0.0/24`, then restart the Site
+Service. If the list is wrong, the Site Server itself still gets in.
+
+Your tunnel or proxy must report the visitor's address. Cloudflare Tunnel and
+Caddy do; for nginx see [the portal's README](../portal/README.md#drivers-from-anywhere-staff-from-the-site-only).
+One that reports nothing looks like a computer on the site: with such a proxy,
+also list the public name under **Public host names** (for a tunnel to the Site
+Service) and block `/admin` and `/api/zirp` in the proxy (for the portal). To
+check, open `https://<your pay address>/admin` on a phone with Wi-Fi off. It must
+say "Not Found".
+
+Once the public address starts with `https://`, the portal's staff sign-in is
+kept only over https. Staff on the LAN who used `http://<server>:3000/admin` then
+need the https address, or the server's own screen (`http://localhost:3000/admin`).
+
 ### Switching on real money
 
 Keys alone don't collect money. That's deliberate, so a test setup can't charge

@@ -46,7 +46,7 @@ def test_a_change_records_person_address_and_computer(site, db, monkeypatch, tmp
     monkeypatch.setattr(settings, "clickpesa_api_key", "old-key-value")
     monkeypatch.setattr(settings, "clickpesa_client_id", settings.clickpesa_client_id)
     client, headers = site
-    reply = client.patch("/settings/payments", headers={**headers, "X-Zirp-Machine": "OFFICE-1<script>\n", "X-Forwarded-For": "198.51.100.7"},
+    reply = client.patch("/settings/payments", headers={**headers, "X-Zirp-Machine": "OFFICE-1<script>\n", "X-Forwarded-For": "192.168.1.77"},
                          json={"clickpesa_api_key": "new-key-value", "clickpesa_client_id": "id-1"})
     assert reply.status_code == 200, reply.text
     row, = rows(db, "settings.payments")

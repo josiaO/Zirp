@@ -320,6 +320,9 @@ class Settings(BaseSettings):
     # this Site Service. Requests arriving on those hosts may only reach the
     # narrow public payment surface (see app/services/public_ingress.py).
     public_ingress_hosts: str = ""
+    # Networks that may open the sign-in page and staff screens. Empty: private
+    # addresses (LAN) only. This computer always may.
+    admin_networks: str = ""
     # Optional cloud AI review (Codex §9). Off by default; never a gate authority.
     ai_enabled: bool = False
     ai_provider: str = "gemini"
