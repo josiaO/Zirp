@@ -251,6 +251,10 @@ def mobile_unconfirmed_message(state: str) -> str:
 
 
 AUTO_REFRESH_MS=8000
+LONG_LIST=500              # from this many visits the list is read again every third time only
+VISIT_PAGE=200             # "All visits" comes in parts; "Inside now" is always complete
+VISITS_INSIDE="/sessions?open_only=true&photos=false&limit=5000"
+VISITS_ALL=f"/sessions?photos=false&limit={VISIT_PAGE}"
 
 
 class Sessions(QWidget):
@@ -313,6 +317,21 @@ class Sessions(QWidget):
         self.table=QTableWidget(0,8); self.table.setHorizontalHeaderLabels(["Plate","Kind","Status","Receipt","Entry","Due","Paid","Gate"])
         configure_table(self.table)
         list_side=QWidget(); list_l=QVBoxLayout(list_side); list_l.setContentsMargins(0, 0, 0, 0)
+        # The list used to be the newest 100 visits of any kind, so on a busy
+        # day cars that were still inside dropped off it.
+        self.which=QComboBox(); self.which.addItem("Inside now", VISITS_INSIDE); self.which.addItem("All visits", VISITS_ALL)
+        self.which.currentIndexChanged.connect(self._list_changed)
+        self.plate_filter=QLineEdit(); self.plate_filter.setPlaceholderText("Part of a plate"); self.plate_filter.setClearButtonEnabled(True)
+        self.plate_filter.setMaximumWidth(220)
+        self._typing=QTimer(self); self._typing.setSingleShot(True); self._typing.setInterval(400); self._typing.timeout.connect(self._list_changed)
+        self.plate_filter.textChanged.connect(lambda _t: self._typing.start())
+        self.count=QLabel(""); self.count.setObjectName("muted")
+        self.older_btn=QPushButton("Load older visits"); self.older_btn.clicked.connect(self.load_older); self.older_btn.setVisible(False)
+        top=QHBoxLayout()
+        top.addWidget(label_for("Visits", self.which)); top.addWidget(self.which)
+        top.addWidget(label_for("Plate", self.plate_filter)); top.addWidget(self.plate_filter)
+        top.addWidget(self.count, 1); top.addWidget(self.older_btn)
+        list_l.addLayout(top)
         list_l.addWidget(self.table, 1)
         split=QSplitter(Qt.Orientation.Horizontal); split.setChildrenCollapsible(False)
         if self.can_browse:
@@ -348,7 +367,7 @@ class Sessions(QWidget):
         waiting.setVisible(api.can("exits.confirm"))
         row.addWidget(receipt); row.addWidget(admit); row.addWidget(confirm_exit); row.addWidget(waiting); row.addWidget(refresh); row.addStretch()
         list_l.addLayout(row) if self.can_browse else l.addLayout(row)
-        self.rows=[]; self.visit=None; self._loaded=False
+        self.rows=[]; self.visit=None; self._loaded=False; self._list_no=0; self._ticks=0
         # Payments arrive from phones, kiosks and other desks: while this page
         # is on screen it re-reads the list and the shown visit by itself.
         self._auto=QTimer(self); self._auto.setInterval(AUTO_REFRESH_MS); self._auto.timeout.connect(self._auto_refresh)
@@ -368,15 +387,20 @@ class Sessions(QWidget):
             return
         from urllib.parse import quote
         token=(self.visit or {}).get("token")
+        self._ticks+=1
+        wanted=self.can_browse and (len(self.rows)<LONG_LIST or self._ticks%3==0)
+        if not (wanted or token):
+            return
+        path, asked = self._list_path(), self._list_no
         def load():
-            rows=api.get("/sessions", timeout=10) if getattr(self, "can_browse", True) else None
+            rows=api.get(path, timeout=10) if wanted else None
             visit=api.get(f"/sessions/lookup?q={quote(str(token), safe='')}", timeout=10) if token else None
             return rows, visit
         def done(result):
             self._auto_busy=False
             rows, visit = result
-            if rows is not None:
-                self._fill_rows(rows)
+            if rows is not None and asked==self._list_no:
+                self._newest(rows)
             if visit and (self.visit or {}).get("token")==token:
                 self._show_visit(visit, quiet=True)
         def failed(_message, _exc):
@@ -573,11 +597,57 @@ class Sessions(QWidget):
             return
         def failed(message, _exc):
             self.statusBar_message(f"Visit list not refreshed: {message}")
-        run_task(self, lambda: api.get("/sessions"), self._fill_rows,
+        asked=self._list_no
+        def done(rows):
+            if asked==self._list_no:        # another list was chosen meanwhile
+                self._newest(rows)
+        path=self._list_path()
+        run_task(self, lambda: api.get(path, timeout=15), done,
                  buttons=getattr(self, "refresh_btn", None), busy_text="Refreshing…", on_error=failed)
+    def _list_path(self, before=None):
+        from urllib.parse import quote
+        plate="".join(ch for ch in self.plate_filter.text().upper() if ch.isalnum())
+        return (self.which.currentData()+(f"&q={quote(plate)}" if plate else "")+(f"&before_id={before}" if before else ""))
+    def _list_changed(self, *_):
+        self._typing.stop(); self._list_no+=1; self.rows=[]
+        self.refresh()
+    def _newest(self, rows):
+        """The newest part of the list. Older visits loaded by hand stay below it."""
+        rows=rows or []
+        inside=self.which.currentData()==VISITS_INSIDE
+        if not inside:
+            if len(self.rows)<=VISIT_PAGE:
+                self.older_btn.setVisible(len(rows)>=VISIT_PAGE)
+            elif rows:
+                rows=rows+[row for row in self.rows if row["id"]<rows[-1]["id"]]
+        else:
+            self.older_btn.setVisible(False)
+        self._fill_rows(rows)
+    def load_older(self):
+        if not self.rows:
+            return
+        asked, path = self._list_no, self._list_path(before=self.rows[-1]["id"])
+        def done(rows):
+            if asked!=self._list_no:
+                return
+            rows=rows or []
+            self.older_btn.setVisible(len(rows)>=VISIT_PAGE)
+            last=self.rows[-1]["id"] if self.rows else None
+            self._fill_rows(self.rows+[row for row in rows if last is None or row["id"]<last])
+        run_task(self, lambda: api.get(path, timeout=15), done, buttons=self.older_btn, busy_text="Loading…",
+                 on_error=lambda message, _e: self.statusBar_message(f"Visit list not refreshed: {message}"))
+    def _count_text(self):
+        if self.which.currentData()==VISITS_INSIDE:
+            owing=sum(1 for row in self.rows if float(row.get("due_now") or 0)>0)
+            return f"{len(self.rows)} inside, {owing} owing"
+        return f"{len(self.rows)} visits shown, newest first"
     def _fill_rows(self, rows):
-        keep=(self.selected() or {}).get("id")
-        self.rows=rows or []
+        rows=rows or []
+        if rows==self.rows and self.table.rowCount()==len(rows):
+            self.count.setText(self._count_text()); return       # nothing changed: nothing to draw
+        keep=(self.selected() or {}).get("id"); found=False
+        self.rows=rows
+        self.count.setText(self._count_text())
         self._filling=True
         self.table.setRowCount(len(self.rows))
         for r,s in enumerate(self.rows):
@@ -593,7 +663,10 @@ class Sessions(QWidget):
             ]
             for c,val in enumerate(vals): self.table.setItem(r,c,QTableWidgetItem(str(val)))
             if keep is not None and s.get("id")==keep:
-                self.table.selectRow(r)
+                self.table.selectRow(r); found=True
+        if not found:
+            # The chosen car has left the list. Never leave another car chosen in its place.
+            self.table.setCurrentCell(-1, -1); self.table.clearSelection()
         self._filling=False
     def selected(self):
         row=self.table.currentRow()

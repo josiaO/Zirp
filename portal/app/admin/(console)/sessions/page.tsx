@@ -5,21 +5,25 @@ import { Badge, Empty, PageTitle } from "@/components/ui";
 export const dynamic = "force-dynamic";
 
 const PAGE = 200;
+const INSIDE = 5000; // cars inside come all at once: a list of them that stops halfway is wrong
 const STATUSES = ["ACTIVE", "WAITING_RECEIPT", "PAID", "CLOSED", "REVOKED"];
 
 type Search = { q?: string; status?: string; view?: string; before?: string };
 
 export default async function Sessions({ searchParams }: { searchParams: Promise<Search> }) {
-  const { q = "", status = "", view = "", before = "" } = await searchParams;
-  const params = new URLSearchParams({ limit: String(PAGE) });
+  const { q = "", status = "", view = "inside", before = "" } = await searchParams;
+  // "Closed" or "Revoked" are visits that ended: asking for them means all visits.
+  const inside = view !== "all" && !["CLOSED", "REVOKED"].includes(status);
+  const page = inside ? INSIDE : PAGE;
+  const params = new URLSearchParams({ limit: String(page), photos: "false" });
   if (q.trim()) params.set("q", q.trim());
   if (status) params.set("status", status);
-  if (view === "inside") params.set("open_only", "true");
+  if (inside) params.set("open_only", "true");
   if (before) params.set("before_id", before);
   const rows = await api<SessionRow[]>(`/sessions?${params}`, { auth: true });
   const shown = view === "due" ? rows.filter((r) => (r.due_now ?? 0) > 0) : rows;
   const owing = rows.reduce((sum, r) => sum + (r.due_now ?? 0), 0);
-  const older = rows.length === PAGE ? rows[rows.length - 1].id : null;
+  const older = rows.length === page ? rows[rows.length - 1].id : null;
   const link = (extra: Partial<Search>) => {
     const next = new URLSearchParams();
     const merged = { q, status, view, ...extra };
@@ -32,8 +36,8 @@ export default async function Sessions({ searchParams }: { searchParams: Promise
         <form className="flex flex-wrap gap-2">
           <input name="q" defaultValue={q} placeholder="Plate" className="input w-36 py-2 text-sm" />
           <select name="view" defaultValue={view} className="input w-44 py-2 text-sm">
-            <option value="">All visits</option>
             <option value="inside">Still inside</option>
+            <option value="all">All visits</option>
             <option value="due">Inside and owing</option>
           </select>
           <select name="status" defaultValue={status} className="input w-36 py-2 text-sm">
@@ -43,7 +47,7 @@ export default async function Sessions({ searchParams }: { searchParams: Promise
           <button className="btn-ghost">Filter</button>
         </form>
       </PageTitle>
-      {view && (
+      {inside && (
         <p className="mb-3 text-sm text-muted">
           {shown.length} visit{shown.length === 1 ? "" : "s"} · owing now <b className="text-ink">{money(owing, rows[0]?.currency || "TZS")}</b>
         </p>

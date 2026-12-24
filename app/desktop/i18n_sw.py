@@ -392,6 +392,13 @@ KISWAHILI: dict[str, str] = {
     "Find a visit by scanning the receipt QR or typing the plate. Compare the photo and the time inside before taking money. Payment stays off when nothing is owed.":
         "Tafuta gari kwa kuskani QR ya risiti au kuandika namba. Linganisha picha na muda wa kukaa ndani kabla ya kupokea pesa. Malipo hayawezekani pasipo deni.",
     "Find visit": "Tafuta gari",
+    "Visits": "Magari",
+    "Inside now": "Yaliyo ndani sasa",
+    "All visits": "Yote",
+    "Part of a plate": "Sehemu ya namba",
+    "Load older visits": "Onyesha ya zamani zaidi",
+    "{} inside, {} owing": "{} ndani, {} yanadaiwa",
+    "{} visits shown, newest first": "Magari {} yameonyeshwa, mapya kwanza",
     "Scan QR, paste the receipt link, or type the plate": "Skani QR, bandika kiungo cha risiti, au andika namba ya gari",
     "No entry photo stored.": "Hakuna picha ya kuingia iliyohifadhiwa.",
     "Scan a receipt or pick a session.": "Skani risiti au chagua gari kwenye orodha.",
