@@ -1,0 +1,170 @@
+# Design: Manager and Owner view
+
+Status: **approved in December 2026, with the recommendations below. Being built in the order at the end.**
+
+Three questions, answered in under a minute on a phone: is the money right, what
+needs me, and how is the business doing. The desk's Dashboard stays as it is,
+apart from the corrected counts below.
+
+## Decisions
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | The role was to get `sessions.view`, `payments.view`, `alerts.view` and `dashboard.view`. Today those also allow six write actions: correct a plate (two routes), print a receipt again, check pending payments again, snooze the backup reminder, answer a kiosk help call. | Give Manager only **new** permissions: `manager.view`, `manager.plates`, `reports.view`. Existing roles keep working unchanged. |
+| 2 | Test payments count as money today. | Leave them out everywhere. Totals drop on a site that used them. |
+| 3 | Cars that turned away at the entry (cancelled entries) count as entries today. | Leave them out everywhere. |
+| 4 | A payment has no gate of its own, and a driver often pays before the exit is known. | Count money by the visit's **entry gate**. It is known when paying and never changes, so a closed day stays the same. |
+| 5 | Who closes and approves a day? A Manager may not change anything. | The person who took the cash enters the count. A Supervisor or Admin approves it, never the same person. The Manager sees the result. |
+| 6 | Back-office pages answer only the site's own network. An owner at home gets the e-mail, but its link will not open. | Keep it so. For use from outside, add a VPN's address range to the allowed networks. |
+| 7 | PDF needs a program library on the server. | Add one, ReportLab (open source, BSD licence). |
+
+## Screens
+
+**Back-office home, phone first (360 px, no sideways scrolling).** Replaces the
+Overview for everyone who may see it. From top to bottom:
+
+1. One sentence: "All good at 14:05" or "2 things need you", with *data as of*.
+2. **Needs your attention**: at most five lines, then "show all". Each line has
+   its age, who should handle it, and one link. A Manager looks; the change
+   itself is made by a Supervisor or Admin.
+3. **Money today**, against yesterday at the same time and against the usual
+   weekday. Then week, month, cash at risk and the last close.
+4. **30-day line** of money collected.
+5. **Site cards**: Good, Needs attention or Down, with one plain reason, and how
+   full the site is.
+6. **Where money could leak**: free exits, manual openings, unpaid exits, by
+   person, gate, hour and reason.
+
+Items 1 to 4 fit within two phone screens. Charts are SVG drawn on the server,
+so no chart library is loaded.
+
+**Details page**: the list behind any number, 50 rows at a time. Plates and
+photos stay hidden until one item is opened, and each opening is audited.
+
+**Trends** (30 or 90 days): money, entries, stay, money per entry, peak hour
+and day, visitor mix, subscriptions. **Reports**: filters for period, site,
+gate, person and method; CSV and PDF. **Daily close**: count, difference,
+approve, correct.
+
+**Desktop**: one "Manager" page with the same numbers, plus Reports. A Manager
+does not see the operator pages. The daily close is added to the desk screen
+for operators and supervisors.
+
+**Settings → Owner digest**: recipients, time, daily and weekly on/off, and
+"Send me a sample now". Admin only.
+
+## Roles
+
+| | Manager | Owner |
+|---|---|---|
+| Manager view, trends, reports, exports | Yes | Yes |
+| Plates and photos, one item at a time | Yes, audited | Hidden everywhere, exports too |
+| Any change, settings, users, gates, payments | No | No |
+
+Both still change their own password and two-step sign-in. A test calls **every**
+write and settings route with both roles and expects 403, so a route added later
+is covered too.
+
+## Metrics
+
+Each is defined once, in `app/services/figures.py`. The desk Dashboard, Manager
+view, reports, CSV, PDF and digest all call it. Every period is in site time and
+includes its start but not its end. Test visits and test payments never count.
+
+| Metric | Exactly what it counts |
+|---|---|
+| **Collected** | Payments with status succeeded, by the time they were **confirmed**: all methods, subscriptions included, tax included. Money a provider later took back is not subtracted; it is shown beside it. |
+| Reversed | Payments the provider reported as reversed or refunded, by the time of that report. |
+| Method | Cash (desk, kiosk and office), mobile money, card, bank and other. Subscriptions are a separate split, so nothing is counted twice. |
+| Taken by | The kiosk for kiosk cash, else the signed-in person, else "Phone or system". |
+| Usual weekday | Average of the last four same weekdays, up to the same time of day. Shown only when all four have data. |
+| Unusual day | More than 30% away from the usual weekday, on a finished day. |
+| **Entries** | Visits by entry time, without cancelled entries. |
+| **Exits** | Visits by exit time. Includes visits closed by a supervisor, also shown apart. |
+| **Inside now** | Visits not closed at this moment. |
+| Full | Inside now ÷ `capacity` (new site setting). Without it, only the count. |
+| Average stay | Exit minus entry, for visits that left in the period, without supervisor closes. |
+| Money per entry | Collected without subscriptions ÷ casual entries. |
+| **Unpaid inside** | Casual visits inside and not fully paid. The fee may not be fixed yet. |
+| **Free exit** | Casual exit with a fee of zero, including the free minutes. |
+| **Unpaid exit** | Casual exit where the fee is higher than what was paid. Its value is the difference: a real figure, not an estimate. |
+| Manual opening | Each recorded opening that Zirp did not authorise itself. |
+| Estimated value | Manual openings with no known amount, and free exits past the free minutes × the site's typical fee. Always marked "estimate". |
+| Typical fee | Middle value (median) of casual fees paid in the last 30 days; needs at least 20. |
+| Often opened by hand | The same plate three or more times in 30 days. |
+| Entry without exit | Inside longer than a limit you set (default 24 hours), casual only. |
+| Cash at risk | Cash taken since that person's or kiosk's last approved close. |
+| Expected cash | Attended desk: cash payments since the last close. Kiosk: face value of the notes, with the change owed by the attendant shown apart. |
+| Cash difference | Counted minus expected. |
+| Waiting payments | Mobile prompts still open after 15 minutes, amounts that did not match, and kiosk cash cases to solve. |
+| Plate corrections | Reads corrected by a person ÷ all reads, by gate. Kept 180 days, like the reads. |
+| QR exits | Exits opened by scanning the ticket. Counted from the day this is installed. |
+| Subscriptions | Active now, new in the period, ending within 14 days, and ended without renewal in the last 30 days. |
+| Site status | **Down**: no contact with the lane PC, or no entry or exit camera working. **Needs attention**: a camera, printer, backup, disk or payment problem. **Good**: neither. |
+
+**Stale data.** If a lane PC has been silent for more than 5 minutes, the page
+says so next to the numbers. Sites in one database can be filtered; two separate
+Site Servers are **not** added together.
+
+## Daily close
+
+New table `cash_closes`. A close covers all cash since the same person's or
+kiosk's previous close, so every payment falls into exactly one. It goes from
+*counted* to *approved*. Approval stores the figures and locks the row, and the
+database refuses later changes. A correction is a new row that names the old
+one, with a reason. The site's day report adds up its closes and lists anyone
+who took cash and has not closed. The kiosk cash-box count stays and becomes the
+kiosk's part of this.
+
+## New endpoints
+
+| Endpoint | For | What |
+|---|---|---|
+| `GET /manager/summary?period=&site=` | `manager.view` | Everything on the home page. Periods: today, 7 days, 30 days, week, month |
+| `GET /manager/trends?days=30\|90&site=` | `manager.view` | Lines, peaks, visitor mix |
+| `GET /manager/items?kind=&period=&site=&page=` | `manager.view` | The list behind a number, without plates |
+| `GET /manager/items/{kind}/{id}` | `manager.plates` | One item with plate and photo; audited |
+| `GET /reports/daily-close`, `/reports/monthly` with `format=csv\|pdf` | `reports.view` | The two new reports |
+| `GET /reports/summary`, `/reports/*.csv` | also `reports.view` | Existing, with gate, person and method filters; plates hidden without `manager.plates` for these two roles |
+| `GET /cash-closes`, `POST /cash-closes` | `payments.create` (own) | See and enter a count |
+| `POST /cash-closes/{id}/approve`, `/correct` | new `cash.approve` | Supervisor and Admin |
+| `GET`, `PATCH /settings/digest`, `POST /settings/digest/sample` | `settings.manage` | New recipients need the password again |
+
+No answer contains secrets, camera addresses or raw error text; a test looks for
+them.
+
+## Digest
+
+Plain text with a small table: collected and change, cash difference, free and
+manual exits, busiest hour, open items, status. No plates, no pictures. It uses
+the existing retrying message queue. A unique key per site and day stops a
+second e-mail after a restart. If the server was off at the chosen time, it goes
+out later the same day.
+
+## Speed
+
+Counting is done by the database, in groups. There are no indexes today on entry
+time, exit time or payment confirmation time; one migration adds them, together
+with a column for reversals. Target with 1 million visits and payments: 0.3 s
+warm, 2 s cold. Measured on a throwaway PostgreSQL, never on the site's.
+
+## Order of work
+
+Each step is usable alone and gets its own commits and tests.
+
+1. **One definition of every number**, used by the desk Dashboard and reports; indexes; speed test.
+2. **Roles** and the 403 test.
+3. **Summary, items and trends** endpoints.
+4. **Back-office** home, details and trends.
+5. **Daily close**, on desk and back office.
+6. **Reports** as CSV and PDF, with a test that all totals agree to the cent.
+7. **Digest.**
+8. **Desktop** Manager page.
+
+Step 1 can change figures you see today (decisions 2 and 3). Before it ships,
+the report will list each old and new definition side by side.
+
+## Not included
+
+Refunding from the Manager view, assigning an open item to a named person,
+adding up separate Site Servers, a phone app, and forecasts.
