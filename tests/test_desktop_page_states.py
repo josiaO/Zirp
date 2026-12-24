@@ -409,6 +409,19 @@ def test_system_health_keeps_the_last_words_and_never_looks_well_when_it_is_not(
     server.answers["/health"] = FAILURES["unreachable"]
     page.refresh()
     assert page.state.text() == "OFFLINE" and page.panel.state == states.ERROR and not page.panel.stack.isHidden()
+    page.refresh()
+    assert page.summary.text().startswith("Last heard before that:") and page.summary.text().count("Last heard") == 1
+
+
+def test_a_message_is_near_the_top_even_of_a_very_tall_page(server):
+    tall = QLabel("content")
+    tall.setMinimumHeight(3000)
+    panel = states.StatePanel(tall)
+    panel.resize(800, 3000)
+    panel.show()
+    panel.show_setup("Not set up yet.", ("Set up", lambda: None))
+    _APP.processEvents()
+    assert panel.message.mapTo(panel, panel.message.rect().center()).y() < 300
 
 
 def test_a_form_is_not_read_again_over_what_was_typed(server):

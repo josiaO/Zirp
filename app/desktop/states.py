@@ -330,7 +330,7 @@ class StatePanel(QWidget):
         self.stack.addWidget(content)
         self.notice = QWidget()
         place = QVBoxLayout(self.notice)
-        place.addStretch(1)
+        place.addSpacing(80)            # not in the middle: a long page's middle is below the window
         self.busy = QProgressBar()
         self.busy.setRange(0, 0)
         self.busy.setTextVisible(False)
@@ -344,7 +344,7 @@ class StatePanel(QWidget):
         place.addWidget(self.busy, 0, Qt.AlignmentFlag.AlignHCenter)
         place.addWidget(self.message)
         place.addWidget(self.action, 0, Qt.AlignmentFlag.AlignHCenter)
-        place.addStretch(2)
+        place.addStretch(1)
         self.stack.addWidget(self.notice)
         watch = connection.current()
         if watch is not None:

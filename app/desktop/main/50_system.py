@@ -7,7 +7,7 @@ class SystemHealth(QWidget):
         title=QLabel("System Health"); title.setStyleSheet("font-size:24px;font-weight:700"); l.addWidget(title)
         note=QLabel("Parking stays up when one camera or the HVX host is degraded. The summary is in plain language.")
         note.setWordWrap(True); l.addWidget(note)
-        self.fresh=FreshnessLabel(amber=15, red=60)            # read every 4 s
+        self.fresh=FreshnessLabel(amber=15, red=60); self._last_words=""            # read every 4 s
         body=QWidget(); inner=QVBoxLayout(body); inner.setContentsMargins(0, 0, 0, 0)
         self.panel=StatePanel(body, what="System Health", freshness=self.fresh); l.addWidget(self.panel, 1)
         self.state=QLabel("…"); self.state.setStyleSheet("font-size:18px;font-weight:700"); inner.addWidget(self.state)
@@ -48,7 +48,9 @@ class SystemHealth(QWidget):
         self.panel.show_loading()
         def failed(message, exc):
             self._busy=False
-            self.state.setText("OFFLINE")           # the last words below stay, greyed, with their age
+            self.state.setText("OFFLINE")           # the last words below stay, greyed, and are called old
+            if self._last_words:
+                self.summary.setText(f"{screen_language.tr('Last heard before that:')}\n{self._last_words}")
             self.panel.show_error(exc or message, self.refresh)
         def done(result):
             self._busy=False
@@ -60,7 +62,8 @@ class SystemHealth(QWidget):
         if workstation is not None:
             data["workstation_clock"]=workstation
         self.state.setText(str(data.get("state") or state))
-        self.summary.setText(health_sentences(data, live))
+        self._last_words=health_sentences(data, live)
+        self.summary.setText(self._last_words)
         self.clock.setText(clock_summary(data.get("clock"), workstation))
         self.info.setPlainText(json.dumps(data, indent=2, default=str))
         self.panel.show_ready()

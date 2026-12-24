@@ -1296,4 +1296,7 @@ KISWAHILI: dict[str, str] = {
     "Show setup code": "Onyesha msimbo wa usanidi",
     "never": "kamwe",
     "not paid": "haijalipwa",
+
+    # ---- System Health ----------------------------------------------------
+    "Last heard before that:": "Taarifa ya mwisho kabla ya hapo:",
 }
