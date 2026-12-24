@@ -323,6 +323,7 @@ def test_two_sites_add_up_and_a_wrong_one_is_refused():
         assert (first["money"]["today"]["value"], second["money"]["today"]["value"], both["money"]["today"]["value"]) == (53500.5, 1000, 54500.5)
         for part in ("entries", "exits"):
             assert first["traffic"][part]["value"] + second["traffic"][part]["value"] == both["traffic"][part]["value"]
+        assert [row["id"] for row in second["all_sites"]] == [1, 2]
         assert second["traffic"]["entries"]["value"] == 2 and len(both["sites"]) == 2 and [card["id"] for card in second["sites"]] == [2]
         assert [(card["inside"], card["capacity"], card["full_percent"]) for card in both["sites"]] == [(4, 8, 50), (1, None, None)]
         assert manager_items.items(db, "payments", site=2, now=NOW)["total"] == 2
@@ -464,6 +465,23 @@ def client(sqlite_db):
     app.dependency_overrides.clear()
     app.dependency_overrides.update(before)
     manager.cache.clear()
+
+
+def test_which_lists_follow_the_period(db):
+    """The page shows the period filter only where it changes something."""
+    from app.services.manager_items import _ask
+
+    def asked(name, period):
+        return [str(part.compile(compile_kwargs={"literal_binds": False}).params) + str(part) for part in
+                manager_items.KINDS[name].where(_ask(db, period, None, NOW)[0])]
+    for name in manager_items.KINDS:
+        follows = asked(name, "today") != asked(name, "month")
+        assert follows is manager_items.items(db, name, now=NOW)["by_period"] is (name not in manager_items.AS_OF_NOW), name
+
+
+def test_the_filter_knows_every_site(db):
+    everything = manager_view.summary(db, now=NOW)["all_sites"]
+    assert [row["id"] for row in everything] == [1] and everything == manager_view.trends(db, now=NOW)["all_sites"]
 
 
 def test_routes(client):

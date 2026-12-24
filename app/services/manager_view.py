@@ -45,6 +45,11 @@ def only(rows: list[Site], site: int | None) -> int | None:
     return None if len(rows) < 2 else site
 
 
+def _choices(rows: list[Site], policy: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every site, for the page's filter: also those the filter leaves out now."""
+    return [{"id": row.id, "name": _name(row, policy)} for row in rows]
+
+
 def gate_names(db: Session) -> dict[int, str]:
     return dict(db.execute(select(Gate.id, Gate.name)).all())
 
@@ -309,7 +314,7 @@ def summary(db: Session, period: str = "today", site: int | None = None, now: da
     left, left_before = figures.exits(db, start, end, site), figures.exits(db, before, until, site)
     kinds = figures.subscriptions
     return {
-        "period": bounds["period"], "start": _iso(start), "end": _iso(end), "site": site,
+        "period": bounds["period"], "start": _iso(start), "end": _iso(end), "site": site, "all_sites": _choices(rows, policy),
         "generated_at": _iso(now), "as_of": as_of, "currency": policy.get("currency"),
         "status": {"level": site_health.DOWN if down else site_health.ATTENTION if lines else site_health.GOOD, "text": text},
         "stale": [text for card in cards for text in card["stale"]],
@@ -373,7 +378,7 @@ def trends(db: Session, days: int = 30, site: int | None = None, now: datetime |
     inside = [round(sum(of_day(hourly.inside, day)[hour] for day in shown) / max(1, len(shown)), 1) for hour in range(24)]
     mix = figures.visitors(db, edges[first], edges[-1], site)
     return {
-        "days": days, "site": site, "generated_at": _iso(now), "as_of": site_health.clock(now, now, policy), "currency": policy.get("currency"),
+        "days": days, "site": site, "all_sites": _choices(rows, policy), "generated_at": _iso(now), "as_of": site_health.clock(now, now, policy), "currency": policy.get("currency"),
         "start": _iso(edges[first]), "end": _iso(edges[-1]),
         "labels": _day_names(start, count)[first:],
         "money": [float(value) for value in money[first:]],

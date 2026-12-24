@@ -108,6 +108,11 @@ KINDS: dict[str, Kind] = {
 }
 
 
+# How things stand now, whatever period is chosen.
+AS_OF_NOW = {"waiting", "inside", "unpaid_inside", "no_exit", "often_by_hand", "applications", "subscriptions_active", "subscriptions_ending",
+             "subscriptions_ended"}
+
+
 class _Rows:
     """How each table's row is written. ``open_``: one item, with the plate, the photo and the words."""
 
@@ -244,7 +249,7 @@ def items(db: Session, name: str, period: str = "today", site: int | None = None
     order = (kind.time.asc(), kind.model.id.asc()) if kind.oldest_first else (kind.time.desc(), kind.model.id.desc())
     found = db.scalars(select(kind.model).where(*where).order_by(*order).offset((page - 1) * PAGE).limit(PAGE)).all()
     rows = _Rows(db, policy, ask.now)
-    return {"kind": name, "title": kind.title, "explain": kind.explain, "period": period, "site": site, "total": total, "page": page,
+    return {"kind": name, "title": kind.title, "explain": kind.explain, "period": period, "by_period": name not in AS_OF_NOW, "site": site, "total": total, "page": page,
             "pages": max(1, -(-total // PAGE)), "rows": [rows.row(kind, row) for row in found]}
 
 
