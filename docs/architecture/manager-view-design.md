@@ -163,6 +163,28 @@ Each step is usable alone and gets its own commits and tests.
 7. **Digest.**
 8. **Desktop** Manager page.
 
+**Step 4 is done:** the back office has the home page, `/admin/details` (the list
+behind a number, and one item) and `/admin/trends`. What the building settled:
+
+- **Who sees what:** everyone with `manager.view` starts on the new home page.
+  Others keep the old overview with lanes and latest payments.
+- **The period filter** belongs to the lower half of the home page. The sentence,
+  attention, money and site cards always show now.
+- **Charts** are drawn on the server as planned. A small script of our own adds
+  the reading under a finger, the mouse or the arrow keys, and every chart has its
+  numbers in a table too.
+- **Opening an item** is an ordinary link, never fetched ahead of a click, so the
+  audit log names only items somebody really opened.
+- **Reading again:** a button, and by itself when somebody comes back to a page
+  left open for over a minute. Never in the background.
+- **Not filtered:** a name in "by person" or "by reason" does not open its own list.
+- The lists say whether they follow the period, and the numbers name every site,
+  so that the page shows a filter only where it changes something.
+
+Looked at with three months of invented traffic at 360 and 1,280 pixels wide, as
+Manager, Owner, Admin and Operator. The first four parts end at 1,207 pixels on a
+phone, within two screens, with five lines of attention.
+
 **Step 3 is done:** `app/services/manager_view.py` (summary and trends),
 `manager_items.py` (lists and single items), `site_health.py` (status in plain
 words) and `app/api/manager.py` (the four routes). What the building settled:
