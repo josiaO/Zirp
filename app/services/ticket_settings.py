@@ -24,6 +24,8 @@ COLUMNS = {58: 32, 80: 48}
 LANGUAGES = ("en", "sw", "both")
 MAX_CUSTOM_LINES = 3
 MAX_LINE_CHARS = 48
+# From the print head to the blade: 12 to 20 mm on most ticket printers, more on those built into a gate post.
+CUT_FEED_MM = (5, 80)
 TOGGLES = ("show_rate", "show_gate", "show_reference", "show_exit_note")
 
 
@@ -41,6 +43,8 @@ def _defaults() -> dict[str, Any]:
         "show_gate": True,
         "show_reference": True,
         "show_exit_note": True,
+        # Paper pushed out before the cut, so the last words are not left for the next ticket.
+        "cut_feed_mm": 30,
     }
 
 
@@ -88,6 +92,14 @@ def validate(payload: dict[str, Any], current: dict[str, Any] | None = None) -> 
         if len(phone) > 24 or any(ch not in "0123456789+ -()" for ch in phone):
             raise ValueError("help_phone: digits, spaces, + - ( ) only, up to 24 characters.")
         merged["help_phone"] = phone
+    if "cut_feed_mm" in payload:
+        try:
+            feed = int(payload["cut_feed_mm"])
+        except (TypeError, ValueError):
+            feed = 0
+        if not CUT_FEED_MM[0] <= feed <= CUT_FEED_MM[1]:
+            raise ValueError(f"cut_feed_mm must be from {CUT_FEED_MM[0]} to {CUT_FEED_MM[1]}.")
+        merged["cut_feed_mm"] = feed
     for field in TOGGLES:
         if field in payload:
             if not isinstance(payload[field], bool):
@@ -128,6 +140,7 @@ def apply_to_document(document, db: Session | None, cfg: dict[str, Any] | None =
     document.header_lines = list(cfg["header_lines"])
     document.footer_lines = list(cfg["footer_lines"])
     document.help_phone = cfg["help_phone"]
+    document.cut_feed_mm = cfg["cut_feed_mm"]
     for field in TOGGLES:
         setattr(document, field, cfg[field])
     return document

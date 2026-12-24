@@ -119,3 +119,14 @@ def test_the_ticket_stays_short(language, most):
     document.qr_payload, document.paper_width_mm = LINK, 58
     layout = ticket_layout(document)
     assert len([line for line in layout if line.kind != "qr"]) <= most and all(line.kind in ("text", "row", "qr") for line in layout)
+
+
+@pytest.mark.parametrize("feed", [None, 5, 30, 60])
+def test_the_last_words_pass_the_blade_before_the_cut(feed):
+    document = _doc("both")
+    if feed is not None:
+        document.cut_feed_mm = feed
+    data = escpos_bytes(document)
+    after_words = data[data.rindex(b"Changanua getini ukiombwa.") + len(b"Changanua getini ukiombwa.\n"):]
+    assert after_words.endswith(b"\x1dV\x00") and data.count(b"\x1dV") == 1
+    assert after_words.count(b"\n") * 4 >= (30 if feed is None else feed)

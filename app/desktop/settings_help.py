@@ -130,6 +130,11 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
                      "Lugha inayochapishwa kwenye tiketi. Chaguo la zote mbili huchapisha Kiingereza na Kiswahili pamoja."),
         "Paper": ("The width of the paper roll in the printer. If lines break or run off the edge, choose the other one.",
                   "Upana wa karatasi kwenye printa. Mistari ikikatika au kutoka nje, chagua nyingine."),
+        "Blank paper before the cut": (
+            "How far the paper is pushed out before it is cut. Raise it when the last words come out on the next car's ticket. Lower it when there "
+            "is too much white at the end.",
+            "Karatasi inasukumwa kiasi gani kabla ya kukatwa. Ongeza kama maneno ya mwisho yanatoka kwenye tiketi ya gari linalofuata. Punguza "
+            "kama kuna nafasi nyeupe nyingi mwishoni."),
         "Lines under the name": ("Up to three lines of your own under the site name, such as the address or tax number.",
                                  "Hadi mistari mitatu yako chini ya jina la eneo, kama anwani au namba ya mlipakodi."),
         "Lines at the bottom": ("Up to three lines at the end of the ticket, such as a thank-you or the price of a lost ticket.",

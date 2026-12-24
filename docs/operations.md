@@ -226,13 +226,13 @@ restart.
 | --- | --- |
 | Language | English, Kiswahili, or both (labels side by side, each instruction in both) |
 | Paper | 80 mm roll (48 characters a line) or 58 mm roll (32). Pick the roll in the printer, or lines break badly |
+| Blank paper before the cut | How far the paper is pushed out before the blade falls (30 mm). Raise it when the last words of a ticket come out on the next one; lower it when the ticket ends in too much white |
 | Lines under the name | Up to 3: address, phone, TIN… The name itself is the site name from the **Site** tab |
 | Lines at the bottom | Up to 3: "Thank you · Asante", opening hours, the lost-ticket charge… |
 | Help phone | Printed as "Help: …" / "Msaada: …" |
 | Show rate, gate, reference, "scan it at the exit" line | Hide what your site doesn't need. Keep the reference if drivers type tickets at the kiosk |
 
-The ticket is kept short: about 8 cm with a QR of about 2.3 cm, on an office
-printer too. A smaller QR stops scanning when the print head is worn or the
+The ticket is kept short: about 10 cm with a QR of about 2.3 cm. A smaller QR stops scanning when the print head is worn or the
 paper is creased.
 
 **Preview** renders a sample ticket (plate `T123ABC`, not a real visit) with

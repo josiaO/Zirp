@@ -86,6 +86,10 @@ def test_preview_html_matches_the_printed_lines():
 def test_validation_rejects_what_would_not_print():
     with pytest.raises(ValueError):
         validate({"paper_width_mm": 76})
+    for feed in (0, 4, 81, "far"):
+        with pytest.raises(ValueError):
+            validate({"cut_feed_mm": feed})
+    assert validate({"cut_feed_mm": 45})["cut_feed_mm"] == 45 and validate({})["cut_feed_mm"] == 30
     with pytest.raises(ValueError):
         validate({"language": "fr"})
     with pytest.raises(ValueError):

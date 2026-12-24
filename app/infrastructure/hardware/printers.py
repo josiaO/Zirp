@@ -37,6 +37,7 @@ class ReceiptDocument:
     show_gate: bool = True
     show_reference: bool = True
     show_exit_note: bool = True
+    cut_feed_mm: int = 30              # paper pushed out after the last line, before the cut
 
     @property
     def columns(self) -> int:
@@ -415,7 +416,9 @@ def escpos_bytes(document: ReceiptDocument) -> bytes:
             parts.append(enc(line.text) + b"\n")
     if bold:
         parts.append(b"\x1bE\x00")
-    parts += [b"\n\n", b"\x1ba\x00", b"\x1dV\x00"]
+    # The blade sits above the print head: what has not passed it when it cuts comes out on the next car's
+    # ticket. Line feeds, because every printer knows them (4 mm each, a little more on some).
+    parts += [b"\x1b2", b"\n" * max(1, -(-int(document.cut_feed_mm) // 4)), b"\x1ba\x00", b"\x1dV\x00"]
     return b"".join(parts)
 
 

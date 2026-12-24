@@ -1299,4 +1299,7 @@ KISWAHILI: dict[str, str] = {
 
     # ---- System Health ----------------------------------------------------
     "Last heard before that:": "Taarifa ya mwisho kabla ya hapo:",
+
+    # ---- Tickets ----------------------------------------------------------
+    "Blank paper before the cut": "Karatasi tupu kabla ya kukata",
 }

@@ -853,6 +853,7 @@ class SettingsPage(QWidget):
         self.ticket_header.setPlaceholderText("Up to 3 lines under the site name, e.g.\nPlot 12, Ohio Street\nTIN 123-456-789")
         self.ticket_footer=QPlainTextEdit(); self.ticket_footer.setFixedHeight(72)
         self.ticket_footer.setPlaceholderText("Up to 3 lines at the bottom, e.g.\nThank you · Asante\nLost ticket: TZS 10,000")
+        self.ticket_cut=QSpinBox(); self.ticket_cut.setRange(5, 80); self.ticket_cut.setSingleStep(5); self.ticket_cut.setValue(30); self.ticket_cut.setSuffix(" mm")
         self.ticket_help=QLineEdit(); self.ticket_help.setPlaceholderText("0712 345 678"); self.ticket_help.setMaxLength(24)
         self.ticket_show_rate=QCheckBox("Show the parking rate")
         self.ticket_show_gate=QCheckBox("Show the entry gate")
@@ -861,6 +862,7 @@ class SettingsPage(QWidget):
         form=QFormLayout()
         form.addRow("Language", self.ticket_language)
         form.addRow("Paper", self.ticket_paper)
+        form.addRow("Blank paper before the cut", self.ticket_cut)
         form.addRow("Lines under the name", self.ticket_header)
         form.addRow("Lines at the bottom", self.ticket_footer)
         form.addRow("Help phone", self.ticket_help)
@@ -889,6 +891,8 @@ class SettingsPage(QWidget):
         self.ticket_header.setPlainText("\n".join(data.get("header_lines") or []))
         self.ticket_footer.setPlainText("\n".join(data.get("footer_lines") or []))
         self.ticket_help.setText(str(data.get("help_phone") or ""))
+        self.ticket_cut.setEnabled("cut_feed_mm" in data)       # an older Site Server has no such setting and refuses it
+        self.ticket_cut.setValue(int(data.get("cut_feed_mm") or 30))
         self.ticket_show_rate.setChecked(bool(data.get("show_rate", True)))
         self.ticket_show_gate.setChecked(bool(data.get("show_gate", True)))
         self.ticket_show_reference.setChecked(bool(data.get("show_reference", True)))
@@ -903,6 +907,7 @@ class SettingsPage(QWidget):
             "header_lines": lines(self.ticket_header),
             "footer_lines": lines(self.ticket_footer),
             "help_phone": self.ticket_help.text().strip(),
+            **({"cut_feed_mm": self.ticket_cut.value()} if self.ticket_cut.isEnabled() else {}),
             "show_rate": self.ticket_show_rate.isChecked(),
             "show_gate": self.ticket_show_gate.isChecked(),
             "show_reference": self.ticket_show_reference.isChecked(),
