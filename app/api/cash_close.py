@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.module_routes import ModuleRoute
 from app.db import get_db
 from app.models import User
 from app.security import require, require_any
@@ -30,7 +31,7 @@ class Correction(BaseModel):
 
 
 def register() -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(route_class=ModuleRoute)
 
     @router.get("/cash-closes")
     def closes(day: Day | None = None, site: int | None = Query(None, ge=1, le=LARGEST_ID), db: Session = Depends(get_db),

@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy.orm import Session
 
+from app.api.module_routes import ModuleRoute
 from app.db import get_db
 from app.models import User
 from app.security import require
@@ -23,7 +24,7 @@ TRENDS_SECONDS = 300.0
 
 
 def register() -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(route_class=ModuleRoute)
 
     def answer(key: str, make, seconds: float | None = None):
         try:
