@@ -59,10 +59,15 @@ class Dashboard(QWidget):
             button.clicked.connect(lambda _checked=False, value=key: self.set_period(value))
             group.addButton(button); bar.addWidget(button); self.period_buttons[key]=button
         bar.addStretch(1)
-        self.updated=QLabel(""); self.updated.setObjectName("muted"); bar.addWidget(self.updated)
+        self.updated=FreshnessLabel(amber=60, red=300); bar.addWidget(self.updated)
         refresh=QPushButton("Refresh"); refresh.setObjectName("secondary"); refresh.clicked.connect(self.refresh)
         bar.addWidget(refresh)
         self.layout.addLayout(bar)
+        content=QWidget()
+        self.state=StatePanel(content, what="Dashboard", freshness=self.updated)
+        self.layout.addWidget(self.state)
+        self.layout=QVBoxLayout(content); self.layout.setContentsMargins(0,0,0,0); self.layout.setSpacing(10)
+        self._failed={}                 # which of the three reads failed last time, and why
 
         # Headline figures, in one row.
         self.grid=QGridLayout(); self.grid.setSpacing(8); self.layout.addLayout(self.grid)
@@ -133,8 +138,7 @@ class Dashboard(QWidget):
         self._summary_loading=False
         # The page loaded once and then froze: an operator who opened it at
         # night still saw that night's last plate and counts the next day.
-        self._auto=QTimer(self); self._auto.setInterval(DASHBOARD_REFRESH_MS)
-        self._auto.timeout.connect(self._auto_refresh)
+        self._auto=PageTimer(self, DASHBOARD_REFRESH_MS, self._auto_refresh)
         self._auto.start()
         self._summary_ticks=0
         QTimer.singleShot(0, self.refresh)
@@ -200,14 +204,29 @@ class Dashboard(QWidget):
         self.period=period
         for key, button in self.period_buttons.items():
             button.setChecked(key==period)
+        self.state.show_loading()       # the old charts stay until the new ones are here
         self._load_summary()
         self._load_breakdown()
+    def _read(self, part, error=None):
+        """One of the three reads ended. What loaded is shown; what did not is named."""
+        if error is None:
+            self._failed.pop(part, None)
+        else:
+            self._failed[part]=error
+        if not self._failed:
+            self.state.show_ready()
+            return
+        part, error=next(iter(self._failed.items()))
+        self.state.what={"live": "Lanes and alerts not updated", "summary": "Figures not updated", "split": "Splits not updated"}[part]
+        self.state.show_error(error, self.refresh)
     def refresh(self, summary=True):
+        if not self.state.has_data:
+            self.state.show_loading()
         if not self._loading:
             self._loading=True
             w=Worker(lambda: api.get("/dashboard"))
             w.done.connect(self._apply)
-            w.failed.connect(lambda e: self.alert.setText(f"Unable to load dashboard: {e}"))
+            w.failed.connect(lambda e, w=w: self._read("live", w.error or e))
             w.finished.connect(lambda: setattr(self, "_loading", False))
             self._keep(w); w.start()
         if summary:
@@ -227,7 +246,7 @@ class Dashboard(QWidget):
                 self._load_breakdown()          # another period was chosen meanwhile
         w=Worker(lambda: api.get(f"/dashboard/breakdown?period={period}", timeout=30))
         w.done.connect(lambda data, p=period: self._apply_breakdown(data, p))
-        w.failed.connect(self._breakdown_failed)
+        w.failed.connect(lambda e, w=w: self._breakdown_failed(w.error or e))
         w.finished.connect(finished)
         self._keep(w); w.start()
     def _breakdown_failed(self, error):
@@ -235,7 +254,7 @@ class Dashboard(QWidget):
             self._breakdown_supported=False
             self._place_cards(again=True)
             return
-        self.updated.setText(f"Not updated: {error}")
+        self._read("split", error)
     def _load_summary(self):
         if self._summary_loading or not self._summary_supported:
             return
@@ -243,7 +262,7 @@ class Dashboard(QWidget):
         period=self.period
         w=Worker(lambda: api.get(f"/dashboard/summary?period={period}", timeout=20))
         w.done.connect(lambda data, p=period: self._apply_summary(data, p))
-        w.failed.connect(self._summary_failed)
+        w.failed.connect(lambda e, w=w: self._summary_failed(w.error or e))
         def finished():
             self._summary_loading=False
             if period != self.period:
@@ -257,12 +276,17 @@ class Dashboard(QWidget):
             for card in self.cards:
                 card.setVisible(False)
             return
-        self.updated.setText(f"Not updated: {error}")
+        self._read("summary", error)
 
     # ---- the live overview (/dashboard): lanes, alerts, figures as a fallback ----
     def _apply(self, data):
         data=data or {}
         self._live=data
+        self._read("live")
+        if data.get("cameras")==0 and not data.get("lanes") and not data.get("entries_today"):
+            guide=self._open_checklist if api.can("settings.manage") else None
+            self.state.show_setup("No gate or camera is set up yet. " + ("The checklist shows what to do, in order."
+                                  if guide else "Ask an administrator to finish the setup."), ("Open the setup checklist", guide) if guide else None)
         if not self._summary_supported or self._summary is None:
             self._fill_tiles_from_live(data)
         else:
@@ -320,6 +344,7 @@ class Dashboard(QWidget):
         if period != self.period or not isinstance(data, dict):
             return
         self._summary=data
+        self._read("summary")
         f=data.get("figures") or {}
         currency=data.get("currency") or ""
         labels=list(data.get("labels") or [])
@@ -382,12 +407,12 @@ class Dashboard(QWidget):
         self.visitors.chart.set_rows([(VISITOR_KINDS.get(v.get("kind"), str(v.get("kind", "")).title()), v.get("count", 0),
                                        str(v.get("count", 0)), None) for v in visitors])
         self.visitors.fill_table(["Kind", "Entries"], [[screen_language.tr(VISITOR_KINDS.get(v.get("kind"), v.get("kind"))), v.get("count")] for v in visitors])
-        self.updated.setText(screen_language.tr("Updated {}").format(QTime.currentTime().toString("HH:mm:ss")))
 
     # ---- the splits (/dashboard/breakdown) -------------------------------
     def _apply_breakdown(self, data, period):
         if period != self.period or not isinstance(data, dict) or "gates" not in data:
             return
+        self._read("split")
         tr=screen_language.tr
         people=bool(data.get("people"))
         if people != self._people:
@@ -457,6 +482,11 @@ class Dashboard(QWidget):
         self.backup_problem.setVisible(bool(problems))
         self.open_reports.setVisible(due or bool(problems))
         self.snooze_backup.setVisible(due)
+    def _open_checklist(self):
+        window=QWidget.window(self)
+        row=window.page_row("Setup checklist") if hasattr(window, "page_row") else -1
+        if row>=0:
+            window.nav.setCurrentRow(row)
     def _open_reports(self):
         window=self.window()
         nav=getattr(window, "nav", None)

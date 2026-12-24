@@ -1,14 +1,26 @@
 """Per-camera display lifecycle and recognition evidence controller."""
+import logging
+import time
+from datetime import datetime
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, Qt, QSize, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QImageReader, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QFrame, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect, QInputDialog, QMessageBox
 from app.services.live_pair import camera_label
+from . import connection
 from .api import api
-from .common import Worker, _stop_thread, is_technician, source_label
+from .common import Worker, _stop_thread, is_technician, run_task, source_label
+from .i18n import tr
+from .site_format import site_when
+from .theme import state_colour
 from .streams import MjpegStream
 from .frame_mailbox import FrameOrderGuard
 from .live_pane_ui import build_live_pane
 from .video import VideoCanvas
+from .states import age_words, confirm, hint, problem, safe_text, say, warn
+
+log = logging.getLogger("smartpark.desktop")
+STUCK_AFTER = 10.0         # seconds one plate reading may take
+FROZEN_AFTER = 4.0        # seconds without a new frame before the picture is called old
 
 
 class CameraLivePane(QFrame):
@@ -33,6 +45,9 @@ class CameraLivePane(QFrame):
         self._alpr_timer=QTimer(self); self._alpr_timer.setInterval(2000); self._alpr_timer.timeout.connect(self._tick_alpr)
         self._paint_busy=False
         self._shown_jpeg=b""
+        self._frame_at=0.0
+        self._is_frozen=False
+        self._still=QTimer(self); self._still.setInterval(1000); self._still.timeout.connect(self._watch_picture); self._still.start()
         self._pending_live=b""
         self._order=FrameOrderGuard()
         self._held_car=None
@@ -82,6 +97,26 @@ class CameraLivePane(QFrame):
         if idx>=0: self.picker.setCurrentIndex(idx)
         else: self.picker.setCurrentIndex(0)
         self.picker.blockSignals(False)
+    def _server_away(self):
+        """Nothing to ask while the plane this camera hangs on cannot answer (a lane PC keeps its own cameras)."""
+        return connection.resting() and self._runtime_api() is api
+    def _watch_picture(self):
+        """A picture that stopped is said to be old, never shown as live."""
+        if self.camera_id() is None or self._paused or not self._shown_jpeg or not self._frame_at:
+            self._frozen_for(0)
+            return
+        self._frozen_for(time.monotonic() - self._frame_at)
+    def _frozen_for(self, seconds):
+        frozen=seconds >= FROZEN_AFTER
+        if frozen:
+            self.frozen.setText(tr("Frozen for {}. This is an old picture.").format(age_words(seconds)))
+        if frozen != self._is_frozen:
+            self._is_frozen=frozen
+            self.frozen.setVisible(frozen)
+            effect=None
+            if frozen:
+                effect=QGraphicsOpacityEffect(self.video); effect.setOpacity(0.45)
+            self.video.setGraphicsEffect(effect)
     def _keep(self, worker):
         self._workers.append(worker)
         worker.finished.connect(lambda w=worker: self._workers.remove(w) if w in self._workers else None)
@@ -112,6 +147,9 @@ class CameraLivePane(QFrame):
             self._last_overlay=None
             self._last_jpeg=b""
             self._shown_jpeg=b""
+            self._frame_at=0.0
+            self._frozen_for(0)
+            self.command.setVisible(False)
             self._pending_live=b""
             self._order.reset()
             self.plate.setText("—")
@@ -253,12 +291,11 @@ class CameraLivePane(QFrame):
         return QImage.fromData(jpeg)
     def _tick_calibration(self):
         """Fetch the camera's calibration (every 10 s) and live plate boxes."""
-        import time as _time
         cid=self.camera_id()
-        if cid is None or self._calib_busy or not self.isVisible() or not self.overlays_toggle.isChecked():
+        if cid is None or self._calib_busy or self._server_away() or not self.isVisible() or not self.overlays_toggle.isChecked():
             return
         self._calib_busy=True
-        need_config=_time.monotonic() - self._calib_config_at > 10
+        need_config=time.monotonic() - self._calib_config_at > 10
         generation=self._live_gen
         def fetch():
             api_=self._runtime_api()
@@ -267,7 +304,7 @@ class CameraLivePane(QFrame):
             config=None
             if need_config:
                 try: config=api_.get(f"/cameras/{cid}/calibration", timeout=4)
-                except Exception: pass
+                except Exception as exc: log.debug("Camera %s: calibration not read (%s); the last one stays.", cid, type(exc).__name__)
             try: live=api_.get(f"/cameras/{cid}/calibration/live", timeout=4)
             except Exception: live=None
             return live, config
@@ -282,7 +319,7 @@ class CameraLivePane(QFrame):
                 self._calib["test_mode"]=bool((live.get("test_mode") or {}).get("enabled"))
             if config is not None:
                 self._calib["config"]=(config or {}).get("calibration") or {}
-                self._calib_config_at=_time.monotonic()
+                self._calib_config_at=time.monotonic()
         w=Worker(fetch)
         w.done.connect(done)
         w.finished.connect(lambda: setattr(self, "_calib_busy", False))
@@ -294,7 +331,6 @@ class CameraLivePane(QFrame):
         read; it is drawn dashed and grey, so it is visible but not mistaken
         for one that refuses plates. Hiding it made a drawn zone look lost.
         """
-        from app.desktop.i18n import tr
         calib=getattr(self, "_calib", None) or {}
         config=calib.get("config") or {}
         width, height = image.width(), image.height()
@@ -413,6 +449,8 @@ class CameraLivePane(QFrame):
             if not self._set_pixmap(self.video, jpeg, self._last_overlay):
                 self.video.setText("Waiting for a JPEG frame")
             else:
+                self._frame_at=time.monotonic()
+                self._frozen_for(0)
                 self.status.setText("Live")
                 self._mjpeg_retry_ms = 1000
         finally:
@@ -428,11 +466,12 @@ class CameraLivePane(QFrame):
                 self.video.setText("Waiting for the first frame.\nPlate recognition can continue while this picture reconnects.")
             self.status.setText("Waiting for live video")
             return
-        self.status.setText(text)
-        self.video.setText(text)
+        self.status.setText(safe_text(text))
+        if not self._shown_jpeg:            # the last picture stays, marked as frozen
+            self.video.setText(safe_text(text))
     def _tick_alpr(self):
         cid=self.camera_id()
-        if cid is None or self._alpr_busy or self._paused: return
+        if cid is None or self._alpr_busy or self._paused or self._server_away(): return
         self._alpr_busy=True
         generation=self._live_gen
         w=Worker(lambda: self._runtime_api().get(f"/cameras/{cid}/plates", timeout=8))
@@ -475,7 +514,9 @@ class CameraLivePane(QFrame):
         if src: live_bits.append(str(src))
         if fps: live_bits.append(f"{fps:g} fps")
         if age is not None: live_bits.append(f"{int(round(age))} ms")
-        if payload.get("live"):
+        if self._is_frozen:
+            pass                            # the server still has video, this screen does not
+        elif payload.get("live"):
             if is_technician():
                 self.status.setText("Live" + ((" · " + " · ".join(live_bits)) if live_bits else ""))
             else:
@@ -490,7 +531,7 @@ class CameraLivePane(QFrame):
         conf_txt=f"{pct}%" if pct is not None else ""
         source=source_label(shown.get("source") or fusion.get("method") or "")
         side=shown.get("lane_direction") or (self.camera or {}).get("side") or (self.camera or {}).get("lane_direction") or ""
-        when=str(shown.get("created_at") or "")[:19].replace("T"," ")
+        when=site_when(shown.get("created_at"), empty="")
         held=bool(shown.get("pending_confirmation") or shown.get("needs_review") or fusion.get("needs_review"))
         low=pct is not None and pct < 80
         if plate:
@@ -510,7 +551,9 @@ class CameraLivePane(QFrame):
                 self.details.setText("FastALPR · waiting for a stopped plate in the detection zone.")
             self.decision.setText("")
             self.hold_label.setText("")
-        error=(payload.get("recognition") or {}).get("last_error")
+        reading=payload.get("recognition") or {}
+        self._show_reading(reading)
+        error=reading.get("last_error")
         if error:
             self.details.setText(f"Recognition: {error}")
         refused=payload.get("refused") or {}
@@ -530,6 +573,24 @@ class CameraLivePane(QFrame):
         evidence=payload.get("evidence") or shown
         self._load_evidence(self.last_snap, evidence.get("snapshot_url"))
         self._load_evidence(self.crop, evidence.get("crop_url"))
+    def _show_reading(self, reading):
+        """Is something reading plates here, in words."""
+        if not reading.get("recognition_state"):
+            self.reading.setVisible(False)          # not known is not shown as good
+            return
+        frame=reading.get("last_frame_at") or 0      # both moments come from the server's own clock
+        started=reading.get("last_recognition_started_at") or 0
+        if reading.get("last_error"):
+            text, colour="Plate recognition: problem", "warning"
+        elif reading.get("recognition_inflight") and frame - started > STUCK_AFTER:
+            text, colour="Plate recognition: stuck", "bad"
+        elif not frame:
+            text, colour="Plate recognition: waiting for video", "warning"
+        else:
+            text, colour="Plate recognition: running", "good"
+        self.reading.setText(text)
+        self.reading.setStyleSheet(f"color:{state_colour(colour)}")
+        self.reading.setVisible(True)
     def _load_evidence(self, label, path):
         if not path:
             return
@@ -564,14 +625,35 @@ class CameraLivePane(QFrame):
         verb="close" if action=="close" else "open"
         title="Close this side" if verb=="close" else "Open this side"
         if not cam:
-            QMessageBox.information(self,title,"No camera on this side."); return
+            hint(self,title,"No camera on this side."); return
         side=cam.get("side") or cam.get("lane_direction") or "this side"
         prompt=f"{'Close' if verb=='close' else 'Pulse'} only {cam.get('name') or side} — not the other side of this lane?"
-        if QMessageBox.question(self,title,prompt)!=QMessageBox.Yes: return
+        if not confirm(self,title,prompt): return
         reason,ok=QInputDialog.getText(self,title,"Reason", text=f"manual {verb}")
-        if ok and reason:
-            try: QMessageBox.information(self,"Barrier",str(self._runtime_api().post(f"/cameras/{cam['id']}/barrier/open",{"reason":reason,"action":verb}, timeout=20)))
-            except Exception as e: QMessageBox.critical(self,"Barrier",str(e))
+        if not (ok and reason):
+            return
+        opening=verb=="open"
+        client, cid=self._runtime_api(), cam["id"]
+        def done(result):
+            self._command_said("ok" if (result or {}).get("ok", True) else "error",
+                               "Open command sent" if opening else "Close command sent", str((result or {}).get("message") or ""))
+        def failed(message, exc):
+            if getattr(exc, "timed_out", False):
+                # The command may have arrived: "failed" would make somebody press again.
+                self._command_said("warning", "Not known if the barrier moved", "No answer in time. Look at the barrier before you press again.")
+            else:
+                self._command_said("error", "Barrier did not open" if opening else "Barrier did not close", message)
+        self._command_said("busy", "Opening…" if opening else "Closing…")
+        run_task(self, lambda: client.post(f"/cameras/{cid}/barrier/open",{"reason":reason,"action":verb}, timeout=20), done,
+                 buttons=(self.open_btn, self.close_btn), busy_text=None, on_error=failed)
+
+    def _command_said(self, level, what, more=""):
+        """The last command of this side and how it ended, with the time; it stays until the next one."""
+        text=f"{tr(what)} · {datetime.now():%H:%M:%S}" + (f" · {tr(safe_text(more))}" if more and more != what else "")
+        self.command.setText(text)
+        colour={"ok":"good","warning":"warning","error":"bad"}.get(level)
+        self.command.setStyleSheet(f"font-weight:700;color:{state_colour(colour)}" if colour else "font-weight:700")
+        self.command.setVisible(True)
 
     def _camera_side(self):
         cam=self.camera or {}
@@ -588,17 +670,21 @@ class CameraLivePane(QFrame):
         """The entry camera missed this car: read now and print its ticket."""
         cam=self.camera
         if not cam or self._camera_side() not in {"ENTRY", "BOTH"}:
-            QMessageBox.information(self,"Print ticket","Choose the entry camera for this lane first."); return
+            hint(self,"Print ticket","Choose the entry camera for this lane first."); return
         typed,ok=QInputDialog.getText(
             self,"Print ticket",
             f"{cam.get('name') or 'Entry'}: Zirp takes a picture now and reads the plate.\n"
             "Type the plate only if you can see it (leave empty to use the camera's read):")
         if not ok:
             return
-        try:
-            data=self._runtime_api().post(f"/lanes/{cam['id']}/entry-fallback",{"plate":typed.strip()},timeout=40) or {}
-        except Exception as e:
-            QMessageBox.critical(self,"Print ticket",str(e)); return
+        client, cid=self._runtime_api(), cam["id"]
+        self._command_said("busy", "Reading the plate and printing the ticket…")
+        run_task(self, lambda: client.post(f"/lanes/{cid}/entry-fallback",{"plate":typed.strip()},timeout=40), self._ticket_done,
+                 buttons=self.ticket_btn, busy_text=None,
+                 on_error=lambda message, exc: self._command_said("error", "No ticket", message))
+
+    def _ticket_done(self, data):
+        data=data or {}
         plate=data.get("plate") or "?"
         if data.get("placeholder"):
             how="No plate could be read. The ticket's QR code is this car's only identity at the exit."
@@ -606,21 +692,30 @@ class CameraLivePane(QFrame):
             how=f"Plate typed by you (camera read: {data.get('read_plate') or 'nothing'})."
         else:
             how=f"Plate read by the camera ({float(data.get('read_confidence') or 0):.0%})."
-        QMessageBox.information(self,"Print ticket",f"{plate}\n\n{how}\n\n{data.get('message') or data.get('reason') or ''}")
+        self._command_said("ok" if data.get("ok", True) else "error", f"Ticket for {plate}")
+        warn(self,"Print ticket",f"{plate}. {tr(how)} {tr(str(data.get('message') or data.get('reason') or ''))}".strip())
         self._tick_alpr()
 
     def exit_scan(self):
         """Let a car out by its ticket QR when the exit camera did not read it."""
         cam=self.camera
         if not cam or self._camera_side() not in {"EXIT", "BOTH"}:
-            QMessageBox.information(self,"Scan ticket","Choose the exit camera for this lane first."); return
+            hint(self,"Scan ticket","Choose the exit camera for this lane first."); return
         raw,ok=QInputDialog.getText(self,"Scan ticket","Scan the ticket's QR code (or type its reference):")
         if not ok or not raw.strip():
             return
-        try:
-            result=self._runtime_api().post("/exit/qr-scan",{"gate_id":cam.get("gate_id"),"camera_id":cam.get("id"),"raw_scan":raw.strip()},timeout=20) or {}
-        except Exception as e:
-            QMessageBox.critical(self,"Scan ticket",str(e)); return
+        client=self._runtime_api()
+        body={"gate_id":cam.get("gate_id"),"camera_id":cam.get("id"),"raw_scan":raw.strip()}
+        self._command_said("busy", "Checking the ticket…")
+        def failed(message, exc):
+            self.command.setVisible(False)
+            problem(self,"Scan ticket",message,exc)
+        run_task(self, lambda: client.post("/exit/qr-scan",body,timeout=20), self._scan_done,
+                 buttons=self.scan_btn, busy_text=None, on_error=failed)
+
+    def _scan_done(self, result):
+        result=result or {}
+        self.command.setVisible(False)
         message=str(result.get("message") or result.get("reason") or "Done.")
         mismatch=result.get("plate_mismatch")
         if mismatch:
@@ -628,23 +723,23 @@ class CameraLivePane(QFrame):
                 f"The exit camera read {mismatch.get('camera_plate')}, but this ticket is for "
                 f"{mismatch.get('session_plate')}. Look at the car before it leaves.\n\n{message}")
         elif result.get("pay_required"):
-            QMessageBox.warning(self,"Scan ticket",f"Payment needed before this car can leave.\n\n{message}")
+            warn(self,"Scan ticket",f"{tr('Payment needed before this car can leave.')} {tr(message)}")
         else:
-            QMessageBox.information(self,"Scan ticket",message)
+            say(self,"Scan ticket",message)
 
     def correct_plate(self):
         cam=self.camera
         if not cam:
-            QMessageBox.information(self,"Correct plate","No camera on this side."); return
+            hint(self,"Correct plate","No camera on this side."); return
         shown=self._held_car or {}
         current=str(shown.get("plate") or "")
         text,ok=QInputDialog.getText(self,"Correct plate","Plate (leave as-is to confirm)", text=current)
         if not ok:
             return
-        try:
-            body={"plate": text.strip() or current, "capture_id": shown.get("id"), "confirm": True}
-            data=self._runtime_api().post(f"/cameras/{cam['id']}/plate-corrections", body, timeout=20)
-            QMessageBox.information(self,"Plate",str((data or {}).get("message") or data))
+        body={"plate": text.strip() or current, "capture_id": shown.get("id"), "confirm": True}
+        client, cid=self._runtime_api(), cam["id"]
+        def done(data):
+            say(self,"Plate",str((data or {}).get("message") or "Plate saved."))
             self._tick_alpr()
-        except Exception as e:
-            QMessageBox.critical(self,"Correct plate",str(e))
+        run_task(self, lambda: client.post(f"/cameras/{cid}/plate-corrections", body, timeout=20), done,
+                 buttons=self.correct_btn, busy_text="Saving…", title="Correct plate")
