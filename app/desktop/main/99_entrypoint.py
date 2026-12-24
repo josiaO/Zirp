@@ -226,7 +226,7 @@ def main():
         from app.desktop import cpu_watch
         cpu_watch.start()          # logs what is busy when the desktop uses a lot of CPU
     except Exception:
-        pass
+        LOG.warning("The CPU watch did not start", exc_info=True)
     present_main_window(w, kiosk=config.is_kiosk)
     return app.exec()
 

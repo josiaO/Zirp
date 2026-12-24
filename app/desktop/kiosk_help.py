@@ -8,11 +8,14 @@ out the reply.
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+log = logging.getLogger("smartpark.desktop")
 
 REASONS = {
     "help": "needs help",
@@ -86,14 +89,14 @@ def ring() -> None:
 
             winsound.PlaySound(str(RING), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
             return
-        except Exception:
-            pass
+        except Exception as exc:
+            log.info("The help ring could not play (%s); beeping instead", type(exc).__name__)
     try:
         from PySide6.QtWidgets import QApplication
 
         QApplication.beep()
-    except Exception:
-        pass
+    except Exception as exc:
+        log.warning("No sound for a kiosk's call for help (%s)", type(exc).__name__)
 
 
 def play_voice(data: bytes, suffix: str) -> Path:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 import socket
@@ -12,6 +13,8 @@ import traceback
 import urllib.request
 
 from app.branding import PRODUCT_NAME
+
+log = logging.getLogger("smartpark.desktop")
 
 
 # First startup can include Alembic migrations, database bootstrap and an
@@ -43,8 +46,8 @@ def _prepend_path(*folders: Path) -> None:
             for folder in parts:
                 try:
                     add(folder)
-                except Exception:
-                    pass
+                except OSError as exc:
+                    log.info("Folder not added for libraries: %s", exc)
 
 
 def _prepare_env(root: Path) -> None:
@@ -148,8 +151,8 @@ def _site_service_launch_tail() -> str:
         useful = [line.strip() for line in lines if line.strip()]
         if useful:
             return " Last output: " + " | ".join(useful[-8:])[-1200:]
-    except Exception:
-        pass
+    except OSError as exc:
+        log.info("The Site Service's last output could not be read: %s", exc)
     return ""
 
 
@@ -396,8 +399,8 @@ def pipeline_needs(local_url: str) -> dict:
             data = json.loads(response.read().decode("utf-8") or "{}")
         if isinstance(data, dict) and data.get("known"):
             return data
-    except Exception:
-        pass
+    except Exception as exc:
+        log.info("Which helpers the cameras need is not known (%s): starting all of them", type(exc).__name__)
     return {"media_service_needed": True, "recognition_worker_needed": True}
 
 

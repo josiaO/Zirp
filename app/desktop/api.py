@@ -59,8 +59,8 @@ def stream_http_error(response: httpx.Response) -> str:
             detail = body.get("detail") if isinstance(body, dict) else None
             if isinstance(detail, str) and detail.strip():
                 return f"HTTP {code}: {detail.strip()[:240]}"
-        except Exception:
-            pass
+        except ValueError:
+            log.debug("A camera stream refusal was not JSON; shown as it came")
     return f"HTTP {code}: {text[:240]}"
 
 
@@ -396,8 +396,8 @@ class ApiClient:
         if self.token:
             try:
                 self._request("post", "/auth/logout", json={}, timeout=5)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.info("The Site Server was not told of the sign-out (%s); it ends the sign-in itself", type(exc).__name__)
         self.token = ""
         self.username = ""
         self.permissions = set()
@@ -416,7 +416,8 @@ class ApiClient:
             return False
         try:
             owner.login_device(*device)
-        except Exception:
+        except Exception as exc:
+            log.warning("This kiosk could not sign in again by itself (%s)", type(exc).__name__)
             return False
         self.token = owner.token
         return True

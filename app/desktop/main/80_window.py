@@ -19,8 +19,9 @@ def apply_site_screen_language():
     if hasattr(api, "base_url"):
         try:
             site_language=(api.get("/settings/site", timeout=5) or {}).get("language")
-        except Exception:
-            site_language=None   # no permission or no answer: the last one seen stays
+        except Exception as exc:
+            LOG.info("The site's language is not known (%s): the last one seen stays", type(exc).__name__)
+            site_language=None
     if site_language:
         screen_language.remember_site_language(site_language)
     screen_language.set_language(screen_language.resolve(site_language=site_language))

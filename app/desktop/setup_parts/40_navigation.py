@@ -240,7 +240,7 @@ class _SetupNavigationMixin:
                     "database": self.current.database,
                 }), state=RECOVERY_REQUIRED)
             except Exception:
-                pass
+                log.exception("The unfinished setup could not be marked for repair")
             QMessageBox.critical(self, "Setup failed", str(exc))
             return
         super().accept()

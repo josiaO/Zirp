@@ -13,6 +13,7 @@ View › Language. It applies when the main window is built.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Callable
 
@@ -21,6 +22,8 @@ from PySide6.QtCore import QEvent, QObject, QSettings
 from .i18n_sw import KISWAHILI as SCREENS
 from .settings_help import KISWAHILI as SETTINGS_HELP
 from app.services.settings_help import HELP, HELP_SW
+
+log = logging.getLogger("smartpark.desktop")
 
 LANGUAGES = (("en", "English"), ("sw", "Kiswahili"))
 CHOICES = ("site", "en", "sw")
@@ -230,7 +233,7 @@ class _PolishFilter(QObject):
             try:
                 _translate_widget(watched)
             except Exception:
-                pass
+                log.debug("A widget stays in English", exc_info=True)
         return False
 
 
