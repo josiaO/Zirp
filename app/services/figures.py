@@ -8,6 +8,8 @@ docs/architecture/manager-view-design.md.
   caller works them out in site time.
 * Test visits, test payments and cancelled entries (the car turned away before
   the barrier opened) never count.
+* ``site`` keeps to one of the sites in this database; None is all of them.
+  Money belongs to the site and the entry gate of its visit.
 * The database does the counting, in groups. Times are grouped in quarters of an
   hour, which every time zone's midnight falls on, and put in the site's hours
   or days here: that stays right on the day the clocks change.
@@ -21,13 +23,16 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable, Iterable
 
-from sqlalchemy import BigInteger, and_, case, func, or_, select
+from sqlalchemy import BigInteger, Numeric, String, and_, case, cast, func, or_, select
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.functions import FunctionElement
 
 from app.domain.parking_engine import ENTRY_CANCELLED
-from app.models import KioskDevice, ManualOpenEvent, ParkingSession, PaymentIntent, PaymentTransaction, User
+from app.domain.site import DEFAULT_SITE_ID
+from app.domain.subscriptions import ACTIVE as SUBSCRIBED
+from app.models import (AuditLog, CashBoxCollection, Gate, KioskDevice, ManualOpenEvent, ParkingSession, PaymentIntent, PaymentTransaction,
+                        Subscription, User, VehicleCapture)
 from app.services.simulation import OPEN_STATUSES
 
 SLOT_SECONDS = 900
@@ -42,6 +47,14 @@ _METHODS = {
 # Taken by hand or by a kiosk: a request that ends without money there is a driver who changed their mind.
 _NOT_ONLINE = ("kiosk_manual", "kiosk_cash", "desk", "simulated")
 _FAILED = ("FAILED", "CANCELLED", "EXPIRED", "MISMATCH")
+_CASH_CODES = tuple(prefix + code for code, name in _METHODS.items() if name == CASH for prefix in ("", "DESK_"))
+UNUSUAL_PERCENT = 30
+WAITING_AFTER = timedelta(minutes=15)
+MISMATCH_KEPT = timedelta(days=30)
+TYPICAL_FEE_DAYS, TYPICAL_FEE_VISITS = 30, 20
+REPEAT_DAYS, REPEAT_TIMES = 30, 3
+ENDING_WITHIN, ENDED_WITHIN = timedelta(days=14), timedelta(days=30)
+CASH_WITHOUT_A_CLOSE = timedelta(days=30)
 
 
 class _epoch(FunctionElement):
@@ -104,6 +117,7 @@ class _Row:
     taker: str
     count: int
     amount: Decimal
+    gate_id: int | None = None
 
 
 class Takings:
@@ -132,35 +146,47 @@ class Takings:
         return {PARKING: Sum(), SUBSCRIPTIONS: Sum(), **self.by(lambda row: row.kind)}
 
 
-def counted_payments(start: datetime, end: datetime) -> tuple:
+def _of_site(row, site: int | None, *, bought) -> tuple:
+    """The payment (or prompt) of a visit, or else of a subscription, at this site. Anything else is the first site's."""
+    if site is None:
+        return ()
+    # A visit of its own: the query around it may already have the visits in it.
+    visits = aliased(ParkingSession)
+    visit = select(visits.site_id).where(visits.id == row.session_id).correlate(row).scalar_subquery()
+    account = select(func.min(Subscription.site_id)).where(bought == row.id).correlate(row).scalar_subquery()
+    return (func.coalesce(visit, account, DEFAULT_SITE_ID) == site,)
+
+
+def counted_payments(start: datetime, end: datetime, site: int | None = None) -> tuple:
     """Collected: money a payment brought in, at the moment it was confirmed."""
     return (PaymentTransaction.status == "SUCCEEDED", PaymentTransaction.is_test.is_not(True),
-            PaymentTransaction.confirmed_at >= start, PaymentTransaction.confirmed_at < end)
+            PaymentTransaction.confirmed_at >= start, PaymentTransaction.confirmed_at < end,
+            *_of_site(PaymentTransaction, site, bought=Subscription.transaction_id))
 
 
 def _money(value: Any) -> Decimal:
     return Decimal(str(value or 0)).quantize(Decimal("0.01"))
 
 
-def collected(db: Session, start: datetime, end: datetime) -> Sum:
+def collected(db: Session, start: datetime, end: datetime, site: int | None = None) -> Sum:
     """Only the total, for a period that is compared with another."""
     count, amount = db.execute(
-        select(func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount)).where(*counted_payments(start, end))
+        select(func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount)).where(*counted_payments(start, end, site))
     ).one()
     return Sum(int(count or 0), _money(amount))
 
 
-def takings(db: Session, start: datetime, end: datetime) -> Takings:
-    slot = slot_of(PaymentTransaction.confirmed_at).label("slot")
+def takings(db: Session, start: datetime, end: datetime, site: int | None = None, *, gates: bool = False) -> Takings:
+    """With ``gates`` each row has the gate its visit came in by (None without a visit) in place of its time."""
+    slot = (_GATE if gates else slot_of(PaymentTransaction.confirmed_at)).label("slot")
     kind = PaymentTransaction.extra["kind"].as_string().label("kind")
     kiosk = case((PaymentTransaction.provider_id == "kiosk_cash",
                   func.coalesce(PaymentTransaction.extra["device_id"].as_string(), "")), else_=None).label("kiosk")
-    found = db.execute(
-        select(slot, PaymentTransaction.method, kind, PaymentTransaction.operator_id, kiosk,
-               func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount))
-        .where(*counted_payments(start, end))
-        .group_by(slot, PaymentTransaction.method, kind, PaymentTransaction.operator_id, kiosk)
-    ).all()
+    groups = [slot, PaymentTransaction.method, kind, PaymentTransaction.operator_id, kiosk]
+    query = select(func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount), *groups)
+    if gates:
+        query = query.outerjoin(ParkingSession, ParkingSession.id == PaymentTransaction.session_id)
+    found = db.execute(query.where(*counted_payments(start, end, site)).group_by(*groups)).all()
     people = dict(db.execute(select(User.id, User.username)).all()) if found else {}
     kiosks = dict(db.execute(select(KioskDevice.device_id, KioskDevice.name)).all()) if found else {}
 
@@ -170,29 +196,108 @@ def takings(db: Session, start: datetime, end: datetime) -> Takings:
         return people.get(operator_id) or NO_OPERATOR
 
     return Takings(
-        _Row(int(at), method_name(method), SUBSCRIPTIONS if what == SUBSCRIPTIONS else PARKING,
-             taker(operator_id, device), int(count), _money(amount))
-        for at, method, what, operator_id, device, count, amount in found
+        _Row(0 if gates else int(at), method_name(method), SUBSCRIPTIONS if what == SUBSCRIPTIONS else PARKING,
+             taker(operator_id, device), int(count), _money(amount), at if gates else None)
+        for count, amount, at, method, what, operator_id, device in found
     )
 
 
-def reversed_payments(db: Session, start: datetime, end: datetime) -> Sum:
+def taken_back(start: datetime, end: datetime, site: int | None = None) -> tuple:
+    return (PaymentTransaction.is_test.is_not(True),
+            PaymentTransaction.reversed_at >= start, PaymentTransaction.reversed_at < end,
+            *_of_site(PaymentTransaction, site, bought=Subscription.transaction_id))
+
+
+def reversed_payments(db: Session, start: datetime, end: datetime, site: int | None = None) -> Sum:
     """Money the provider reported as taken back, by the time of that report. Not subtracted from ``collected``."""
     count, amount = db.execute(
-        select(func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount)).where(
-            PaymentTransaction.is_test.is_not(True),
-            PaymentTransaction.reversed_at >= start, PaymentTransaction.reversed_at < end)
+        select(func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount)).where(*taken_back(start, end, site))
     ).one()
     return Sum(int(count or 0), _money(amount))
 
 
-def failed_payments(db: Session, start: datetime, end: datetime) -> int:
+def failed(start: datetime, end: datetime, site: int | None = None) -> tuple:
+    return (PaymentIntent.status.in_(_FAILED), PaymentIntent.provider_id.not_in(_NOT_ONLINE),
+            PaymentIntent.created_at >= start, PaymentIntent.created_at < end,
+            *_of_site(PaymentIntent, site, bought=Subscription.intent_id))
+
+
+def failed_payments(db: Session, start: datetime, end: datetime, site: int | None = None) -> int:
     """Mobile prompts sent in the period that brought no money: refused, not answered in time, or a wrong amount."""
-    return int(db.scalar(
-        select(func.count(PaymentIntent.id)).where(
-            PaymentIntent.status.in_(_FAILED), PaymentIntent.provider_id.not_in(_NOT_ONLINE),
-            PaymentIntent.created_at >= start, PaymentIntent.created_at < end)
-    ) or 0)
+    return int(db.scalar(select(func.count(PaymentIntent.id)).where(*failed(start, end, site))) or 0)
+
+
+def waiting(db: Session, now: datetime, site: int | None = None) -> tuple:
+    """Payments a person has to look at: a mobile prompt still open after a quarter of an hour, an amount that did not
+    match in the last 30 days (nothing closes those), and the kiosk cash cases."""
+    from app.services.kiosk_cash import list_exceptions
+
+    online = PaymentIntent.provider_id.not_in(_NOT_ONLINE)
+    cases = [case_["id"] for case_ in list_exceptions(db)]
+    return (or_(and_(online, PaymentIntent.status == "PENDING", PaymentIntent.created_at < now - WAITING_AFTER),
+                and_(online, PaymentIntent.status == "MISMATCH", PaymentIntent.created_at >= now - MISMATCH_KEPT),
+                PaymentIntent.id.in_(cases)),
+            *_of_site(PaymentIntent, site, bought=Subscription.intent_id))
+
+
+def money_by_slot(db: Session, start: datetime, end: datetime, site: int | None = None) -> dict[int, tuple[Decimal, Decimal]]:
+    """Only the amounts, for a long line: all of it, and the part that is not subscriptions."""
+    slot = slot_of(PaymentTransaction.confirmed_at).label("slot")
+    parking = case((func.coalesce(PaymentTransaction.extra["kind"].as_string(), "") != SUBSCRIPTIONS, PaymentTransaction.amount), else_=0)
+    return {int(at): (_money(amount), _money(without)) for at, amount, without in db.execute(
+        select(slot, func.sum(PaymentTransaction.amount), func.sum(parking))
+        .where(*counted_payments(start, end, site)).group_by(slot)).all()}
+
+
+def usual(before: list[Any]) -> Any | None:
+    """The usual figure for a weekday: the average of the same weekday in the four weeks before. None if one has no data."""
+    return sum(before) / 4 if len(before) == 4 and all(value > 0 for value in before) else None
+
+
+def unusual_days(days: list[Any], finished: int) -> list[bool]:
+    """Which of ``days`` (the oldest first) are more than 30% away from their usual weekday. Only finished days can be."""
+    marks = []
+    for index, value in enumerate(days):
+        normal = usual([days[index - 7 * week] for week in range(1, 5)]) if 28 <= index < finished else None
+        marks.append(normal is not None and abs(value - normal) * 100 > normal * UNUSUAL_PERCENT)
+    return marks
+
+
+@dataclass(frozen=True)
+class Held:
+    """Cash one person or kiosk took and nobody has counted yet."""
+    name: str
+    amount: Decimal
+    count: int
+    since: datetime             # the last count, or the oldest day looked at
+    counted: bool               # there was a count before
+
+
+def cash_held(db: Session, now: datetime, site: int | None = None) -> list[Held]:
+    """Cash at risk: taken since that person's or kiosk's last close, the most first.
+
+    A kiosk holds the whole note, so its part is the face value of the notes.
+    Whoever was never counted is shown with the last 30 days.
+    """
+    never = now - CASH_WITHOUT_A_CLOSE
+    cash = func.upper(func.trim(PaymentTransaction.method)).in_(_CASH_CODES)
+    held = [
+        Held(name or NO_OPERATOR, _money(amount), int(count), never, False)
+        for name, count, amount in db.execute(
+            select(User.username, func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount))
+            .outerjoin(User, User.id == PaymentTransaction.operator_id)
+            .where(*counted_payments(never, now, site), cash, PaymentTransaction.provider_id != "kiosk_cash").group_by(User.username)).all()]
+    counted = dict(db.execute(select(CashBoxCollection.kiosk_device_id, func.max(CashBoxCollection.counted_at))
+                              .group_by(CashBoxCollection.kiosk_device_id)).all())
+    note = func.coalesce(cast(PaymentTransaction.extra["note_value"].as_string(), Numeric(14, 2)), PaymentTransaction.amount)
+    for kiosk in db.scalars(select(KioskDevice)).all():
+        last = counted.get(kiosk.id)
+        since = (last if last.tzinfo else last.replace(tzinfo=timezone.utc)) if last else never
+        count, amount = db.execute(select(func.count(PaymentTransaction.id), func.sum(note)).where(
+            *counted_payments(since, now, site), PaymentTransaction.provider_id == "kiosk_cash",
+            PaymentTransaction.extra["device_id"].as_string() == kiosk.device_id)).one()
+        held.append(Held(kiosk.name or kiosk.device_id, _money(amount), int(count or 0), since, last is not None))
+    return sorted((row for row in held if row.count), key=lambda row: (-row.amount, row.name))
 
 
 # ------------------------------------------------------------------ visits
@@ -203,18 +308,48 @@ _KIND = func.upper(func.coalesce(func.nullif(ParkingSession.parker_kind, ""), "C
 _CASUAL = _KIND == "CASUAL"
 _OWES = ParkingSession.amount_due > ParkingSession.amount_paid
 _NOT_PAID = and_(_CASUAL, or_(ParkingSession.status != "PAID", _OWES))
+_GATE = func.coalesce(ParkingSession.entry_gate_id, ParkingSession.gate_id)
+_EXIT_GATE = func.coalesce(ParkingSession.exit_gate_id, ParkingSession.gate_id)
+_FREE = and_(_CASUAL, ParkingSession.amount_due <= 0)
+_UNPAID = and_(_CASUAL, _OWES)
+_STAY = _epoch(ParkingSession.exit_time) - _epoch(ParkingSession.entry_time)
 
 
-def entered(start: datetime, end: datetime) -> tuple:
-    return (*_REAL, ParkingSession.entry_time >= start, ParkingSession.entry_time < end)
+def _visits_of(site: int | None) -> tuple:
+    return () if site is None else (ParkingSession.site_id == site,)
 
 
-def left(start: datetime, end: datetime) -> tuple:
-    return (*_REAL, ParkingSession.exit_time >= start, ParkingSession.exit_time < end)
+def entered(start: datetime, end: datetime, site: int | None = None) -> tuple:
+    return (*_REAL, ParkingSession.entry_time >= start, ParkingSession.entry_time < end, *_visits_of(site))
 
 
-def entries(db: Session, start: datetime, end: datetime) -> int:
-    return int(db.scalar(select(func.count(ParkingSession.id)).where(*entered(start, end))) or 0)
+def left(start: datetime, end: datetime, site: int | None = None) -> tuple:
+    return (*_REAL, ParkingSession.exit_time >= start, ParkingSession.exit_time < end, *_visits_of(site))
+
+
+def left_free(start: datetime, end: datetime, site: int | None = None) -> tuple:
+    return (*left(start, end, site), _FREE)
+
+
+def left_unpaid(start: datetime, end: datetime, site: int | None = None) -> tuple:
+    return (*left(start, end, site), _UNPAID)
+
+
+def inside(site: int | None = None) -> tuple:
+    return (_OPEN, *_REAL, *_visits_of(site))
+
+
+def inside_unpaid(site: int | None = None) -> tuple:
+    return (*inside(site), _NOT_PAID)
+
+
+def no_exit(now: datetime, hours: int, site: int | None = None) -> tuple:
+    """Entry without exit: casual, and inside longer than the site's own limit."""
+    return (*inside(site), _CASUAL, ParkingSession.entry_time < now - timedelta(hours=hours))
+
+
+def entries(db: Session, start: datetime, end: datetime, site: int | None = None, *, casual: bool = False) -> int:
+    return int(db.scalar(select(func.count(ParkingSession.id)).where(*entered(start, end, site), *([_CASUAL] if casual else []))) or 0)
 
 
 @dataclass(frozen=True)
@@ -227,20 +362,18 @@ class Exits:
     average_stay: int | None    # seconds, without the visits a supervisor closed
 
 
-def exits(db: Session, start: datetime, end: datetime) -> Exits:
-    by_supervisor = ParkingSession.closed_by_supervisor.is_(True)
-    stay = _epoch(ParkingSession.exit_time) - _epoch(ParkingSession.entry_time)
-    unpaid = and_(_CASUAL, _OWES)
+def exits(db: Session, start: datetime, end: datetime, site: int | None = None) -> Exits:
+    by_supervisor, stay, unpaid = ParkingSession.closed_by_supervisor.is_(True), _STAY, _UNPAID
 
     def many(condition):
         return func.coalesce(func.sum(case((condition, 1), else_=0)), 0)
 
     count, closed, free, owing, amount, average = db.execute(
-        select(func.count(ParkingSession.id), many(by_supervisor), many(and_(_CASUAL, ParkingSession.amount_due <= 0)),
+        select(func.count(ParkingSession.id), many(by_supervisor), many(_FREE),
                many(unpaid),
                func.sum(case((unpaid, ParkingSession.amount_due - ParkingSession.amount_paid), else_=0)),
                func.avg(case((and_(ParkingSession.closed_by_supervisor.is_not(True), stay >= 0), stay), else_=None)))
-        .where(*left(start, end))
+        .where(*left(start, end, site))
     ).one()
     return Exits(int(count or 0), int(closed), int(free), int(owing), _money(amount),
                  int(average) if average is not None else None)
@@ -253,10 +386,10 @@ class Inside:
     unpaid: int      # casual and not fully paid; the fee may not be fixed yet
 
 
-def inside_now(db: Session) -> Inside:
+def inside_now(db: Session, site: int | None = None) -> Inside:
     count, casual, unpaid = db.execute(
         select(func.count(ParkingSession.id), func.sum(case((_CASUAL, 1), else_=0)),
-               func.sum(case((_NOT_PAID, 1), else_=0))).where(_OPEN, *_REAL)
+               func.sum(case((_NOT_PAID, 1), else_=0))).where(*inside(site))
     ).one()
     return Inside(int(count or 0), int(casual or 0), int(unpaid or 0))
 
@@ -267,9 +400,10 @@ class Traffic:
     exits: list[int]
     inside: list[int]           # at the end of each hour or day
     kinds: dict[str, int]       # entries by visitor kind, most first
+    casual: list[int]           # part of ``entries``
 
 
-def traffic(db: Session, edges: list[datetime]) -> Traffic:
+def traffic(db: Session, edges: list[datetime], site: int | None = None) -> Traffic:
     """Entries, exits and cars inside for each hour or day between ``edges``.
 
     A visit with no exit time that is no longer open was closed without a
@@ -277,42 +411,218 @@ def traffic(db: Session, edges: list[datetime]) -> Traffic:
     """
     start, end = edges[0], edges[-1]
     size, find = len(edges) - 1, bucket_of(edges)
-    came, gone, stayed = [0] * size, [0] * size, [0] * size
+    came, gone, stayed, casual = [0] * size, [0] * size, [0] * size, [0] * size
     kinds: dict[str, int] = {}
     slot, known = slot_of(ParkingSession.entry_time).label("slot"), or_(ParkingSession.exit_time.is_not(None), _OPEN).label("known")
     kind = _KIND.label("kind")
     for at, what, still_known, count in db.execute(
-        select(slot, kind, known, func.count(ParkingSession.id)).where(*entered(start, end)).group_by(slot, kind, known)
+        select(slot, kind, known, func.count(ParkingSession.id)).where(*entered(start, end, site)).group_by(slot, kind, known)
     ).all():
         index = find(at)
         if index is None:
             continue
         came[index] += count
         kinds[what] = kinds.get(what, 0) + count
+        if what == "CASUAL":
+            casual[index] += count
         if still_known:
             stayed[index] += count
     slot = slot_of(ParkingSession.exit_time).label("slot")
     for at, count in db.execute(
-        select(slot, func.count(ParkingSession.id)).where(*left(start, end)).group_by(slot)
+        select(slot, func.count(ParkingSession.id)).where(*left(start, end, site)).group_by(slot)
     ).all():
         index = find(at)
         if index is not None:
             gone[index] += count
     # Already inside when the period began: those that left after that moment, and those that never did.
-    before = (*_REAL, ParkingSession.entry_time < start)
+    before = (*_REAL, ParkingSession.entry_time < start, *_visits_of(site))
     now = sum(int(db.scalar(select(func.count(ParkingSession.id)).where(*before, *more)) or 0) for more in (
         (ParkingSession.exit_time >= start,), (ParkingSession.exit_time.is_(None), _OPEN)))
-    inside = []
+    present = []
     for index in range(size):
         now += stayed[index] - gone[index]
-        inside.append(now)
-    return Traffic(came, gone, inside, dict(sorted(kinds.items(), key=lambda item: (-item[1], item[0]))))
+        present.append(now)
+    return Traffic(came, gone, present, dict(sorted(kinds.items(), key=lambda item: (-item[1], item[0]))), casual)
 
 
-def manual_opens(db: Session, start: datetime, end: datetime) -> int:
+def visitors(db: Session, start: datetime, end: datetime, site: int | None = None) -> dict[str, int]:
+    """Entries by visitor kind, most first."""
+    kind = _KIND.label("kind")
+    found = db.execute(select(kind, func.count(ParkingSession.id)).where(*entered(start, end, site)).group_by(kind)).all()
+    return dict(sorted(((what, int(count)) for what, count in found), key=lambda item: (-item[1], item[0])))
+
+
+def stays(db: Session, start: datetime, end: datetime, site: int | None = None) -> dict[int, tuple[int, int]]:
+    """By quarter of an hour of the exit: how many stays, and their seconds together. Without the supervisor's closes."""
+    slot = slot_of(ParkingSession.exit_time).label("slot")
+    return {int(at): (int(count), int(seconds or 0)) for at, count, seconds in db.execute(
+        select(slot, func.count(ParkingSession.id), func.sum(_STAY))
+        .where(*left(start, end, site), ParkingSession.closed_by_supervisor.is_not(True), _STAY >= 0).group_by(slot)).all()}
+
+
+# ------------------------------------------------------------ where money could leak
+
+def opened_by_hand(start: datetime, end: datetime, site: int | None = None) -> tuple:
+    return (ManualOpenEvent.created_at >= start, ManualOpenEvent.created_at < end,
+            *(() if site is None else (ManualOpenEvent.site_id == site,)))
+
+
+def manual_opens(db: Session, start: datetime, end: datetime, site: int | None = None) -> int:
     """Openings that Zirp did not authorise itself."""
-    return int(db.scalar(select(func.count(ManualOpenEvent.id)).where(
-        ManualOpenEvent.created_at >= start, ManualOpenEvent.created_at < end)) or 0)
+    return int(db.scalar(select(func.count(ManualOpenEvent.id)).where(*opened_by_hand(start, end, site))) or 0)
+
+
+@dataclass(frozen=True)
+class Leak:
+    """One way out without (all of) the money, counted once and split by who, gate and hour."""
+    slot: int
+    gate_id: int | None
+    who: str
+    reason: str
+    count: int
+    amount: Decimal             # known money: owed at that moment
+    unknown: int                # part of ``count``: nobody knows what was owed
+
+
+def opened_by_hand_split(db: Session, start: datetime, end: datetime, site: int | None = None) -> list[Leak]:
+    slot = slot_of(ManualOpenEvent.created_at).label("slot")
+    who = [slot, ManualOpenEvent.gate_id, ManualOpenEvent.operator_name, ManualOpenEvent.source, ManualOpenEvent.reason]
+    return [
+        Leak(int(at), gate, name or "", f"{source}\n{reason}", int(count), _money(owed), int(unknown))
+        for at, gate, name, source, reason, count, owed, unknown in db.execute(
+            select(*who, func.count(ManualOpenEvent.id), func.sum(ManualOpenEvent.amount_owed),
+                   func.sum(case((ManualOpenEvent.session_id.is_(None), 1), else_=0)))
+            .where(*opened_by_hand(start, end, site)).group_by(*who)).all()]
+
+
+def left_split(db: Session, start: datetime, end: datetime, site: int | None = None, *, free_seconds: int = 0) -> tuple[list[Leak], list[Leak]]:
+    """``left_free`` and ``left_unpaid`` by gate and hour, in one reading. ``unknown``: stayed longer than the free time, yet no fee."""
+    slot, free = slot_of(ParkingSession.exit_time).label("slot"), case((_FREE, 1), else_=0).label("free")
+    split: tuple[list[Leak], list[Leak]] = ([], [])
+    for at, gate, no_fee, count, owed, long in db.execute(
+        select(slot, _EXIT_GATE, free, func.count(ParkingSession.id),
+               func.sum(case((_OWES, ParkingSession.amount_due - ParkingSession.amount_paid), else_=0)),
+               func.sum(case((_STAY > free_seconds, 1), else_=0)))
+        .where(*left(start, end, site), or_(_FREE, _UNPAID)).group_by(slot, _EXIT_GATE, free)
+    ).all():
+        split[0 if no_fee else 1].append(Leak(int(at), gate, "", "", int(count), _money(owed), int(long) if no_fee else 0))
+    return split
+
+
+def typical_fee(db: Session, now: datetime, site: int | None = None) -> Decimal | None:
+    """The middle one of the casual fees paid in the last 30 days. None with fewer than 20."""
+    fees = db.execute(
+        select(ParkingSession.amount_paid, func.count(ParkingSession.id))
+        .where(*left(now - timedelta(days=TYPICAL_FEE_DAYS), now, site), _CASUAL, ParkingSession.amount_paid > 0)
+        .group_by(ParkingSession.amount_paid).order_by(ParkingSession.amount_paid)).all()
+    total = sum(count for _fee, count in fees)
+    if total < TYPICAL_FEE_VISITS:
+        return None
+    passed = 0
+    for fee, count in fees:
+        passed += count
+        if passed * 2 >= total:
+            return _money(fee)
+    return None
+
+
+def often_by_hand(now: datetime, site: int | None = None):
+    """One row per plate opened by hand three or more times in 30 days: the newest opening, and how many."""
+    return (select(func.max(ManualOpenEvent.id).label("id"), func.count(ManualOpenEvent.id).label("times"),
+                   func.max(ManualOpenEvent.created_at).label("last"))
+            .where(*opened_by_hand(now - timedelta(days=REPEAT_DAYS), now, site), ManualOpenEvent.plate != "")
+            .group_by(ManualOpenEvent.site_id, ManualOpenEvent.plate).having(func.count(ManualOpenEvent.id) >= REPEAT_TIMES))
+
+
+# ---------------------------------------------------------------- plate reading
+
+def _text(*path: str):
+    """A field of the read's own notes as text; true is ``true`` on PostgreSQL and ``1`` on SQLite."""
+    field = VehicleCapture.bbox[path if len(path) > 1 else path[0]]
+    return func.upper(func.trim(func.coalesce(cast(field.as_string(), String), "")))
+
+
+def reads(start: datetime, end: datetime, site: int | None = None) -> tuple:
+    return (VehicleCapture.created_at >= start, VehicleCapture.created_at < end,
+            *(() if site is None else (VehicleCapture.gate_id.in_(select(Gate.id).where(Gate.site_id == site)),)))
+
+
+def corrected(start: datetime, end: datetime, site: int | None = None) -> tuple:
+    return (*reads(start, end, site), _text("operator_plate") != "")
+
+
+def reads_by_gate(db: Session, start: datetime, end: datetime, site: int | None = None) -> dict[int | None, tuple[int, int]]:
+    """All reads, and those a person corrected."""
+    return {gate: (int(count), int(fixed or 0)) for gate, count, fixed in db.execute(
+        select(VehicleCapture.gate_id, func.count(VehicleCapture.id), func.sum(case((_text("operator_plate") != "", 1), else_=0)))
+        .where(*reads(start, end, site)).group_by(VehicleCapture.gate_id)).all()}
+
+
+@dataclass(frozen=True)
+class Accuracy:
+    reads: int
+    paired: int                 # read by the camera and by Zirp
+    agreed: int
+    disagreed: int
+    corrected: int
+    held: int
+
+
+def accuracy(db: Session, start: datetime, end: datetime, site: int | None = None) -> Accuracy:
+    camera = func.coalesce(func.nullif(_text("fusion", "native_plate"), ""), _text("native_plate"))
+    zirp = func.coalesce(func.nullif(_text("fusion", "local_plate"), ""), _text("local_plate"))
+    yes = lambda *path: _text(*path).in_(("TRUE", "1"))  # noqa: E731
+    both = and_(camera != "", zirp != "")
+    many = lambda condition: func.sum(case((condition, 1), else_=0))  # noqa: E731
+    row = db.execute(select(
+        func.count(VehicleCapture.id), many(both), many(and_(both, camera == zirp)),
+        many(or_(and_(both, camera != zirp), and_(~both, yes("fusion", "disagreed")))),
+        many(_text("operator_plate") != ""), many(or_(yes("needs_review"), yes("pending_confirmation"))),
+    ).where(*reads(start, end, site))).one()
+    return Accuracy(*(int(value or 0) for value in row))
+
+
+# What the exit writes in the audit log when a scanned ticket opened the barrier.
+QR_ACTION, QR_OPENED = "exit.qr_scan", "opened=yes"
+
+
+def ticket_exits(start: datetime, end: datetime, gates: Iterable[int] | None = None) -> tuple:
+    return (AuditLog.action == QR_ACTION, AuditLog.created_at >= start, AuditLog.created_at < end,
+            AuditLog.detail.like(f"%{QR_OPENED}"),
+            *(() if gates is None else (or_(*(AuditLog.detail.like(f"gate={int(gate)} %") for gate in gates), AuditLog.id < 0),)))
+
+
+# ---------------------------------------------------------------- subscriptions
+
+def _bought(*more) -> tuple:
+    return (Subscription.state == SUBSCRIBED, *more)
+
+
+def _another(*conditions):
+    """Whether the same account has another paid period like this."""
+    other = aliased(Subscription)
+    return select(other.id).where(other.group_id == Subscription.group_id, other.state == SUBSCRIBED,
+                                  other.id != Subscription.id, *(condition(other) for condition in conditions)).exists()
+
+
+def subscriptions(kind: str, start: datetime, end: datetime, now: datetime, site: int | None = None) -> tuple:
+    """``active`` now, ``new`` in the period (the account's first), ``ending`` within 14 days, ``ended`` in the last 30 without renewal."""
+    here = () if site is None else (Subscription.site_id == site,)
+    later = ~_another(lambda other: other.ends_at > Subscription.ends_at)
+    if kind == "active":
+        return _bought(Subscription.starts_at <= now, Subscription.ends_at > now, *here)
+    if kind == "new":
+        return _bought(Subscription.activated_at >= start, Subscription.activated_at < end,
+                       ~_another(lambda other: other.id < Subscription.id), *here)
+    if kind == "ending":
+        return _bought(Subscription.ends_at > now, Subscription.ends_at <= now + ENDING_WITHIN, later, *here)
+    if kind == "ended":
+        return _bought(Subscription.ends_at <= now, Subscription.ends_at > now - ENDED_WITHIN, later, *here)
+    raise ValueError(kind)
+
+
+def count(db: Session, model, conditions: tuple) -> int:
+    return int(db.scalar(select(func.count(model.id)).where(*conditions)) or 0)
 
 
 def edges(local_start: datetime, step: timedelta, count: int) -> list[datetime]:

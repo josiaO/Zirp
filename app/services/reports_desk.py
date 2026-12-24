@@ -15,7 +15,6 @@ from app.models import (
     ParkingSession,
     PaymentTransaction,
     RegisteredVehicle,
-    VehicleCapture,
 )
 from app.services import figures
 from app.services.kiosk_lookup import format_stay
@@ -252,35 +251,9 @@ def _sheet(report_id: str, title: str, columns: list[dict], rows: list[dict], se
 
 
 def _accuracy(db: Session, start_at: datetime, end_at: datetime) -> dict:
-    reads = 0
-    both = 0
-    agreed = 0
-    disagreed = 0
-    corrected = 0
-    held = 0
-    for row in db.scalars(
-        select(VehicleCapture).where(
-            VehicleCapture.created_at >= start_at,
-            VehicleCapture.created_at < end_at,
-        )
-    ).all():
-        reads += 1
-        box = row.bbox if isinstance(row.bbox, dict) else {}
-        fusion = box.get("fusion") if isinstance(box.get("fusion"), dict) else {}
-        native = str(fusion.get("native_plate") or box.get("native_plate") or "").strip().upper()
-        local = str(fusion.get("local_plate") or box.get("local_plate") or "").strip().upper()
-        if box.get("operator_plate"):
-            corrected += 1
-        if box.get("needs_review") or box.get("pending_confirmation"):
-            held += 1
-        if native and local:
-            both += 1
-            if native == local:
-                agreed += 1
-            else:
-                disagreed += 1
-        elif fusion.get("disagreed"):
-            disagreed += 1
+    found = figures.accuracy(db, start_at, end_at)
+    reads, both, agreed, disagreed, corrected, held = (
+        found.reads, found.paired, found.agreed, found.disagreed, found.corrected, found.held)
     agreement = f"{round(100 * agreed / both)}% of {both}" if both else "No paired reads in this period"
     correction = f"{corrected} of {reads}" if reads else "No reads in this period"
     rows = [

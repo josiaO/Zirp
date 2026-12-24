@@ -798,7 +798,8 @@ async def exit_qr_scan(
         _rt.write_audit,
         db, user, "exit.qr_scan", "parking_session",
         str((out.get("session") or {}).get("id") or ""),
-        f"gate={gate.id} result={out.get('reason')}",
+        # The end is counted by the Manager view (figures.ticket_exits).
+        f"gate={gate.id} result={out.get('reason')} opened={'yes' if out.get('barrier_opened') else 'no'}",
     )
     if not out.get("ok") and out.get("reason") in {"invalid_qr", "no_session"}:
         raise HTTPException(404, out.get("message") or "No active session for that QR")

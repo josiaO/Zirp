@@ -78,6 +78,7 @@ class PaymentIntent(Base):
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_payment_intent_idempotency"),
         Index("ix_payment_intents_provider_status_id", "provider_id", "status", "id"),
+        Index("ix_payment_intents_created_at", "created_at"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     session_id: Mapped[int | None] = mapped_column(ForeignKey("parking_sessions.id"), nullable=True, index=True)
