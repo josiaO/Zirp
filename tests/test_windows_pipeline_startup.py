@@ -11,7 +11,8 @@ def test_existing_api_does_not_skip_video_and_recognition_services(tmp_path):
          patch.object(launch, "wait_for_api"), \
          patch.object(launch, "start_pipeline_services") as pipeline:
         launch.ensure_background_services(tmp_path)
-    pipeline.assert_called_once_with(tmp_path)
+    # No answer from /health/pipeline: when in doubt, both helpers are started.
+    pipeline.assert_called_once_with(tmp_path, modules=["app.media_service", "app.recognition_worker"])
 
 
 def test_existing_listener_is_health_checked_before_pipeline_start(tmp_path):

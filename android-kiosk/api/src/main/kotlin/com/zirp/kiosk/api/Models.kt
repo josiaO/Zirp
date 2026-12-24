@@ -21,10 +21,14 @@ val KioskJson: Json = Json {
 data class AuthRequest(
     @SerialName("device_id") val deviceId: String,
     val credential: String,
-)
+) {
+    override fun toString() = "AuthRequest($deviceId)"      // never the credential: objects end up in logs
+}
 
 @Serializable
-data class AuthResponse(val token: String)
+data class AuthResponse(val token: String) {
+    override fun toString() = "AuthResponse"
+}
 
 @Serializable
 data class DeviceInfo(

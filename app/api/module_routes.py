@@ -32,7 +32,7 @@ def modules_for_route(path: str) -> tuple[str, ...]:
         if parts[-1] == "pay":
             return ("parking.sessions", "payments.core", "payments.kiosk")
         return ("parking.sessions",)
-    if path == "/reports/payments.csv":
+    if path in {"/reports/payments.csv", "/reports/daily-close", "/reports/monthly"}:
         return ("reports", "payments.core")
     if root == "cameras":
         if "barrier" in parts or "led" in parts:
@@ -42,7 +42,7 @@ def modules_for_route(path: str) -> tuple[str, ...]:
         if "live" in parts or "live.mjpeg" in parts or "snapshot.jpg" in parts:
             return ("camera.management", "media.streaming")
         return ("camera.management",)
-    ownership = {"payments": "payments.core", "gates": "access.gates",
+    ownership = {"payments": "payments.core", "cash-closes": "payments.core", "gates": "access.gates",
                  "fees": "parking.tariffs", "tariffs": "parking.tariffs",
                  "vehicles": "parking.subscribers", "access-plans": "parking.subscribers",
                  "vehicle-groups": "parking.subscribers", "visitor-passes": "parking.subscribers",
@@ -50,7 +50,7 @@ def modules_for_route(path: str) -> tuple[str, ...]:
                  "subscription-plans": "parking.subscribers", "subscription-applications": "parking.subscribers",
                  "staff-notifications": "parking.subscribers",
                  "alpr": "recognition.alpr", "recognition": "recognition.alpr",
-                 "captures": "recognition.alpr", "reports": "reports", "ai": "recognition.alpr",
+                 "captures": "recognition.alpr", "reports": "reports", "manager": "reports", "ai": "recognition.alpr",
                  "media": "media.streaming", "printers": "parking.sessions",
                  "manual-opens": "access.gates"}
     if path == "/settings/parking":

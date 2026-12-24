@@ -371,7 +371,7 @@ def test_backup_before_migration_writes_a_complete_file(tmp_path):
 def test_backup_failure_raises_and_leaves_no_file(tmp_path):
     engine = _sqlite_engine(tmp_path / "site.db", rows=1)
     try:
-        with patch("app.services.backup.dump_sql", side_effect=RuntimeError("pg_dump missing")):
+        with patch("app.services.database_dump._dump_sqlite", side_effect=RuntimeError("pg_dump missing")):
             with pytest.raises(RuntimeError, match="pg_dump missing"):
                 pa.backup_before_migration(engine, tmp_path / "backups")
     finally:
@@ -470,7 +470,7 @@ def test_wizard_detection_message_when_postgresql_is_missing(qapp, monkeypatch):
     monkeypatch.setattr(pa, "detect_installations", lambda: [])
     wizard._detect_postgres()
     text_shown = wizard.pg_detect_status.text()
-    assert "No PostgreSQL found" in text_shown and "does not install PostgreSQL" in text_shown
+    assert "No PostgreSQL found" in text_shown and "choose Repair" in text_shown
 
 
 def test_edge_node_has_no_provisioning_assistant(qapp):

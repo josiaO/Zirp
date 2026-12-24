@@ -78,6 +78,12 @@ class LoginThrottle:
                     entry.blocked_until = now + delay
             self._bound(now)
 
+    def failures(self, ip: str, username: str) -> int:
+        """Counted failures of this user name in the current window."""
+        with self._lock:
+            entry = self._entries.get(self._keys(ip, username)[1])
+            return len(entry.failures) if entry else 0
+
     def record_success(self, ip: str, username: str) -> None:
         _ip_key, user_key = self._keys(ip, username)
         with self._lock:

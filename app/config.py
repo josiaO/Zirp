@@ -124,9 +124,9 @@ class Settings(BaseSettings):
     ticket_language: Literal["en", "sw", "both"] = "both"
     api_host: str = "127.0.0.1"
     api_port: int = 8760
-    # Optional TLS listener for Android kiosks (0 = off). Blank cert/key: a self-signed
-    # pair is created under <data dir>/kiosk-tls; kiosks are enrolled with its pin.
-    kiosk_tls_port: int = 0
+    # TLS listener for Android kiosks on the Site Server (0 = off, kiosks then talk plain HTTP). Blank
+    # cert/key: a self-signed pair is created under <data dir>/kiosk-tls; kiosks are enrolled with its pin.
+    kiosk_tls_port: int = 8761
     kiosk_tls_host: str = "0.0.0.0"
     kiosk_tls_cert: str = ""
     kiosk_tls_key: str = ""
@@ -222,7 +222,8 @@ class Settings(BaseSettings):
     coil_gpio_index: int = 1
     coil_active_value: int = 1
     coil_poll_indexes: str = "1,2,3,4,5,6,7"
-    media_retention_days: int = 14
+    media_retention_days: int = 14          # photo files that no lane record points at
+    record_retention_days: int = 180        # reads, decisions and automatic barrier commands, with their photos
     log_level: str = "INFO"
     log_max_bytes: int = 5_000_000
     log_backup_count: int = 8
@@ -292,7 +293,7 @@ class Settings(BaseSettings):
     mobile_money_webhook_secret: str = ""
     # --- External payment providers (Phase 2 §8) -------------------------
     # Which provider backs the public "pay by phone" flow. simulated keeps the
-    # legacy instant path; flutterwave / clickpesa create PENDING intents that
+    # legacy instant path; clickpesa creates PENDING intents that
     # only become SUCCEEDED after server-side verification.
     payments_mobile_provider: str = "simulated"
     # Browser-triggered fake payments are for explicit development only. A real
@@ -305,12 +306,6 @@ class Settings(BaseSettings):
     payments_reconcile_seconds: float = 60.0
     payments_intent_expiry_minutes: int = 30
     payments_http_timeout_seconds: float = 8.0
-    flutterwave_secret_key: str = ""          # FLWSECK_TEST-... by default
-    flutterwave_secret_hash: str = ""         # webhook verif-hash / signature secret
-    flutterwave_base_url: str = "https://api.flutterwave.com/v3"
-    flutterwave_allow_live_keys: bool = False
-    flutterwave_customer_email: str = "payments@smartpark.local"
-    flutterwave_default_network: str = ""     # Airtel | Tigo | Halopesa | Vodafone | ""
     clickpesa_client_id: str = ""
     clickpesa_api_key: str = ""
     clickpesa_checksum_key: str = ""
@@ -320,6 +315,9 @@ class Settings(BaseSettings):
     # this Site Service. Requests arriving on those hosts may only reach the
     # narrow public payment surface (see app/services/public_ingress.py).
     public_ingress_hosts: str = ""
+    # Networks that may open the sign-in page and staff screens. Empty: private
+    # addresses (LAN) only. This computer always may.
+    admin_networks: str = ""
     # Optional cloud AI review (Codex §9). Off by default; never a gate authority.
     ai_enabled: bool = False
     ai_provider: str = "gemini"
@@ -387,6 +385,8 @@ class Settings(BaseSettings):
     alerts_smtp_username: str = ""
     alerts_smtp_password: str = ""
     alerts_smtp_from: str = ""
+    # "starttls", "ssl" or "none"; "" = by the port and the older switch below.
+    alerts_smtp_security: str = ""
     alerts_smtp_starttls: bool = True
     alerts_smtp_verify_certificate: bool = True
     # Text messages: Africa's Talking, or any provider with an HTTP API.
@@ -400,6 +400,7 @@ class Settings(BaseSettings):
     alerts_africastalking_sender_id: str = ""
     alerts_africastalking_base_url: str = "https://api.africastalking.com/version1/messaging"
     alerts_webhook_secret: str = ""
+    alerts_lan_addresses: str = ""            # LAN hosts alerts may be sent to (app/services/outbound.py)
     site_timezone: str = "Africa/Dar_es_Salaam"
     site_locale: str = "en"
     site_language: str = "en"

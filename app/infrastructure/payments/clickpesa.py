@@ -182,6 +182,11 @@ class ClickPesaPaymentProvider:
     async def _bearer(self) -> str:
         if self._token and (time.monotonic() - self._token_at) < TOKEN_TTL_SECONDS:
             return self._token
+        from app.services.outbound import clickpesa_address_problem
+
+        problem = clickpesa_address_problem(self.base_url)      # zirp.env can hold any address
+        if problem:
+            raise ProviderError(problem, code="address_refused")
         code, res = await self.http.request(
             "POST", f"{self.base_url}/generate-token",
             headers={"client-id": self.client_id, "api-key": self.api_key},

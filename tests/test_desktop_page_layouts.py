@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject, Signal  # noqa: E402
+from PySide6.QtCore import QDate, QObject, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDateEdit, QWidget  # noqa: E402
 
 from app.desktop import common, desk, main  # noqa: E402
@@ -84,6 +84,59 @@ def test_dashboard_words_lane_states_in_its_own_language(page_api):
     page.close()
 
 
+MONEY = {"value": 3000.0, "label": "TZS 3,000", "count": 2}
+BREAKDOWN = {
+    "period": "today", "people": True, "gates": [{"name": "North", "entries": 9, "exits": 1}, {"name": "South", "entries": 0, "exits": 6}],
+    "money": {"methods": [{"name": "Cash", **MONEY}], "taken_by": [{"name": "asha", **MONEY}], "gates": [{"name": "North", **MONEY}]},
+    "leaks": {"free": {"count": 2, "without_amount": 1, "estimate": {"value": 1000.0, "label": "TZS 1,000"}},
+              "manual": {"count": 3, "owed": {"value": 600.0, "label": "TZS 600"}, "without_amount": 0, "estimate": None},
+              "unpaid": {"count": 1, "owed": {"value": 700.0, "label": "TZS 700"}},
+              "by_person": [{"name": "asha", "count": 3}], "by_reason": [{"name": "Manual open", "count": 3}],
+              "by_gate": [{"name": "South", "free": 2, "manual": 3, "unpaid": 1}],
+              "by_hour": {"free": [0] * 23 + [2], "manual": [3] + [0] * 23, "unpaid": [1] + [0] * 23},
+              "plate_reading": [{"name": "North", "reads": 40, "corrected": 1, "percent": 2.5}]},
+}
+
+
+def _card_table(card):
+    return [[card.table.item(r, c).text() for c in range(card.table.columnCount())] for r in range(card.table.rowCount())]
+
+
+def test_dashboard_shows_every_split_the_back_office_shows(page_api):
+    api = page_api({"/dashboard/breakdown": BREAKDOWN, "/dashboard": {}, "/backup": {}})
+    page = main.Dashboard()
+    page.refresh()
+    assert "/dashboard/breakdown?period=today" in api.requests
+    assert _card_table(page.by_gate) == [["North", "9", "1"], ["South", "0", "6"]]
+    assert page.by_gate.extra.text() == "All gates: 9 in, 7 out"
+    assert _card_table(page.takers) == [["asha", "2", "TZS 3,000"]] and _card_table(page.money_gates) == [["North", "2", "TZS 3,000"]]
+    assert _card_table(page.leaks) == [["Free exits", "2", "—", "1", "TZS 1,000"], ["Opened by hand", "3", "TZS 600", "0", "—"],
+                                       ["Unpaid exits", "1", "TZS 700", "—", "—"]]
+    assert "not money that is known to be missing" in page.leaks.extra.text()
+    assert _card_table(page.leak_gates) == [["South", "2", "3", "1"]] and page.leak_hours.chart.data.series[0].values[0] == 4
+    assert _card_table(page.leak_people) == [["asha", "3"]] and _card_table(page.leak_reasons) == [["Manual open", "3"]]
+    assert _card_table(page.corrections) == [["North", "40", "1", "2.5"]]
+    assert page.takers in page._visible_cards() and page.leak_people in page._visible_cards()
+    before = api.requests.count("/dashboard/breakdown?period=today")
+    page.refresh()
+    assert api.requests.count("/dashboard/breakdown?period=today") == before          # once a minute is enough
+    page.set_period("7d")
+    assert "/dashboard/breakdown?period=7d" in api.requests
+    page.close()
+
+
+def test_dashboard_keeps_people_to_those_who_may_see_them(page_api):
+    page_api({"/dashboard/breakdown": {**BREAKDOWN, "people": False}, "/dashboard": {}, "/backup": {}})
+    page = main.Dashboard()
+    page.refresh()
+    shown = page._visible_cards()
+    assert page.by_gate in shown and page.leak_reasons in shown
+    assert page.takers not in shown and page.leak_people not in shown and page.takers.isHidden()
+    page._breakdown_failed("404 Not Found")         # an older Site Service
+    assert page.by_gate.isHidden() and not page.traffic.isHidden()
+    page.close()
+
+
 def test_dashboard_without_states_shows_the_server_words(page_api):
     page_api({})
     page = main.Dashboard()
@@ -101,6 +154,8 @@ def test_payments_filter_by_date_method_status_and_total_what_was_paid(page_api)
          "currency": "TZS", "status": "SUCCEEDED"},
         {"created_at": "2026-11-27T10:00:00", "session_id": 3, "method": "MOBILE_MONEY", "amount": 5000,
          "currency": "TZS", "status": "FAILED"},
+        {"created_at": "2026-11-27T11:00:00", "session_id": 4, "method": "MOBILE_MONEY", "amount": 7000,
+         "currency": "TZS", "status": "SUCCEEDED", "is_test": True},
     ]})
     page = main.Payments()
     page.method.setCurrentIndex(page.method.findData("MOBILE_MONEY"))
@@ -109,18 +164,55 @@ def test_payments_filter_by_date_method_status_and_total_what_was_paid(page_api)
     path = api.requests[-1]
     assert path.startswith("/payments?") and "date_from=" in path and "date_to=" in path
     assert "method=MOBILE_MONEY" in path and "status=SUCCEEDED" in path
-    assert page.table.rowCount() == 3
-    assert "3,000" in page.total.text() or "3000" in page.total.text()     # the failed 5,000 is not counted
+    assert page.table.rowCount() == 4
+    # The failed 5,000 and the test payment are not counted.
+    assert "3,000" in page.total.text() or "3000" in page.total.text()
     page.close()
 
 
 def test_report_dates_are_compact_date_pickers(page_api):
-    page_api({"/backup": {}})
+    page_api({"/backup": {}, "/reports/options": {}})
     page = desk.ReportsPage()
     assert isinstance(page.start, QDateEdit) and isinstance(page.end, QDateEdit)
     assert len(page.start.text()) == 10 and page.start.text()[4] == "-"     # "yyyy-MM-dd", as before
     page.resize(1400, 700); page.show(); _APP.processEvents()
     assert page.start.width() < 300
+    page.close()
+
+
+def test_the_site_reports_and_the_filters_ask_for_what_is_chosen(page_api, monkeypatch, tmp_path):
+    report = {"title": "Monthly report", "site": "Site", "period": "December 2026", "made": "now", "currency": "TZS", "sections": [
+        {"title": "Money by who took it", "note": "", "columns": [{"label": "Person", "number": False}, {"label": "Amount", "number": True}],
+         "rows": [["<b>asha</b>", "1,000"]], "total": ["Total", "1,000"]}]}
+    options = {"today": "2026-12-14", "sites": [{"id": 1, "name": "Site"}, {"id": 2, "name": "Second"}], "gates": [{"id": 7, "name": "North"}],
+               "people": [{"key": "kiosk:2", "name": "Kiosk"}], "methods": ["Mobile money"], "site_reports": True}
+    api = page_api({"/backup": {}, "/reports/options": options, "/reports/monthly?month=2026-11&site=2": report})
+    page = desk.ReportsPage()
+    assert [page.kind.itemData(i) for i in range(3)] == ["daily-close", "monthly", "overview"] and page.kind.currentIndex() == 0
+    assert page.end.isHidden() and page.start_label.text() == "&Day" and not page._field("site").isHidden() and page._field("gate").isHidden()
+    page.kind.setCurrentIndex(1)
+    page.start.setDate(QDate(2026, 11, 20)); page.filters["site"].setCurrentIndex(2)
+    page.show_report()
+    assert api.requests[-1] == "/reports/monthly?month=2026-11&site=2"
+    text = page.body.toPlainText()
+    assert "<b>asha</b>" in text and "Total" in text and "December 2026" in text        # a name is only letters
+    # A list: the whole period and every filter.
+    page.kind.setCurrentIndex(page.kind.findData("payments"))
+    assert not page.end.isHidden() and not page._field("taker").isHidden() and page.start.text() == "2026-11-20"
+    page.end.setDate(QDate(2026, 12, 1))
+    for name in ("gate", "taker", "method"):
+        page.filters[name].setCurrentIndex(1)
+    asked = "?start=2026-11-20&end=2026-12-01&site=2&gate=7&taker=kiosk%3A2&method=Mobile+money"
+    assert page._range() == asked
+    wanted = []
+    api.get_bytes = lambda path, **_kw: wanted.append(path) or b"%PDF-1"
+    monkeypatch.setattr(desk.QFileDialog, "getSaveFileName", lambda _parent, _title, name, _filter: (str(tmp_path / name), ""))
+    monkeypatch.setattr(desk.QMessageBox, "information", lambda *_args: None)
+    page.pdf_btn.click(); page.download_btn.click()
+    page.kind.setCurrentIndex(0); page.pdf_btn.click()
+    assert wanted == [f"/reports/export.pdf{asked}&kind=payments", f"/reports/export.csv{asked}&kind=payments",
+                      "/reports/daily-close?day=2026-11-20&site=2&format=pdf"]
+    assert (tmp_path / "zirp-daily-close-2026-11-20.pdf").read_bytes() == b"%PDF-1"
     page.close()
 
 

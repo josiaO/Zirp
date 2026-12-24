@@ -83,10 +83,38 @@ def _quote(argument: str) -> str:
 
 
 def run_elevated_setup(role_lock: str | None, *, root: Path | None = None, pump=None) -> bool:  # pragma: no cover - Windows UAC
-    """Start the wizard elevated and wait. True when it was completed (Finish).
+    """Start the wizard elevated and wait. True when it was completed (Finish)."""
+    executable = Path(sys.executable)
+    windowed = executable.with_name("pythonw.exe")
+    if windowed.is_file():
+        executable = windowed
+    return _run_elevated(executable, setup_arguments(role_lock), root or Path(__file__).resolve().parents[2], pump=pump) == 0
+
+
+def zirpctl_path() -> Path | None:
+    """The installed zirpctl.ps1 beside this release (``<Zirp>\\versions\\<version>``), or None on a source copy."""
+    release = Path(__file__).resolve().parents[2]
+    if release.parent.name.lower() != "versions":
+        return None
+    script = release.parent.parent / "bin" / "zirpctl.ps1"
+    return script if script.is_file() else None
+
+
+def run_zirpctl(arguments: list[str], *, pump=None) -> int:  # pragma: no cover - Windows UAC
+    """Run the installed zirpctl with administrator rights, hidden, and wait. Its exit code."""
+    script = zirpctl_path()
+    if script is None:
+        raise ElevationRefused("This copy of Zirp was not installed with the Zirp installer.")
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return _run_elevated(powershell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *arguments],
+                         script.parent, show=0, pump=pump)
+
+
+def _run_elevated(executable: Path, arguments: list[str], directory: Path, *, show: int = 1, pump=None) -> int:  # pragma: no cover
+    """Start a program through the Windows administrator prompt and wait for its exit code.
 
     ``pump`` is called while waiting (the caller's Qt event processing), so the
-    desktop does not look frozen behind the UAC prompt and the wizard.
+    desktop does not look frozen behind the prompt and the program.
     """
     import ctypes
     from ctypes import wintypes
@@ -102,28 +130,23 @@ def run_elevated_setup(role_lock: str | None, *, root: Path | None = None, pump=
 
     SEE_MASK_NOCLOSEPROCESS = 0x00000040
     SEE_MASK_NOASYNC = 0x00000100
-    SW_SHOWNORMAL = 1
-    executable = Path(sys.executable)
-    windowed = executable.with_name("pythonw.exe")
-    if windowed.is_file():
-        executable = windowed
     info = SHELLEXECUTEINFOW()
     info.cbSize = ctypes.sizeof(info)
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
     info.lpVerb = "runas"
     info.lpFile = str(executable)
-    info.lpParameters = " ".join(_quote(a) for a in setup_arguments(role_lock))
-    info.lpDirectory = str(root or Path(__file__).resolve().parents[2])
-    info.nShow = SW_SHOWNORMAL
+    info.lpParameters = " ".join(_quote(a) for a in arguments)
+    info.lpDirectory = str(directory)
+    info.nShow = show
     shell32 = ctypes.windll.shell32
     kernel32 = ctypes.windll.kernel32
     if not shell32.ShellExecuteExW(ctypes.byref(info)):
         error = kernel32.GetLastError()
         if error == ERROR_CANCELLED:
             raise ElevationRefused("The administrator-rights prompt was cancelled.")
-        raise ElevationRefused(f"Windows could not start setup with administrator rights (error {error}).")
+        raise ElevationRefused(f"Windows could not start it with administrator rights (error {error}).")
     if not info.hProcess:
-        raise ElevationRefused("Windows did not return the setup process.")
+        raise ElevationRefused("Windows did not return the started process.")
     try:
         WAIT_TIMEOUT = 0x102
         while kernel32.WaitForSingleObject(info.hProcess, 100) == WAIT_TIMEOUT:
@@ -133,7 +156,7 @@ def run_elevated_setup(role_lock: str | None, *, root: Path | None = None, pump=
                 time.sleep(0.1)
         code = wintypes.DWORD()
         kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
-        return code.value == 0
+        return int(code.value)
     finally:
         kernel32.CloseHandle(info.hProcess)
 

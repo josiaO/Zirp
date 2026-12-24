@@ -1,4 +1,4 @@
-"""External mobile-money payment orchestration (Flutterwave, ClickPesa).
+"""External mobile-money payment orchestration (ClickPesa).
 
 Flow (never trust the browser or the webhook body for money):
 
@@ -21,7 +21,7 @@ from decimal import Decimal
 import time
 from typing import Any, Callable
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -35,7 +35,7 @@ from app.infrastructure.payments import (
 )
 from app.infrastructure.payments.common import mask_msisdn, redact, to_decimal
 from app.db import release_connection
-from app.models import ParkingSession, PaymentIntent
+from app.models import ParkingSession, PaymentIntent, PaymentTransaction
 from app.services.audit import write_audit
 
 CREATED = "CREATED"
@@ -90,6 +90,11 @@ def active_provider_mode(provider_id: str | None = None) -> str:
         return str(mode()) if callable(mode) else "LIVE"
     except Exception:
         return "UNCONFIGURED"
+
+
+def _test_mode(provider_id: str) -> bool:
+    """The provider runs without real money, so what it confirms is no takings."""
+    return active_provider_mode(provider_id) == "MOCK"
 
 
 def active_mobile_provider_id() -> str:
@@ -352,10 +357,7 @@ def _is_subscription(intent: PaymentIntent) -> bool:
 
 
 def _verification_ref(intent: PaymentIntent) -> str:
-    extra = intent.extra or {}
-    if intent.provider_id == "flutterwave" and extra.get("provider_transaction_id"):
-        return str(extra["provider_transaction_id"])
-    return str(extra.get("tx_ref") or intent.idempotency_key)
+    return str((intent.extra or {}).get("tx_ref") or intent.idempotency_key)
 
 
 def _check_match(intent: PaymentIntent, result: dict[str, Any]) -> str:
@@ -424,6 +426,7 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
                     db, intent, amount=to_decimal(result.get("amount")), provider_txn=str(provider_txn),
                     extra={"tx_ref": intent.idempotency_key, "provider_ref": result.get("provider_ref"),
                            "provider_status": result.get("provider_status")},
+                    test=_test_mode(intent.provider_id),
                 )
             except LookupError as exc:
                 intent.status = MISMATCH
@@ -454,6 +457,7 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
             provider_transaction_id=f"{intent.provider_id}:{provider_txn}",
             extra={"tx_ref": intent.idempotency_key, "provider_ref": result.get("provider_ref"),
                    "provider_status": result.get("provider_status")},
+            test=_test_mode(intent.provider_id),
         )
         duplicate = bool(recorded.get("duplicate"))
         _merge_extra(intent, credited_at=now_iso, verification=redact(result.get("raw") or {}))
@@ -562,7 +566,11 @@ async def handle_webhook(db: Session, provider_id: str, *, raw_body: bytes, head
     if intent.status == SUCCEEDED and provider_status in REVERSAL_STATES:
         # Money already credited came back to the payer. The ledger is not
         # rewritten automatically: an operator must see it and decide.
+        # What it says about the money stays; when it came back is noted beside it.
         _merge_extra(intent, reversal_reported_at=_now().isoformat(), reversal_status=provider_status)
+        db.execute(update(PaymentTransaction).where(
+            PaymentTransaction.intent_id == intent.id, PaymentTransaction.status == SUCCEEDED,
+            PaymentTransaction.reversed_at.is_(None)).values(reversed_at=_now()))
         _stats["reversals"] += 1
         write_audit(db, None, "payments.reversal", "payment_intent", str(intent.id),
                     f"{pid} {intent.idempotency_key} reported {provider_status} after success")

@@ -25,19 +25,33 @@
         zirpctl services start|stop|restart|install|remove
         zirpctl backup [-Label manual] [-Daily]   (-Daily: the nightly copy, backups\daily, last 7 kept)
         zirpctl reset-admin          (Site Server: new password for the admin account, shown on screen only)
+        zirpctl reset-second-factor -User NAME   (Site Server: turn two-step sign-in off for someone who lost the phone)
+        zirpctl postgres-setup       (Site Server: set up, repair or update the PostgreSQL that comes with Zirp)
         zirpctl postgres-lan         (Site Server: let Edge Nodes reach PostgreSQL on the site LAN)
+        zirpctl kiosk-network [list|add|remove|apply] [10.20.30.0/24] [-TlsPort 8761]
+                                     (Site Server: which other private networks payment kiosks may come from)
+        zirpctl service-accounts [status|restricted|standard]
+                                     (restricted: services without administrator rights; only administrators
+                                      and "Zirp technicians" start and stop them)
+        zirpctl lane-login list|add|remove [-Node NAME]      (Site Server: a database login for each lane PC)
+        zirpctl lane-login use|keep|undo [-User LOGIN]       (lane PC: use it instead of the site's login)
         zirpctl report               (deployment report: logs\install\deployment-report-latest.md)
-        zirpctl uninstall            (services, tasks, firewall rules, junction; no data)
+        zirpctl uninstall            (services, tasks, firewall rules, junction; no data. The site database's files stay)
         zirpctl purge-data -Force    (deletes C:\ProgramData\SmartParkEdge)
 #>
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)][string]$Command = "status",
     [Parameter(Position = 1)][string]$Action = "",
+    [Parameter(Position = 2)][string]$Network = "",
+    # kiosk-network: the site's secure kiosk port, 0 = off. Remembered until it is given again.
+    [int]$TlsPort = -1,
     [string]$Version = "",
     [string]$To = "",
     [ValidateSet("", "COMBINED", "SERVER", "EDGE", "OPERATOR", "KIOSK")][string]$Role = "",
     [string]$KioskUser = "",
+    [string]$User = "",
+    [string]$Node = "",
     # Plain words, not a [switch]: "powershell -File" passes "$true" as text,
     # which a switch cannot bind (the installer calls us that way).
     [ValidateSet("", "service", "task")][string]$HvxHost = "",
@@ -57,6 +71,7 @@ if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
 $Root = (Resolve-Path $Root).Path
 $Versions = Join-Path $Root "versions"
 $Current = Join-Path $Root "current"
+$PgRoot = Join-Path $Root "postgresql"      # the PostgreSQL that comes with Zirp, one folder per version
 $DataDir = Join-Path $env:ProgramData "SmartParkEdge"
 $ConfigDir = Join-Path $DataDir "config"
 $BackupDir = Join-Path $DataDir "backups\pre-upgrade"
@@ -108,7 +123,7 @@ function Write-TextFile([string]$Path, [string]$Text) {
 function Get-State {
     # The installer writes HKLM\SOFTWARE\Zirp; zirpctl also keeps state.json
     # (authoritative when both exist, and readable without registry rights).
-    $s = @{ CurrentVersion = ""; PreviousVersion = ""; Role = ""; KioskUser = ""; HvxAsService = "0"; LastBackup = "" }
+    $s = @{ CurrentVersion = ""; PreviousVersion = ""; Role = ""; KioskUser = ""; HvxAsService = "0"; LastBackup = ""; ServiceAccounts = "" }
     if (Test-Path $RegKey) {
         $k = Get-ItemProperty $RegKey -ErrorAction SilentlyContinue
         foreach ($name in @($s.Keys)) { if ($k -and $null -ne $k.$name -and "$($k.$name)" -ne "") { $s[$name] = [string]$k.$name } }
@@ -478,8 +493,7 @@ function Register-ZirpService {
     if ($DependsOn.Count) { Invoke-Nssm set $Name DependOnService @DependsOn }
     & sc.exe failure $Name reset= 86400 actions= restart/5000/restart/15000/restart/60000 | Out-Null
     & sc.exe failureflag $Name 1 | Out-Null
-    # Interactive users (the desktop's repair button) may query/start/stop.
-    & sc.exe sdset $Name "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" | Out-Null
+    Set-ServiceIdentity $Name
 }
 
 function Get-PythonEnvironment([string]$NodeRole, [bool]$WithCache = $true) {
@@ -570,6 +584,163 @@ function Register-FirewallRules([bool]$Cameras, [bool]$Portal = $true) {
         New-NetFirewallRule -DisplayName $rule.Name -Group "Zirp" -Direction Inbound -Action Allow -Protocol $rule.Protocol `
             -LocalPort $rule.Port -Profile Any -RemoteAddress LocalSubnet | Out-Null
     }
+    if ($Portal) { Update-KioskTlsPort; Register-KioskNetworkRule } else { Remove-NetFirewallRule -DisplayName $KioskRule -ErrorAction SilentlyContinue }
+}
+
+# ------------------------------------------------------------------ payment kiosks on another network
+
+$KioskNetworksFile = Join-Path $DataDir "install\kiosk-networks.json"
+$KioskRule = "Zirp payment kiosks"
+
+function ConvertTo-KioskNetwork([string]$Text) {
+    <# "10.20.30.0/24", or one kiosk's address (then its /24), as a clean private network.
+       Never the internet and never a huge range: whoever is let in reaches the sign-in page. #>
+    $m = [regex]::Match($Text.Trim(), '^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:/(\d{1,2}))?$')
+    if (-not $m.Success) { throw "'$Text' is not a network. Write it like 10.20.30.0/24, or give one kiosk's address." }
+    $bytes = @(1..4 | ForEach-Object { [int]$m.Groups[$_].Value })
+    $bits = if ($m.Groups[5].Success) { [int]$m.Groups[5].Value } else { 24 }
+    if (($bytes | Where-Object { $_ -gt 255 }) -or $bits -gt 32) { throw "'$Text' is not a network. Write it like 10.20.30.0/24." }
+    if ($bits -lt 16) { throw "'$Text' is too large. Allow only the kiosks' own network, for example 10.20.30.0/24." }
+    $private = $bytes[0] -eq 10 -or ($bytes[0] -eq 172 -and $bytes[1] -ge 16 -and $bytes[1] -le 31) -or ($bytes[0] -eq 192 -and $bytes[1] -eq 168)
+    if (-not $private) { throw "'$Text' is not a private network. Kiosks must be on the site's own network, never on the internet." }
+    $value = ([long]$bytes[0] -shl 24) + ([long]$bytes[1] -shl 16) + ([long]$bytes[2] -shl 8) + $bytes[3]
+    $value = $value - ($value % ([long]1 -shl (32 - $bits)))
+    return "{0}.{1}.{2}.{3}/{4}" -f (($value -shr 24) -band 255), (($value -shr 16) -band 255), (($value -shr 8) -band 255), ($value -band 255), $bits
+}
+
+function Get-KioskNetworks {
+    $saved = @{ Networks = @(); TlsPort = 0 }
+    if (Test-Path $KioskNetworksFile) {
+        try {
+            $json = Get-Content $KioskNetworksFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            # Checked again: only what this tool would accept gets a rule.
+            $saved.Networks = @($json.networks | Where-Object { $_ } | ForEach-Object { ConvertTo-KioskNetwork $_ })
+            $saved.TlsPort = [int]$json.tls_port
+        } catch { Write-Warning "Ignoring $KioskNetworksFile`: $($_.Exception.Message)" }
+    }
+    return $saved
+}
+
+function Update-KioskTlsPort {
+    <# The secure kiosk port as the settings have it. Asking also creates the site's kiosk certificate,
+       before Protect-SiteSecrets closes its folder. A release without it (rollback) changes nothing. #>
+    try {
+        $answer = Invoke-ReleaseTool $Current @("kiosk-tls")
+        if ($answer.Code -ne 0) { throw $answer.Output }
+        $port = [int](($answer.Output -split "`r?`n" | Select-Object -Last 1) | ConvertFrom-Json).port
+        $saved = Get-KioskNetworks
+        Write-TextFile $KioskNetworksFile (@{ networks = @($saved.Networks); tls_port = $port } | ConvertTo-Json)
+    } catch { $Warnings.Add("The secure kiosk port was not checked: $($_.Exception.Message)") }
+}
+
+function Register-KioskNetworkRule {
+    <# One rule for kiosks. With the secure port on, only that port is opened: it serves nothing
+       but kiosks. The plain port, with the staff screens behind it, stays closed to other networks. #>
+    $saved = Get-KioskNetworks
+    Remove-NetFirewallRule -DisplayName $KioskRule -ErrorAction SilentlyContinue
+    $from = @($saved.Networks)
+    if ($saved.TlsPort -gt 0) { $port = $saved.TlsPort; $from = @("LocalSubnet") + $from }
+    else { $port = Get-ApiPort }     # the site's own network already has it ("Zirp Site API")
+    if (-not $from.Count) { return }
+    New-NetFirewallRule -DisplayName $KioskRule -Group "Zirp" -Direction Inbound -Action Allow -Protocol TCP `
+        -LocalPort $port -Profile Any -RemoteAddress $from | Out-Null
+    Write-Host "Windows Firewall: TCP $port open to payment kiosks on $($from -join ', ')."
+}
+
+function Invoke-KioskNetwork {
+    $saved = Get-KioskNetworks
+    $what = $Action.ToLowerInvariant()
+    if ($what -in @("", "list")) {
+        if (-not $saved.Networks.Count) { Write-Host "Kiosks may connect from this computer's own network only." }
+        else { Write-Host "Kiosks may also connect from: $($saved.Networks -join ', ')" }
+        return
+    }
+    if ($what -notin @("add", "remove", "apply")) { throw "kiosk-network list | add <network> | remove <network> | apply" }
+    Assert-Admin
+    $state = Get-State
+    if (-not $state.Role -or (Get-RoleInfo $state.Role).Deployment -ne "SITE_SERVER") { throw "Run this on the Site Server: kiosks connect to it." }
+    if ($what -ne "apply") {
+        $wanted = ConvertTo-KioskNetwork $Network
+        $saved.Networks = @($saved.Networks | Where-Object { $_ -ne $wanted })
+        if ($what -eq "add") { $saved.Networks += $wanted }
+    }
+    if ($TlsPort -gt 65535) { throw "-TlsPort must be a port number, or 0." }
+    if ($TlsPort -ge 0) { $saved.TlsPort = $TlsPort }
+    Write-TextFile $KioskNetworksFile (@{ networks = @($saved.Networks); tls_port = $saved.TlsPort } | ConvertTo-Json)
+    Register-KioskNetworkRule
+    Add-History "kiosk-network" @{ action = $what; networks = ($saved.Networks -join " "); tls_port = $saved.TlsPort }
+}
+
+# ------------------------------------------------------------------ the site database that comes with Zirp
+
+$PgStateFile = Join-Path $DataDir "install\postgres.json"
+
+function Get-SitePostgres {
+    # Zirp's own server when it set one up, else the newest PostgreSQL on this PC.
+    if (Test-Path $PgStateFile) {
+        try {
+            $own = Get-Content $PgStateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $svc = Get-Service -Name ([string]$own.service) -ErrorAction SilentlyContinue
+            if ($svc) { return $svc }
+        } catch { Write-Warning "Ignoring unreadable $PgStateFile" }
+    }
+    return Get-Service "postgresql*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+}
+
+function Get-BundledPostgres {
+    # The newest complete copy the installer left (the .complete file is copied last).
+    if (-not (Test-Path $PgRoot)) { return $null }
+    return Get-ChildItem $PgRoot -Directory | Where-Object { Test-Path (Join-Path $_.FullName ".complete") } |
+        Sort-Object { try { [version]$_.Name } catch { [version]"0.0" } } -Descending | Select-Object -First 1
+}
+
+function Invoke-PostgresBundle([string]$VersionDir, [string[]]$Arguments) {
+    $py = Join-Path $VersionDir "python64\python.exe"
+    $old = @{ SMARTPARK_HOME = $env:SMARTPARK_HOME; PYTHONPATH = $env:PYTHONPATH; Pref = $ErrorActionPreference }
+    $env:SMARTPARK_HOME = $VersionDir; $env:PYTHONPATH = $VersionDir; $ErrorActionPreference = "Continue"
+    Push-Location $VersionDir
+    try { $out = & $py -m app.postgres_bundle @Arguments 2>&1; $code = $LASTEXITCODE }
+    finally {
+        Pop-Location
+        $env:SMARTPARK_HOME = $old.SMARTPARK_HOME; $env:PYTHONPATH = $old.PYTHONPATH; $ErrorActionPreference = $old.Pref
+    }
+    return @{ Code = $code; Output = ($out | Out-String).Trim() }
+}
+
+function Install-BundledPostgres([string]$VersionDir, [string]$R, [switch]$Asked) {
+    <# A new Site Server gets its own PostgreSQL without a question. A PC that
+       already has a site database, or any other PostgreSQL, keeps what it has. #>
+    if ((Get-RoleInfo $R).Deployment -ne "SITE_SERVER") { return }
+    $bundle = Get-BundledPostgres
+    if (-not $bundle) {
+        if ($Asked) { throw "This installation has no PostgreSQL of its own. Run the Zirp installer again (Repair)." }
+        return
+    }
+    if (-not (Test-Path $PgStateFile) -and -not $Asked) {
+        if (Test-Path (Join-Path $DataDir "deployment.json")) { return }
+        $other = Get-Service "postgresql*" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($other) { Write-Host "PostgreSQL is already on this PC ($($other.Name)); Zirp's own is not set up."; return }
+    }
+    Protect-SiteSecrets $R   # before the database password is written there
+    $res = Invoke-PostgresBundle $VersionDir @("install", "--bin", (Join-Path $bundle.FullName "bin"))
+    Write-Host $res.Output
+    if ($res.Code -ne 0) {
+        if ($Asked) { throw $res.Output }
+        $Warnings.Add("The site database was not set up. $($res.Output)")
+        return
+    }
+    Add-History "postgres-setup" @{ version = $bundle.Name }
+    foreach ($dir in Get-ChildItem $PgRoot -Directory) {
+        if ($dir.Name -ne $bundle.Name) { Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Remove-BundledPostgres {
+    # The service only. The data folder stays, and the next installation uses it again.
+    if (-not (Test-Path $PgStateFile) -or -not (Test-Path (Join-Path $Current "python64\python.exe"))) { return }
+    $res = Invoke-PostgresBundle $Current @("remove")
+    Write-Host $res.Output
+    if ($res.Code -ne 0) { throw $res.Output }
 }
 
 function Install-RoleServices([string]$R, [bool]$HvxSvc) {
@@ -591,7 +762,7 @@ function Install-RoleServices([string]$R, [bool]$HvxSvc) {
     $nodeRole = "SERVER"   # the persisted deployment role decides; CLIENT here would disable local runtime
     $pyEnv = Get-PythonEnvironment $nodeRole $withCache
     $siteDepends = @()
-    $pg = Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "postgresql*" } | Select-Object -First 1
+    $pg = Get-SitePostgres
     if ($pg) { $siteDepends += $pg.Name; Write-Host "Site Service will start after $($pg.Name)." }
     Register-ZirpService -Name $SiteService -DisplayName "Zirp Site Service" -Exe $py64 -Arguments @("-m", "app.site_service") `
         -WorkDir $Current -DependsOn $siteDepends -Environment $pyEnv
@@ -626,6 +797,205 @@ function Install-RoleServices([string]$R, [bool]$HvxSvc) {
     if ($info.Deployment -eq "SITE_SERVER") { Register-BackupTask } else { Remove-BackupTask }
 }
 
+# ------------------------------------------------------------------ who the services run as
+
+$TechnicianGroup = "Zirp technicians"
+
+function Test-RestrictedServices {
+    # "standard" (LocalSystem; every signed-in user may start and stop Zirp) unless
+    # a person chose "zirpctl service-accounts restricted" on this computer.
+    return ((Get-State).ServiceAccounts -eq "restricted")
+}
+
+function Get-ServiceSid([string]$Name) {
+    # Windows derives a service's own SID from its name, so it is known before the service exists.
+    $sha = [Security.Cryptography.SHA1]::Create()
+    try { $hash = $sha.ComputeHash([Text.Encoding]::Unicode.GetBytes($Name.ToUpperInvariant())) } finally { $sha.Dispose() }
+    return "S-1-5-80-" + ((0..4 | ForEach-Object { [BitConverter]::ToUInt32($hash, $_ * 4) }) -join "-")
+}
+
+function Get-TechnicianSid {
+    $group = Get-LocalGroup -Name $TechnicianGroup -ErrorAction SilentlyContinue
+    if ($group) { return $group.SID.Value }
+    return ""
+}
+
+function Get-ServiceSddl([string]$Name, [bool]$Restricted, [string]$TechnicianSid = "") {
+    $own = "(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)"
+    if (-not $Restricted) {
+        # Interactive users (the desktop's repair button) may query/start/stop.
+        return "D:$own(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
+    }
+    # Everybody signed in may look; technicians (and administrators) may start and stop.
+    $dacl = "D:$own(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
+    if ($TechnicianSid) { $dacl += "(A;;CCLCSWRPWPLOCRRC;;;$TechnicianSid)" }
+    # The Site Service's watchdog restarts a camera SDK host that stopped answering.
+    if ($Name -eq $HvxService) { $dacl += "(A;;CCLCSWRPWPLOCRRC;;;$(Get-ServiceSid $SiteService))" }
+    return $dacl
+}
+
+function Set-ServiceIdentity([string]$Name) {
+    <# standard: LocalSystem, as always. restricted: the service's own virtual
+       account (NT SERVICE\<name>), which has no password, cannot sign in and
+       has no rights beyond a normal user and what Grant-ServiceFolders gives. #>
+    $restricted = Test-RestrictedServices
+    if ($restricted) {
+        & sc.exe config $Name obj= "NT SERVICE\$Name" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Windows did not accept the account NT SERVICE\$Name for the service (sc exit $LASTEXITCODE)." }
+        & sc.exe sidtype $Name unrestricted | Out-Null
+    }
+    & sc.exe sdset $Name (Get-ServiceSddl $Name $restricted (Get-TechnicianSid)) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not set who may start and stop $Name (sc exit $LASTEXITCODE)." }
+}
+
+function Get-ServiceFolders {
+    <# What each service account needs besides reading the program files. Folders
+       that take their permissions from SmartParkEdge follow its line. #>
+    $secrets = Join-Path $DataDir "secrets"
+    $logs = Join-Path $DataDir "logs"
+    return @(
+        @{ Path = $DataDir;                         Service = $SiteService;   Rights = "(OI)(CI)M" },
+        @{ Path = $secrets;                         Service = $SiteService;   Rights = "(OI)(CI)M" },
+        @{ Path = $ConfigDir;                       Service = $SiteService;   Rights = "(OI)(CI)M" },
+        @{ Path = (Join-Path $DataDir "kiosk-tls"); Service = $SiteService;   Rights = "(OI)(CI)M" },
+        @{ Path = $DailyBackupDir;                  Service = $SiteService;   Rights = "(OI)(CI)RX" },
+        @{ Path = $DataDir;                         Service = $MediaService;  Rights = "(OI)(CI)M" },
+        @{ Path = $secrets;                         Service = $MediaService;  Rights = "(OI)(CI)RX" },
+        @{ Path = $ConfigDir;                       Service = $MediaService;  Rights = "(OI)(CI)RX" },
+        @{ Path = $DataDir;                         Service = $WorkerService; Rights = "(OI)(CI)M" },
+        @{ Path = $secrets;                         Service = $WorkerService; Rights = "(OI)(CI)RX" },
+        @{ Path = $ConfigDir;                       Service = $WorkerService; Rights = "(OI)(CI)RX" },
+        @{ Path = $logs;                            Service = $HvxService;    Rights = "(OI)(CI)M" },
+        @{ Path = $logs;                            Service = $PortalService; Rights = "(OI)(CI)M" },
+        @{ Path = $logs;                            Service = $CacheService;  Rights = "(OI)(CI)M" },
+        @{ Path = (Join-Path $ConfigDir "redis.conf"); Service = $CacheService; Rights = "R" },
+        @{ Path = (Join-Path $DataDir "bootstrap_password.txt");       Service = $SiteService; Rights = "M" },
+        @{ Path = (Join-Path $DataDir "bootstrap_password.disclosed"); Service = $SiteService; Rights = "M" }
+    )
+}
+
+function Grant-ServiceFolders {
+    foreach ($entry in Get-ServiceFolders) {
+        if (-not (Test-Path $entry.Path)) { continue }
+        & icacls.exe $entry.Path /grant:r "*$(Get-ServiceSid $entry.Service):$($entry.Rights)" /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { $Warnings.Add("Could not let $($entry.Service) use $($entry.Path) (icacls exit $LASTEXITCODE).") }
+    }
+}
+
+function Revoke-ServiceFolders {
+    foreach ($entry in Get-ServiceFolders) {
+        if (Test-Path $entry.Path) { & icacls.exe $entry.Path /remove:g "*$(Get-ServiceSid $entry.Service)" /Q | Out-Null }
+    }
+}
+
+function Test-ServicesRunning([int]$Seconds = 60) {
+    # A service whose account lacks a right stops again at once and ends up Paused.
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    do {
+        $down = @($AllServices | Where-Object { $s = Get-ZirpServiceState $_; $s.Exists -and $s.State -ne "RUNNING" })
+        if (-not $down.Count) { return "" }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    return ($down -join ", ")
+}
+
+function Switch-ServiceAccounts([string]$Mode, [string]$R, [bool]$Hvx) {
+    Stop-ZirpServices -Hold
+    if ($Mode -ne "restricted") { Revoke-ServiceFolders }
+    Set-State @{ ServiceAccounts = $Mode }
+    if ($Mode -eq "restricted" -and -not (Get-TechnicianSid)) {
+        New-LocalGroup -Name $TechnicianGroup -Description "May start and stop the Zirp parking services." | Out-Null
+    }
+    Install-RoleServices $R $Hvx
+    Protect-SiteSecrets $R
+    if (-not (Test-Path (Join-Path $DataDir "deployment.json"))) { return "" }     # they start after the setup wizard
+    Start-ZirpServices
+    if (-not (Test-Health $R)) { return "The Site Service did not answer. $(Get-SiteServiceError)" }
+    $down = Test-ServicesRunning
+    if ($down) { return "Not running: $down (see $ServiceLogDir)." }
+    return ""
+}
+
+function Invoke-ServiceAccounts {
+    <# restricted: each service under its own account without administrator
+       rights, and only administrators and "Zirp technicians" may start and
+       stop them. standard: as installed. Goes back by itself when a service
+       does not run under the new accounts. #>
+    $mode = $Action.ToLowerInvariant()
+    $now = if (Test-RestrictedServices) { "restricted" } else { "standard" }
+    if ($mode -in @("", "status")) {
+        Write-Host "Service accounts: $now"
+        foreach ($s in Get-CimInstance Win32_Service | Where-Object { $_.Name -in $AllServices }) { Write-Host ("  {0,-28} {1}" -f $s.Name, $s.StartName) }
+        return
+    }
+    if ($mode -notin @("restricted", "standard")) { throw "service-accounts status|restricted|standard" }
+    Assert-Admin
+    $state = Get-State
+    $R = if ($state.Role) { $state.Role } else { "COMBINED" }
+    if (-not (Get-RoleInfo $R).Services) { throw "This computer runs no Zirp services (role $R)." }
+    $hvx = $state.HvxAsService -eq "1"
+    Write-Host "Zirp stops for a moment and starts again..."
+    $problem = try { Switch-ServiceAccounts $mode $R $hvx | Select-Object -Last 1 } catch { $_.Exception.Message }
+    if ($problem) {
+        Add-History "service-accounts-failed" @{ mode = $mode; error = $problem }
+        if ($mode -eq $now) { throw $problem }
+        Write-Warning "$problem Going back to $now."
+        $again = try { Switch-ServiceAccounts $now $R $hvx | Select-Object -Last 1 } catch { $_.Exception.Message }
+        throw "Service accounts are $now, as before: $problem$(if ($again) { " After going back: $again" })"
+    }
+    Add-History "service-accounts" @{ mode = $mode }
+    Write-Host "Service accounts: $mode." -ForegroundColor Green
+    if ($mode -eq "restricted") {
+        Write-Host "Who may start and stop Zirp: administrators and members of '$TechnicianGroup'. To add someone:"
+        Write-Host "  Add-LocalGroupMember -Group '$TechnicianGroup' -Member NAME     (they sign out and in again)"
+        Write-Host "Now test on this computer: a car in and out, the barriers, photos, printing, live video and a backup copy."
+        Write-Host "If something does not work: zirpctl service-accounts standard"
+    }
+}
+
+function Invoke-LaneLoginTool([string]$Py, [string]$What) {
+    $old = @{ SMARTPARK_HOME = $env:SMARTPARK_HOME; PYTHONPATH = $env:PYTHONPATH }
+    $env:SMARTPARK_HOME = $Current; $env:PYTHONPATH = $Current
+    $arguments = @("-m", "app.lane_login", $What)
+    if ($Node) { $arguments += @("--node", $Node) }
+    if ($User) { $arguments += @("--user", $User) }
+    Push-Location $Current
+    # Out-Host: what it prints is for the person, not part of this function's answer.
+    try { & $Py @arguments | Out-Host; return $LASTEXITCODE }
+    finally { Pop-Location; $env:SMARTPARK_HOME = $old.SMARTPARK_HOME; $env:PYTHONPATH = $old.PYTHONPATH }
+}
+
+function Invoke-LaneLogin {
+    <# A database login of its own for a lane PC, instead of the site's.
+       Site Server: list | add -Node NAME | remove -Node NAME.
+       Lane PC: use -User LOGIN, then keep (forgets the site's password) or undo. #>
+    Assert-Admin
+    $what = $Action.ToLowerInvariant()
+    if ($what -notin @("list", "add", "remove", "use", "undo", "keep")) { throw "lane-login list|add|remove (Site Server) or use|undo|keep (lane computer)" }
+    $py = Join-Path $Current "python64\python.exe"
+    if (-not (Test-Path $py)) { throw "No active Zirp version on this computer." }
+    # A password is typed or shown: not into the zirpctl log.
+    Stop-Transcript | Out-Null
+    $code = Invoke-LaneLoginTool $py $what
+    Protect-SiteSecrets
+    if ($code -eq 0 -and $what -in @("use", "undo")) {
+        $R = (Get-State).Role
+        Stop-ZirpServices; Start-ZirpServices
+        $bad = if (Test-Health $R) { Test-ServicesRunning } else { "the Site Service" }
+        if ($what -eq "use" -and $bad) {
+            Write-Warning "Not running with the new login: $bad. Going back to the site login."
+            [void](Invoke-LaneLoginTool $py "undo")
+            Stop-ZirpServices; Start-ZirpServices
+            [void](Test-Health $R)
+            $code = 1
+        } elseif ($what -eq "use") {
+            Write-Host "Take a car in and out of this lane now. If all is well: zirpctl lane-login keep. If not: zirpctl lane-login undo." -ForegroundColor Green
+        }
+    }
+    Add-History "lane-login" @{ action = $what; exit = $code }
+    exit $code
+}
+
 # ------------------------------------------------------------------ nightly backup and protected files
 
 $BackupTask = "Zirp Nightly Backup"
@@ -642,7 +1012,7 @@ function Register-BackupTask {
         -WorkingDirectory (Join-Path $Root "bin")
     $trigger = New-ScheduledTaskTrigger -Daily -At "02:30"
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-        -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
+        -ExecutionTimeLimit (New-TimeSpan -Hours 6) -MultipleInstances IgnoreNew
     $principal = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $BackupTask -Action $taskAction -Trigger $trigger -Settings $settings `
         -Principal $principal -Force | Out-Null
@@ -671,7 +1041,10 @@ function Protect-SiteSecrets([string]$R = "") {
        The first-run administrator password file is protected on every role. #>
     if (-not $R) { $R = (Get-State).Role }
     $lock = $R -and (Get-RoleInfo $R).Services
-    foreach ($dir in @((Join-Path $DataDir "secrets"), $ConfigDir)) {
+    $dirs = @((Join-Path $DataDir "secrets"), $ConfigDir)
+    # The kiosk certificate's private key: whoever has it can pose as this Site Server to every kiosk.
+    if ($lock -or (Test-Path (Join-Path $DataDir "kiosk-tls"))) { $dirs += Join-Path $DataDir "kiosk-tls" }
+    foreach ($dir in $dirs) {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         if ($lock) {
             & icacls.exe $dir /setowner "*S-1-5-32-544" /T /C /Q | Out-Null
@@ -692,6 +1065,7 @@ function Protect-SiteSecrets([string]$R = "") {
             & icacls.exe $path /inheritance:r /grant:r "*S-1-5-18:F" "*S-1-5-32-544:F" /Q | Out-Null
         }
     }
+    if ($lock -and (Test-RestrictedServices)) { Grant-ServiceFolders }
 }
 
 function Start-ZirpServices {
@@ -714,8 +1088,10 @@ function Start-ZirpServices {
 $StopOrder = @($PortalService, $WorkerService, $MediaService, $SiteService, $HvxService, $CacheService)
 
 function Get-ZirpProcesses {
+    # Not the site database ($PgRoot): it has its own service, is needed for the
+    # backup taken while Zirp is stopped, and must never be killed.
     @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $p = [string]$_.ExecutablePath; $p -and ($p -like "$Root\*")
+        $p = [string]$_.ExecutablePath; $p -and ($p -like "$Root\*") -and ($p -notlike "$PgRoot\*")
     })
 }
 
@@ -843,12 +1219,45 @@ function Invoke-ReleaseTool([string]$VersionDir, [string[]]$Arguments) {
     return @{ Code = $code; Output = ($out | Out-String).Trim() }
 }
 
+function Get-ToolAnswer([string]$Output, [string]$Field) {
+    # The release tool answers with one line of JSON; warnings may stand around it.
+    foreach ($line in ($Output -split "`r?`n")) {
+        if (-not $line.StartsWith("{")) { continue }
+        try { $answer = $line | ConvertFrom-Json } catch { continue }
+        if ($answer.PSObject.Properties[$Field]) { return [string]$answer.$Field }
+    }
+    return ""
+}
+
+function Get-BackupFiles([string]$Dir, [string]$Name = "*") {
+    # Newest first. .dump: PostgreSQL; .sql: SQLite, and every backup of an earlier version.
+    Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in @(".dump", ".sql") -and $_.BaseName -like $Name } |
+        Sort-Object LastWriteTime -Descending
+}
+
+function Remove-OldBackups([string]$Dir, [int]$Keep) {
+    Get-BackupFiles $Dir | Select-Object -Skip $Keep |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName, "$($_.FullName).json" -Force -ErrorAction SilentlyContinue }
+    # What a backup that was cut off (power, a full disk) left behind.
+    Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in @(".partial", ".copy", ".restoring") -and $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+}
+
 function Backup-Database([string]$VersionDir, [string]$Name, [string]$Dir = $BackupDir) {
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     & icacls.exe $Dir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /Q | Out-Null
+    # The Site Service copies the nightly ones to another place.
+    if ($Dir -eq $DailyBackupDir -and (Test-RestrictedServices)) { Grant-ServiceFolders }
     $file = Join-Path $Dir "$Name.sql"
     $res = Invoke-ReleaseTool $VersionDir @("backup", "--out", $file)
     if ($res.Code -ne 0) { throw "Database backup failed; nothing was changed.`n$($res.Output)" }
+    # A version from before the streamed backups writes the .sql file as asked;
+    # later ones give a PostgreSQL backup its own extension and say which.
+    $wrote = Get-ToolAnswer $res.Output "path"
+    if ($wrote) { $file = $wrote }
+    if (-not (Test-Path -LiteralPath $file)) { throw "Database backup failed: $file was not written." }
     Write-Host "Database backup: $file"
     return $file
 }
@@ -895,8 +1304,7 @@ function Clear-OldVersions([string]$Keep1, [string]$Keep2) {
         Write-Host "Removing old version $v"
         Remove-Item -LiteralPath (Join-Path $Versions $v) -Recurse -Force -ErrorAction SilentlyContinue
     }
-    Get-ChildItem $BackupDir -Filter "*.sql" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending |
-        Select-Object -Skip 5 | ForEach-Object { Remove-Item $_.FullName, "$($_.FullName).json" -Force -ErrorAction SilentlyContinue }
+    Remove-OldBackups $BackupDir 5
 }
 
 function Write-LauncherConfig([string]$R) {
@@ -999,6 +1407,7 @@ function Invoke-Activate {
     Set-ActiveVersion $Version
     Write-LauncherConfig $R
     try {
+        Install-BundledPostgres $newDir $R
         Install-RoleServices $R $hvx
         Protect-SiteSecrets $R
         if ($info.Services -and (Test-Path (Join-Path $DataDir "deployment.json"))) {
@@ -1067,7 +1476,7 @@ function Invoke-Rollback {
     $R = if ($state.Role) { $state.Role } else { "COMBINED" }
     $restoreFile = ""
     if ($RestoreDatabase) {
-        $candidates = Get-ChildItem $BackupDir -Filter "*-before-$active.sql" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+        $candidates = @(Get-BackupFiles $BackupDir "*-before-$active")
         if (-not $candidates) { throw "No pre-upgrade backup for $active was found in $BackupDir." }
         $restoreFile = $candidates[0].FullName
         if (-not $Force) {
@@ -1080,7 +1489,8 @@ function Invoke-Rollback {
     Stop-ZirpServices -Hold
     Set-ActiveVersion $target
     if ($restoreFile) {
-        $res = Invoke-ReleaseTool (Join-Path $Versions $target) @("restore", "--in", $restoreFile, "--yes")
+        # The newer version's tool: an older one may not know this kind of backup.
+        $res = Invoke-ReleaseTool (Join-Path $Versions $active) @("restore", "--in", $restoreFile, "--yes")
         if ($res.Code -ne 0) { throw "Database restore failed: $($res.Output)" }
         Write-Host $res.Output
     }
@@ -1139,7 +1549,27 @@ function Invoke-ResetAdmin {
     finally { Pop-Location; $env:SMARTPARK_HOME = $old.SMARTPARK_HOME; $env:PYTHONPATH = $old.PYTHONPATH }
     Protect-SiteSecrets
     Add-History "admin-reset" @{ exit = $code }
-    if ($code -eq 0) { Write-Host "Sign in with this password, then change it under Users & Roles." -ForegroundColor Green }
+    if ($code -eq 0) { Write-Host "Sign in with this password; Zirp then asks for a new one." -ForegroundColor Green }
+    exit $code
+}
+
+function Invoke-ResetSecondFactor {
+    <# Someone lost the phone and the recovery codes: turn two-step sign-in
+       off for that account. The password stays as it is. #>
+    Assert-Admin
+    if (-not $User) { throw "Give the user name: zirpctl reset-second-factor -User NAME" }
+    $state = Get-State
+    if ($state.Role -and -not (Get-RoleInfo $state.Role).Services) {
+        throw "User accounts live on the Site Server. Run this there."
+    }
+    $py = Join-Path $Current "python64\python.exe"
+    if (-not (Test-Path $py)) { throw "No active Zirp version on this computer." }
+    $old = @{ SMARTPARK_HOME = $env:SMARTPARK_HOME; PYTHONPATH = $env:PYTHONPATH }
+    $env:SMARTPARK_HOME = $Current; $env:PYTHONPATH = $Current
+    Push-Location $Current
+    try { & $py -m app.cli reset-second-factor $User; $code = $LASTEXITCODE }
+    finally { Pop-Location; $env:SMARTPARK_HOME = $old.SMARTPARK_HOME; $env:PYTHONPATH = $old.PYTHONPATH }
+    Add-History "second-factor-reset" @{ user = $User; exit = $code }
     exit $code
 }
 
@@ -1161,7 +1591,7 @@ function Invoke-PostgresLan {
     if ($dbName -notmatch '^[A-Za-z0-9_]+$' -or $dbUser -notmatch '^[A-Za-z0-9_]+$') {
         throw "Unexpected database or login name in deployment.json ('$dbName', '$dbUser'); edit pg_hba.conf by hand."
     }
-    $svc = Get-Service "postgresql*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    $svc = Get-SitePostgres
     if (-not $svc) { throw "No PostgreSQL Windows service on this computer." }
     $path = (Get-CimInstance Win32_Service -Filter "Name='$($svc.Name)'").PathName
     if ($path -notmatch '-D\s+"([^"]+)"') { throw "Could not read the PostgreSQL data folder from service $($svc.Name)." }
@@ -1214,6 +1644,7 @@ function Invoke-Uninstall {
     Assert-Admin
     Stop-ZirpServices
     foreach ($name in $AllServices) { Remove-ZirpService $name }
+    try { Remove-BundledPostgres } catch { Write-Warning "The database service is still there: $($_.Exception.Message)" }
     foreach ($task in @($HvxTask, $KioskTask, $BackupTask)) { Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
     Get-NetFirewallRule -Group "Zirp" -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
     if ((Test-Path $Current) -and (Get-Item $Current -Force).LinkType -eq "Junction") { & cmd.exe /c rmdir "`"$Current`"" | Out-Null }
@@ -1234,16 +1665,39 @@ try {
             if (-not (Test-Path (Join-Path $DataDir "deployment.json"))) {
                 Write-Host "This computer is not set up yet (no deployment.json): nothing to back up."
             } elseif ($Daily) {
-                Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) $DailyBackupDir | Out-Null
-                Get-ChildItem $DailyBackupDir -Filter "*.sql" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending |
-                    Select-Object -Skip $DailyBackupsKept | ForEach-Object { Remove-Item $_.FullName, "$($_.FullName).json" -Force -ErrorAction SilentlyContinue }
+                $made = Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) $DailyBackupDir
+                Remove-OldBackups $DailyBackupDir $DailyBackupsKept
                 Add-History "backup-daily" @{ label = $Label }
+                # Once a month: does it restore? Into a scratch database of its own, never the site's.
+                $test = Invoke-ReleaseTool $Current @("restore-test", "--in", $made, "--if-due")
+                $said = Get-ToolAnswer $test.Output "message"
+                if ($test.Code -ne 0) {
+                    Add-History "backup-test-failed" @{ file = $made; error = $said }
+                    Write-Warning "The backup $made did not pass its restore test. $said"
+                } elseif ($said -and $said -ne "not due") {
+                    Add-History "backup-test" @{ file = $made; result = $said }
+                    Write-Host $said
+                }
             } else {
                 Backup-Database $Current ("{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $Label) | Out-Null
             }
         }
         "reset-admin" { Invoke-ResetAdmin }
+        "reset-second-factor" { Invoke-ResetSecondFactor }
         "postgres-lan" { Invoke-PostgresLan }
+        "kiosk-network" { Invoke-KioskNetwork }
+        "service-accounts" { Invoke-ServiceAccounts }
+        "lane-login" { Invoke-LaneLogin }
+        "postgres-setup" {
+            Assert-Admin
+            $state = Get-State
+            $R = if ($state.Role) { $state.Role } else { "COMBINED" }
+            if ((Get-RoleInfo $R).Deployment -ne "SITE_SERVER") { throw "Run this on the Site Server: the site database lives there." }
+            $configured = Test-Path (Join-Path $DataDir "deployment.json")
+            Stop-ZirpServices -Hold
+            try { Install-BundledPostgres $Current $R -Asked; Protect-SiteSecrets $R }
+            finally { if ($configured) { Start-ZirpServices } else { Enable-ZirpServices } }
+        }
         "services" {
             Assert-Admin
             $state = Get-State
@@ -1281,6 +1735,7 @@ try {
                 throw "The site database (on $($facts.host)) still references the photos on this PC. Reset the site from its Site Server, or configure shared media, before deleting this PC's data."
             }
             Stop-ZirpServices
+            Remove-BundledPostgres   # its files are in the folder that goes now
             Stop-Transcript | Out-Null
             Remove-Item -LiteralPath $DataDir -Recurse -Force
             Write-Host "Deleted $DataDir"

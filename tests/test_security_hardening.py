@@ -630,7 +630,9 @@ def test_public_receipt_full_photo_is_an_explicit_opt_in(receipt_with_photo):
 # Phase 2.3 Kiosk device credential ------------------------------------------
 
 def _admin_headers(client, token):
-    return {"Authorization": f"Bearer {token}"}
+    from tests.step_up_help import confirmed
+
+    return confirmed(client, {"Authorization": f"Bearer {token}"}, "viewer-pass-1")
 
 
 def test_kiosk_device_credential_signs_in_as_a_kiosk_operator(api_client):

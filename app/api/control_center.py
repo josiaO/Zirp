@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import User
-from app.security import require
+from app.security import oauth2_scheme, require
+from app.services import step_up
 
 
 class ControlUpdate(BaseModel):
@@ -55,10 +56,13 @@ def register() -> APIRouter:
 
     @router.patch("/settings/control")
     def patch_control(payload: ControlUpdate, db: Session = Depends(get_db),
-                      user: User = Depends(require("settings.manage"))):
+                      user: User = Depends(require("settings.manage")), token: str | None = Depends(oauth2_scheme)):
         from app.services import control_center
-        from app.services.audit import write_audit
+        from app.services.audit import key_change, write_audit
 
+        if any(control_center.needs_password(name) for name in payload.changes):
+            step_up.demand(db, token, user)
+        before = control_center.in_force(db)
         try:
             changed = control_center.save(db, payload.changes, confirmed=payload.confirmed)
         except control_center.NeedsConfirmation as exc:
@@ -70,15 +74,22 @@ def register() -> APIRouter:
             db.rollback()
             raise HTTPException(500, "The settings file on this server could not be written. Nothing was changed.") from exc
         if changed:
-            # Secret values are never written down, only that they changed.
+            # Secret values are never written down, only their fingerprints.
             values = control_center.in_force(db)
             write_audit(db, user, "settings.control", "site", "advanced", ", ".join(
-                name if control_center.is_secret(name) else f"{name}={values[name]}" for name in changed)[:2000])
+                f"{name} ({key_change(before[name], values[name])})" if control_center.is_secret(name)
+                else f"{name}={values[name]}" for name in changed)[:2000])
             db.commit()
+            protected = [name for name in changed if control_center.needs_password(name)]
+            if protected:
+                from app.services.owner_alerts import tell
+
+                tell(db, user, "protected settings changed", protected)
         return {**control_center.view(db), "saved": changed}
 
     @router.post("/settings/control/test")
-    async def test_control(payload: ControlTest, _: User = Depends(require("settings.manage"))):
+    async def test_control(payload: ControlTest, db: Session = Depends(get_db), user: User = Depends(require("settings.manage")),
+                           token: str | None = Depends(oauth2_scheme)):
         import asyncio
 
         from app.services.alerts import send_test
@@ -93,6 +104,9 @@ def register() -> APIRouter:
         channel = CHANNELS.get(payload.group)
         if channel is None:
             raise HTTPException(400, "There is no test for this group.")
+        # These send a message to whatever address was typed.
+        await asyncio.to_thread(step_up.demand, db, token, user)
+        step_up.limit(user, "test", step_up.TESTS_A_MINUTE)
         try:
             return await asyncio.to_thread(send_test, channel, payload.to)
         except ValueError as exc:

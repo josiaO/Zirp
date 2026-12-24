@@ -131,7 +131,7 @@ def main() -> int:
 
     bind_host = deployment.server_bind_host if deployment.runs_local_gate_runtime else settings.api_host
     bind_port = int(deployment.server_bind_port or settings.api_port) if deployment.runs_local_gate_runtime else settings.api_port
-    if int(settings.kiosk_tls_port or 0) > 0:
+    if deployment.is_site_server and int(settings.kiosk_tls_port or 0) > 0:      # kiosks connect to the Site Server only
         return _serve_with_kiosk_tls(uvicorn, app, bind_host, bind_port)
     uvicorn.run(
         app,
@@ -147,28 +147,93 @@ def main() -> int:
     return 0
 
 
+def _kiosk_tls_socket(host: str, port: int, plain_port: int):
+    import socket
+
+    if port == plain_port:
+        raise OSError(f"port {port} is already the port of the Site Service itself")
+    sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):       # Windows: nobody else may share the port
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
 def _serve_with_kiosk_tls(uvicorn, app, bind_host: str, bind_port: int, lifespan: str = "auto") -> int:
-    """The usual plain listener plus a TLS listener for Android kiosks, in one event loop."""
+    """The usual plain listener plus a TLS listener for Android kiosks, in one event loop.
+
+    Gates, desktops and lane PCs live on the plain listener, so nothing about the
+    secure one (a taken port, a damaged certificate, a crash) may stop it.
+    """
     import asyncio
+    import contextlib
+    import logging
 
     from app.config import settings
-    from app.services.kiosk_tls import certificate_pin, ensure_certificate, kiosk_routes_only
+    from app.services import kiosk_tls
 
-    cert, key = ensure_certificate(settings.data_dir / "kiosk-tls", settings.kiosk_tls_cert, settings.kiosk_tls_key)
-    print(f"Kiosk TLS on {settings.kiosk_tls_host}:{settings.kiosk_tls_port} pin {certificate_pin(cert)}", flush=True)
+    log = logging.getLogger("smartpark")
     common = dict(log_level="warning", access_log=False, reload=False, workers=1, timeout_graceful_shutdown=8)
     plain = uvicorn.Server(uvicorn.Config(app, host=bind_host, port=bind_port, lifespan=lifespan, **common))
-    # The plain server owns the app lifespan (start-up, migrations); the TLS one only adds a socket.
-    secure = uvicorn.Server(uvicorn.Config(
-        kiosk_routes_only(app), host=settings.kiosk_tls_host, port=int(settings.kiosk_tls_port),
-        ssl_certfile=str(cert), ssl_keyfile=str(key), lifespan="off", **common,
-    ))
+
+    class SecureServer(uvicorn.Server):
+        # A stop signal goes to the plain server; this one follows it.
+        capture_signals = staticmethod(contextlib.nullcontext)
+
+    secure = sock = None
+    kiosk_tls.listener_problem = ""
+    try:
+        port = int(settings.kiosk_tls_port)
+        cert, key = kiosk_tls.ensure_certificate(settings.data_dir / "kiosk-tls", settings.kiosk_tls_cert, settings.kiosk_tls_key)
+        # The plain server owns the app lifespan (start-up, migrations); the TLS one only adds a socket.
+        config = uvicorn.Config(kiosk_tls.kiosk_routes_only(app), host=settings.kiosk_tls_host, port=port,
+                                ssl_certfile=str(cert), ssl_keyfile=str(key), lifespan="off", **common)
+        config.load()
+        pin = kiosk_tls.certificate_pin(cert)
+        sock = _kiosk_tls_socket(settings.kiosk_tls_host, port, bind_port)
+        secure = SecureServer(config)
+        print(f"Kiosk TLS on {settings.kiosk_tls_host}:{port} pin {pin}", flush=True)
+    except Exception as exc:  # noqa: BLE001 - see above
+        kiosk_tls.listener_problem = f"The secure kiosk port {settings.kiosk_tls_port} could not be opened: {exc}"
+        log.error("KIOSK TLS NOT RUNNING, encrypted kiosks cannot connect: %s", kiosk_tls.listener_problem)
+
+    async def serve_secure() -> None:
+        while not plain.started:         # not before the app itself has started
+            await asyncio.sleep(0.05)
+        try:
+            await secure.serve(sockets=[sock])
+            if plain.should_exit:
+                return
+            reason = "it stopped"
+        except (Exception, SystemExit) as exc:  # noqa: BLE001
+            reason = str(exc) or type(exc).__name__
+        kiosk_tls.listener_problem = f"The secure kiosk port {settings.kiosk_tls_port} stopped: {reason}"
+        log.error("KIOSK TLS STOPPED, encrypted kiosks cannot connect: %s", reason)
 
     async def serve() -> None:
-        await asyncio.gather(plain.serve(), secure.serve())
+        task = asyncio.create_task(serve_secure()) if secure else None
+        try:
+            await plain.serve()
+        finally:
+            if task:
+                if secure.started:
+                    secure.should_exit = True
+                else:
+                    task.cancel()
+                await asyncio.wait([task], timeout=10)
 
-    asyncio.run(serve())
-    return 0
+    try:
+        asyncio.run(serve())
+    finally:
+        if sock:
+            sock.close()
+    return 0 if plain.started else 3         # 3: the app could not start, as uvicorn.run reports it
 
 
 if __name__ == "__main__":

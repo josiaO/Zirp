@@ -4,7 +4,7 @@ Two layers:
 
 * **Pattern** redaction – URL credentials (``rtsp://user:pass@``), ``key=value``
   pairs for password/secret/token-like keys, and well-known key formats
-  (Flutterwave ``FLWSECK-…``, Google ``AIza…``, generic ``sk-…``).
+  (``FLWSECK-…`` from old settings files, Google ``AIza…``, generic ``sk-…``).
 * **Known-value** redaction – every configured secret (provider keys, webhook
   hashes, camera passwords resolved at runtime) is registered and replaced
   wherever it appears verbatim.
@@ -66,7 +66,7 @@ def _settings_secrets() -> list[str]:
     except Exception:  # pragma: no cover - config import failure is fatal elsewhere
         return []
     names = (
-        "flutterwave_secret_key", "flutterwave_secret_hash", "clickpesa_api_key", "clickpesa_checksum_key",
+        "clickpesa_api_key", "clickpesa_checksum_key",
         "clickpesa_client_id", "mobile_money_webhook_secret", "gemini_api_key", "bootstrap_password",
         "hvx_host_token", "api_secret", "alerts_smtp_password", "alerts_resend_api_key", "alerts_africastalking_api_key",
         "alerts_sms_custom_token", "alerts_webhook_secret",

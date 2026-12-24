@@ -6,12 +6,14 @@ Casual cars follow receipt policy. Registered plates auto-open.
 Live cameras and simulation share this path. HVX GPIO stays in gates.controller.
 """
 
+import logging
 import time
 
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import settings as app_settings
@@ -74,6 +76,9 @@ DEFAULT_PARKING_SETTINGS = {
 }
 
 OPEN_STATUSES = {"WAITING_RECEIPT", "ACTIVE", "PAID", "OPEN"}
+
+_log = logging.getLogger("smartpark")
+
 
 async def _pulse_gate(
     db: Session,
@@ -149,21 +154,39 @@ async def _pulse_gate(
         note_gate(bool(opened and opened.ok), (time.perf_counter() - started) * 1000)
     except Exception:
         pass
-    if opened.ok and not opened.simulated:
-        gate.physical_control_verified = True
-        db.commit()
-    record_gate_command(
-        db,
-        gate=gate,
-        session=session,
-        reason=reason,
-        automatic=automatic,
-        dry_run=dry_run,
-        ok=bool(opened and opened.ok),
-        message=(opened.message if opened else "") or "",
-        command_uuid=command_uuid or None,
-        side=side,
-    )
+
+    def record() -> None:
+        if opened.ok and not opened.simulated:
+            gate.physical_control_verified = True
+            db.commit()
+        record_gate_command(
+            db,
+            gate=gate,
+            session=session,
+            reason=reason,
+            automatic=automatic,
+            dry_run=dry_run,
+            ok=bool(opened and opened.ok),
+            message=(opened.message if opened else "") or "",
+            command_uuid=command_uuid or None,
+            side=side,
+        )
+
+    try:
+        record()
+    except SQLAlchemyError:
+        db.rollback()
+        if not opened.ok:
+            raise
+        # The barrier has moved. Failing here would give the command back and
+        # the car's next read would open it again, perhaps for the car behind.
+        # Try once more; else the row stays REQUESTED and the lane sweeper
+        # shows it to an operator.
+        try:
+            record()
+        except SQLAlchemyError:
+            db.rollback()
+            _log.exception("barrier opened but its answer could not be saved command_uuid=%s", command_uuid)
     return opened
 
 async def handle_plate_event(

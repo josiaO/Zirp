@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models import AuthSession, Role, User, UserRole, UserStatus
 from app.security import hash_password, user_permissions
+from app.services import passwords
 
 # Kiosk devices sign in through a service account named "kiosk-device:<id>".
 # Those accounts belong to the kiosk, not to a person: they are created,
@@ -52,6 +53,13 @@ def user_dict(user: User) -> dict:
         "roles": [ur.role.name for ur in user.roles],
         "permissions": sorted(user_permissions(user)),
     }
+
+
+def validate_password(password: str, username: str) -> str:
+    reason = passwords.problem(password, username=username)
+    if reason:
+        raise HTTPException(400, reason)
+    return password
 
 
 def validate_status(status: str) -> str:
@@ -104,7 +112,7 @@ def create_user(db: Session, *, username: str, full_name: str, password: str, st
     user = User(
         username=username,
         full_name=full_name,
-        password_hash=hash_password(password),
+        password_hash=hash_password(validate_password(password, username)),
         status=validate_status(status),
     )
     db.add(user)
@@ -117,14 +125,17 @@ def create_user(db: Session, *, username: str, full_name: str, password: str, st
     return loaded
 
 
-def update_user(db: Session, user: User, *, full_name: str | None, password: str | None, status: str | None, roles: list[str] | None) -> User:
+def update_user(db: Session, user: User, *, full_name: str | None, password: str | None, status: str | None, roles: list[str] | None,
+                must_change: bool = False) -> User:
+    """*must_change*: somebody else chose this password, so it works for one sign-in only."""
     require_person_account(user)
     ensure_not_last_admin(db, user, next_roles=roles)
     security_changed = bool(password) or status is not None or roles is not None
     if full_name is not None:
         user.full_name = full_name
     if password:
-        user.password_hash = hash_password(password)
+        user.password_hash = hash_password(validate_password(password, user.username))
+        user.must_change_password = must_change
     if status is not None:
         user.status = validate_status(status)
     if roles is not None:
@@ -139,6 +150,24 @@ def update_user(db: Session, user: User, *, full_name: str | None, password: str
     loaded = load_user(db, user.id)
     assert loaded is not None
     return loaded
+
+
+def change_own_password(db: Session, user: User, token: str | None, current: str, new: str) -> None:
+    """The person chooses a new password. This sign-in goes on; every other one ends."""
+    from app.security import _token_hash
+    from app.services import step_up
+    from app.services.audit import write_audit
+    from app.services.bootstrap import forget_first_password
+
+    require_person_account(user)
+    step_up.check_password(db, user, current, doing="changing the own password", code="wrong_current_password")
+    if new == current:
+        raise HTTPException(400, "Choose a password that is different from the current one.")
+    user.password_hash = hash_password(validate_password(new, user.username))
+    user.must_change_password = False
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id, AuthSession.token_hash != _token_hash(token or "")))
+    write_audit(db, user, "auth.password_changed", "user", str(user.id), f"{user.username} changed their own password")
+    forget_first_password(user)
 
 
 def delete_user(db: Session, user: User, acting_user_id: int) -> None:

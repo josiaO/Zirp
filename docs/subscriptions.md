@@ -17,7 +17,7 @@ private payment link. While an account is paid, all its paid cars can enter.
    for the mall only: people without a business can apply and be approved the
    same way.
 2. **The mall is notified.** A staff notification is created and sent by SMS,
-   email or webhook to every alert recipient (Settings -> Alerts). The driver
+   email or webhook to every alert recipient (Settings -> Integrations -> Alert recipients). The driver
    gets a reference (`AP-XXXXXX`) and a private status page `/a/<token>`.
 3. **Staff review** in the desktop app: Parking -> *Applications…*. Approve
    (choose the plan, trim the plate list, add a note) or decline (a note is
@@ -90,7 +90,7 @@ From the vehicle-groups window (*Subscription…* on a group) staff can:
 - **Public receipt URL** (System settings, the same address the receipt QR
   codes use): needed so the
   SMS sent on approval contains a full link to the payment page.
-- **Alert recipients** (Settings -> Alerts): who receives application,
+- **Alert recipients** (Settings -> Integrations -> Alert recipients): who receives application,
   payment and plan-change notifications.
 - **ClickPesa** must be configured for online payment. Without it the payment
   page tells drivers to pay at the parking office, and no payment is started.

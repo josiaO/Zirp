@@ -79,18 +79,20 @@ The kiosk must not know which PC runs the Site Service.
 
 ## Kiosk listener and TLS
 
-The Site Service has no TLS on the LAN today. The kiosk sends a device
-credential and handles money, so its traffic must be encrypted.
+The kiosk sends a device credential and handles money, so its traffic is
+encrypted. The Site Service's own port has no TLS on the LAN.
 
-Built: with `SMARTPARK_KIOSK_TLS_PORT` set (for example 8761), the Site Service
-starts a **second listener** in the same process (`SMARTPARK_KIOSK_TLS_HOST`,
+Built and on by default: on `SMARTPARK_KIOSK_TLS_PORT` (8761; 0 = off) the Site
+Server starts a **second listener** in the same process (`SMARTPARK_KIOSK_TLS_HOST`,
 default all interfaces). On first start it creates a self-signed P-256
 certificate (10 years) under `ProgramDataSmartParkEdgekiosk-tls`, or uses the
 pair in `SMARTPARK_KIOSK_TLS_CERT` / `SMARTPARK_KIOSK_TLS_KEY`. A middleware on
 that listener answers 404 to everything except `/kiosk/auth` and `/kiosk/v1/*`.
 The kiosk pins the public key, so no CA is needed and a renewed certificate
 with the same key keeps working. The existing listener and all other clients
-are unchanged; with the port unset nothing changes at all.
+are unchanged. If the secure port cannot be opened, the Site Service runs on
+without it and logs `KIOSK TLS NOT RUNNING`. The installer makes the certificate,
+opens the port, and gives its folder to SYSTEM and Administrators only.
 
 ## Responsibilities
 

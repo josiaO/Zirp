@@ -49,6 +49,12 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
         "Support contact": (
             "A phone number or e-mail address shown on the driver's payment page under \"Need help?\". The ticket has its own help phone under Tickets.",
             "Namba ya simu au barua pepe inayoonekana kwenye ukurasa wa malipo wa dereva chini ya \"Unahitaji msaada?\". Tiketi ina simu yake ya msaada chini ya Tiketi."),
+        "Parking spaces": (
+            "How many cars fit. The Manager view then shows how full the site is. Not set: only the number of cars inside. It never stops a car.",
+            "Magari mangapi yanatosha. Mwonekano wa Meneja huonyesha eneo limejaa kiasi gani. Bila kuwekwa: idadi ya magari tu. Haizuii gari kamwe."),
+        "Long stay after": (
+            "A paying visitor's car inside longer than this is listed for the manager as \"entry without exit\". Nothing happens to the visit itself.",
+            "Gari la mgeni anayelipa likikaa ndani zaidi ya muda huu huorodheshwa kwa meneja kama \"kuingia bila kutoka\". Ziara yenyewe haibadiliki."),
     },
     "parking": {
         "Entry receipt": (
@@ -180,6 +186,9 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
             "Huiwezesha Zirp kuthibitisha kwamba ujumbe wa malipo unatoka ClickPesa kweli. Washa checksum kwenye ClickPesa na ubandike ufunguo hapa."),
         "ClickPesa address": ("The web address of ClickPesa. Leave it unless ClickPesa tells you to change it.",
                               "Anwani ya wavuti ya ClickPesa. Iache isipokuwa ClickPesa wakikuambia uibadilishe."),
+        "Callback address for ClickPesa": (
+            "Copy it into the ClickPesa dashboard, as the payment webhook. It appears when a public address is saved under Internet access.",
+            "Inakili kwenye dashibodi ya ClickPesa kama webhook ya malipo. Huonekana baada ya kuhifadhi anwani ya umma chini ya Internet access."),
         "Collect real money with ClickPesa": (
             "Off: the keys are saved but no driver is charged. ClickPesa has no practice mode, so on means real money.",
             "Ikizimwa: funguo zimehifadhiwa lakini hakuna dereva anayetozwa. ClickPesa haina hali ya majaribio, hivyo kuwasha ni fedha halisi."),
@@ -198,10 +207,44 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
             "When Zirp or a person tried to open a barrier and it did not react. Useful for whoever repairs the lanes.",
             "Zirp au mtu alipojaribu kufungua kizuizi na hakikuitikia. Inafaa kwa anayetengeneza njia."),
         "Recipients": (
-            "Who receives the messages, one person per line: sms, email or webhook, then the number or address, then a name. How SMS and e-mail are sent is under "
-            "Integrations; set that up first, then send a test here. These people also hear about new subscription applications.",
-            "Nani anapokea ujumbe, mtu mmoja kwa kila mstari: sms, email au webhook, kisha namba au anwani, kisha jina. Jinsi SMS na barua pepe zinavyotumwa iko "
-            "chini ya Miunganisho; iweke kwanza, kisha tuma jaribio hapa. Watu hawa pia huarifiwa kuhusu maombi mapya ya uanachama."),
+            "Who receives the messages. Choose how, then type the number or address and a name. Switch one off to pause it without losing it. "
+            "Send test uses what is typed in the row. These people also hear about new subscription applications.",
+            "Nani anapokea ujumbe. Chagua njia, kisha andika namba au anwani na jina. Zima mstari ili kuusitisha bila kuufuta. "
+            "Jaribio hutumia kilichoandikwa kwenye mstari. Watu hawa pia huarifiwa kuhusu maombi mapya ya uanachama."),
+    },
+    "digest": {
+        "Every day": (
+            "One e-mail a day about the day before. If the server is off at the chosen time, it goes out later the same day.",
+            "Barua pepe moja kwa siku kuhusu siku iliyotangulia. Seva ikiwa imezimwa kwa wakati uliochaguliwa, hutumwa baadaye siku hiyo hiyo."),
+        "Every week": (
+            "One e-mail a week about the seven days before, compared with the seven days before those.",
+            "Barua pepe moja kwa wiki kuhusu siku saba zilizotangulia, ikilinganishwa na siku saba kabla ya hizo."),
+        "Send at": (
+            "By the clock of your site. The morning is best: the day before is then finished and counted.",
+            "Kwa saa ya eneo lako. Asubuhi ni bora: siku iliyotangulia imekwisha na imehesabiwa."),
+        "Day of the weekly one": (
+            "Monday gives you the week from Monday to Sunday.",
+            "Jumatatu hukupa wiki kuanzia Jumatatu hadi Jumapili."),
+        "Address of the back office": (
+            "Used for the link in the e-mail. Empty: this server's name. Type its network address if phones cannot find it by name. "
+            "The link opens on the site's own network or over its VPN, not from the internet.",
+            "Hutumika kwa kiungo kilicho kwenye barua pepe. Tupu: jina la seva hii. Andika anwani yake ya mtandao kama simu haziipati kwa jina. "
+            "Kiungo hufunguka kwenye mtandao wa eneo au VPN yake, si kutoka intaneti."),
+        "Digest recipients": (
+            "Whoever is on this list sees what the site earned. Save first, then send a sample to look at. "
+            "Zirp asks for your password, and tells the alert recipients that this list changed.",
+            "Yeyote kwenye orodha hii huona mapato ya eneo. Hifadhi kwanza, kisha tuma mfano wa kuangalia. "
+            "Zirp huomba nenosiri lako, na huwaarifu wapokeaji wa tahadhari kwamba orodha imebadilika."),
+    },
+    "access": {
+        "Public address": (
+            "The internet name of your payment pages, starting with https://. Tickets and payment links use it. Leave it as it is when drivers only pay "
+            "at a kiosk or with cash.",
+            "Jina la intaneti la kurasa zako za malipo, likianza na https://. Tiketi na viungo vya malipo hulitumia. Liache kama lilivyo ikiwa madereva "
+            "hulipa kwenye kioski au kwa taslimu tu."),
+        "ClickPesa callback address": (
+            "Copy it into the ClickPesa dashboard, as the payment webhook. ClickPesa reports each payment there, and Zirp checks every report with ClickPesa.",
+            "Inakili kwenye dashibodi ya ClickPesa kama webhook ya malipo. ClickPesa huripoti kila malipo hapo, na Zirp huthibitisha kila ripoti na ClickPesa."),
     },
     "kiosks": {
         "Look": ("Cyber is dark with bright lines. Light is easier to read when the sun shines on the kiosk.",

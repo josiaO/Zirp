@@ -98,42 +98,64 @@ def find_capture_for_session(
             return matched
     return None
 
-def prune_unreferenced_media(db: Session, *, retention_days: int | None = None) -> dict[str, int]:
+def _referenced_media(db: Session, names: list[str]) -> set[str]:
+    """Which of these photos ("folder/name.jpg") a capture still points at."""
+    stored = [form for name in names for form in (name, name.replace("/", "\\"), f"/{name}")]
+    found: set[str] = set()
+    for column in (VehicleCapture.snapshot_path, VehicleCapture.crop_path):
+        found.update(str(value).replace("\\", "/").lstrip("/") for value in db.scalars(select(column).where(column.in_(stored))))
+    return found
+
+
+def prune_unreferenced_media(db: Session, *, retention_days: int | None = None, batch: int = 300) -> dict[str, int]:
     """Remove expired, unreferenced evidence files without touching receipts.
 
-    Capture rows are the retention authority.  A file is never removed while
-    a capture still points to it, which keeps public receipts and operator
-    evidence valid even when the cleanup job runs concurrently with capture
-    ingestion.
+    Capture rows are the retention authority (app/services/retention.py deletes
+    the old ones). A file is never removed while a capture still points to it,
+    which keeps public receipts and operator evidence valid even when the
+    cleanup job runs concurrently with capture ingestion. Only files that are
+    old enough are looked up, a few hundred at a time.
     """
+    import os
     import time
 
     days = max(1, int(retention_days if retention_days is not None else getattr(settings, "media_retention_days", 14) or 14))
     cutoff = time.time() - days * 86400
-    referenced: set[str] = set()
-    for snapshot, crop in db.execute(select(VehicleCapture.snapshot_path, VehicleCapture.crop_path)).all():
-        for value in (snapshot, crop):
-            text = str(value or "").replace("\\", "/").lstrip("/")
-            if text:
-                referenced.add(text)
-    removed = 0
-    scanned = 0
+    counts = {"scanned": 0, "removed": 0, "retention_days": days}
+    waiting: list[tuple[str, str]] = []
+
+    def settle() -> None:
+        kept = _referenced_media(db, [name for name, _path in waiting])
+        for name, path in waiting:
+            if name in kept:
+                continue
+            try:
+                os.unlink(path)
+                counts["removed"] += 1
+            except OSError:
+                continue
+        waiting.clear()
+
     for kind in ("snapshots", "crops", "annotated", "alpr", "recognition"):
         folder = settings.media_dir / kind
         if not folder.is_dir():
             continue
-        for path in folder.glob("*.jpg"):
-            scanned += 1
-            relative = Path(kind, path.name).as_posix()
-            if relative in referenced or path.name.startswith("live-"):
-                continue
-            try:
-                if path.stat().st_mtime < cutoff:
-                    path.unlink()
-                    removed += 1
-            except OSError:
-                continue
-    return {"scanned": scanned, "removed": removed, "retention_days": days}
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not entry.name.lower().endswith(".jpg"):
+                    continue
+                counts["scanned"] += 1
+                try:
+                    if entry.name.startswith("live-") or entry.stat().st_mtime >= cutoff:
+                        continue
+                except OSError:
+                    continue
+                waiting.append((f"{kind}/{entry.name}", entry.path))
+                if len(waiting) >= batch:
+                    settle()
+    if waiting:
+        settle()
+    return counts
 
 def _capture_by_identity(db: Session, camera_id: int, capture: dict | None) -> VehicleCapture | None:
     for key in ("visit_id", "event_id"):

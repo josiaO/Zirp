@@ -824,7 +824,7 @@ class Payments(QWidget):
         self.status.setText(f"{len(rows)} payments." if rows else "No payments in this range.")
         totals={}
         for p in rows:
-            if str(p.get("status") or "").upper()=="SUCCEEDED":
+            if str(p.get("status") or "").upper()=="SUCCEEDED" and not p.get("is_test"):
                 currency=p.get("currency") or ""
                 totals[currency]=totals.get(currency, 0)+float(p.get("amount") or 0)
         self.total.setText("Paid: " + ", ".join(money_label(v, c) for c, v in sorted(totals.items())) if totals else "Paid: 0")

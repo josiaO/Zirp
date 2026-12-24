@@ -348,8 +348,8 @@ class RedactionTests(unittest.TestCase):
         redaction.register_secret("admin")  # too common, never registered
         self.assertEqual(redaction.redact_text("x very-secret-value y"), "x *** y")
         self.assertEqual(redaction.redact_text("admin"), "admin")
-        with patch("app.config.settings.flutterwave_secret_key", "FLWSECK_TEST-zzzz1111yyyy2222-X"):
-            self.assertNotIn("zzzz1111", redaction.redact_text("key FLWSECK_TEST-zzzz1111yyyy2222-X here"))
+        with patch("app.config.settings.clickpesa_api_key", "SKzzzz1111yyyy2222"):
+            self.assertNotIn("zzzz1111", redaction.redact_text("key SKzzzz1111yyyy2222 here"))
 
     def test_redact_obj_masks_keys_but_keeps_identifiers(self):
         body = {

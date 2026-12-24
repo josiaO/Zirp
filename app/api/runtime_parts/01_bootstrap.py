@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
-from app.db import Base, engine, ensure_schema, get_db, run_db, short_session, SessionLocal, release_connection
+from app.db import Base, engine, ensure_schema, get_db, run_db, loop_session, short_session, SessionLocal, release_connection
 from app.domain.site import DEFAULT_SITE_ID
 from app.models import AccessPlan, AccessDecision, AuditLog, Camera, CameraStatus, Gate, GateCommandRecord, GateMode, Node, NodeGateAssignment, ParkingEntryClaim, ParkingSession, PaymentIntent, PaymentTransaction, Receipt, RegisteredVehicle, Role, Site, Tariff, User, VehicleCapture, VehicleGroup
 from app.schemas import (
@@ -29,7 +29,8 @@ from app.schemas import (
     ModuleProfileApply, ModuleEnablement, ZoneCreate, LaneCreate, OnboardingStep, AIIncidentSummaryRequest,
     RecognitionScopeUpdate, DeveloperSettingsUpdate, DeveloperDeleteRequest,
 )
-from app.security import authenticate_processing_node, authenticate_user, create_session, current_node, current_user, oauth2_scheme, processing_node_permissions, require, require_any, require_media, require_media_file, revoke_session, user_permissions
+from app.security import authenticate_processing_node, authenticate_user, create_session, current_node, current_user, current_user_password_due, oauth2_scheme, processing_node_permissions, require, require_any, require_media, require_media_file, revoke_session, user_permissions
+from app.services.step_up import require_confirmed
 from app.core.fusion import resolve_readings
 from app.infrastructure.recognition.engines import active_engine, list_engines, recognize_frame
 from app.infrastructure.recognition.engines.training import apply_model_pack, record_correction, training_status
@@ -229,14 +230,21 @@ DEFAULT_ROLES = {
         "settings.view", "exits.confirm", "visitors.manage",
     ]),
     # Shift supervisor: everything an operator does, plus closing visits and
-    # deciding uncertain exits of linked vehicles (exits.reconcile).
+    # deciding uncertain exits of linked vehicles (exits.reconcile) and
+    # approving what others counted at the daily close (cash.approve).
     "Supervisor": ",".join([
         "dashboard.view", "cameras.view", "cameras.connect", "gates.view",
         "gates.open", "gates.open_simulated", "fees.view",
         "subscribers.view", "subscribers.manage", "sessions.view", "sessions.create", "sessions.close",
-        "payments.view", "payments.create", "payments.cash_exceptions", "settings.view", "alerts.view",
+        "payments.view", "payments.create", "payments.cash_exceptions", "cash.approve",
+        "settings.view", "alerts.view",
         "exits.confirm", "exits.reconcile", "visitors.manage",
     ]),
+    # They look and change nothing. Permissions of their own, because the older
+    # *.view ones also let a person correct a plate or answer a kiosk.
+    # A Manager may open one item with its plate and photo; an Owner may not.
+    "Manager": ",".join(["manager.view", "manager.plates", "reports.view"]),
+    "Owner": ",".join(["manager.view", "reports.view"]),
     "Developer": ",".join([
         "dashboard.view", "cameras.view", "cameras.connect", "gates.view",
         "gates.open", "hardware.view", "fees.view", "simulation.run",
@@ -309,13 +317,19 @@ async def _diagnostic_heartbeat_loop() -> None:
                 last_media_prune = time.monotonic()
                 from app.services.captures import prune_unreferenced_media
 
+                from app.services.node_scope import is_processing_node
+                from app.services.retention import prune_records
+
                 def _prune() -> dict:
+                    # Records first: the photos of a deleted one are free in the same run.
+                    if not is_processing_node():
+                        log.info("RECORD retention %s", prune_records(short_session))
                     with short_session() as db:
                         return prune_unreferenced_media(db)
 
-                # Off the event loop: the scan reads every capture row and
-                # lists the photo folders, which takes seconds on a busy site
-                # and would otherwise stall lane decisions and live video.
+                # Off the event loop: it lists the photo folders, which takes
+                # seconds on a busy site and would otherwise stall lane
+                # decisions and live video.
                 try:
                     cleanup = await asyncio.to_thread(_prune)
                     log.info("MEDIA retention cleanup scanned=%s removed=%s days=%s", cleanup["scanned"], cleanup["removed"], cleanup["retention_days"])
@@ -391,19 +405,8 @@ async def _warmup_alpr_background() -> None:
         log.error("FastALPR warm-up failed: %s", redact_text(f"{type(exc).__name__}: {exc}"), exc_info=True)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    from app.services.logging_setup import configure_logging
-    from app.services.runtime import install_asyncio_exception_filter, mark_core_ready, set_process_name, set_startup_state
-
-    configure_logging("site-service")
-    set_process_name("SmartParkSiteService")
-    set_startup_state("STARTING")
-    install_asyncio_exception_filter()
-    from app.db import engine
-    from app.services.node_scope import is_processing_node
-
-    processing_node = is_processing_node()
+def _prepare_site_database(engine, processing_node: bool) -> None:
+    """Schema, default rows and one-time moves at start-up; runs in a worker thread."""
     if processing_node:
         # A Processing Node joins an already-initialized Site Server database.
         # It must never run migrations, bootstrap an admin, create default site
@@ -418,6 +421,13 @@ async def lifespan(app: FastAPI):
             )
     else:
         ensure_schema()
+        from app.lane_login import refresh as refresh_lane_logins
+
+        try:
+            if refresh_lane_logins(engine):
+                log.info("Lane computers' database logins have their rights")
+        except Exception as exc:  # the lanes keep the rights they had
+            log.warning("rights of the lane computers' database logins could not be set: %s", redact_text(repr(exc)))
     from app.services.control_center import load_at_start
 
     load_at_start("site-service")
@@ -488,6 +498,22 @@ async def lifespan(app: FastAPI):
             )
         except Exception as exc:
             log.warning("NODE ownership scope unavailable: %s", redact_text(repr(exc)))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    from app.services.logging_setup import configure_logging
+    from app.services.runtime import install_asyncio_exception_filter, mark_core_ready, set_process_name, set_startup_state
+
+    configure_logging("site-service")
+    set_process_name("SmartParkSiteService")
+    set_startup_state("STARTING")
+    install_asyncio_exception_filter()
+    from app.db import engine
+    from app.services.node_scope import is_processing_node
+
+    processing_node = is_processing_node()
+    await run_db(_prepare_site_database, engine, processing_node)
     alpr_warmup_task = None
     try:
         alpr = alpr_status()
@@ -537,6 +563,12 @@ async def lifespan(app: FastAPI):
             _supervise_background_loop("manual-open-alerts", manual_open_alerts.delivery_loop),
             name="manual-open-alerts",
         )
+        from app.services import backup as site_backup
+
+        backup_task = asyncio.create_task(
+            _supervise_background_loop("backup-copies", site_backup.due_loop),
+            name="backup-copies",
+        )
         from app.services import lane_sweeper
 
         sweeper_task = asyncio.create_task(
@@ -545,6 +577,7 @@ async def lifespan(app: FastAPI):
         )
     else:
         alerts_task = asyncio.create_task(asyncio.sleep(0), name="manual-open-alerts-disabled")
+        backup_task = asyncio.create_task(asyncio.sleep(0), name="backup-copies-disabled")
         # An Edge Node heartbeats so the Site Server leaves its gates alone;
         # if it stops, the Site Server takes them over after 45 s.
         from app.services.node_scope import node_heartbeat_loop
@@ -584,7 +617,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        tasks = (ingest, outbox, hvx_watch, fusion_flush, payments_reconcile, onvif_events, diagnostics, watchdog_task, link_probe, alerts_task, sweeper_task, loop_task, board_task, media_transfer_task)
+        tasks = (ingest, outbox, hvx_watch, fusion_flush, payments_reconcile, onvif_events, diagnostics, watchdog_task, link_probe, alerts_task, backup_task, sweeper_task, loop_task, board_task, media_transfer_task)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -632,12 +665,30 @@ from sqlalchemy.exc import OperationalError as _DbOperationalError, TimeoutError
 
 app.add_exception_handler(_DbOperationalError, _database_link_down)
 app.add_exception_handler(_DbPoolTimeout, _database_link_down)
+
+
+async def _database_refused(request: Request, exc: Exception):
+    """A lane PC with its own database login was asked for something only the Site Server may do."""
+    if type(getattr(exc, "orig", None)).__name__ != "InsufficientPrivilege":
+        return await _redacted_unhandled_exception(request, exc)
+    from app.lane_login import FAILED
+
+    log.warning("the database login may not do %s %s", request.method, request.url.path)
+    return JSONResponse({"detail": FAILED}, status_code=403)
+
+
+from sqlalchemy.exc import ProgrammingError as _DbProgrammingError  # noqa: E402
+
+app.add_exception_handler(_DbProgrammingError, _database_refused)
 from app.api.module_routes import ModuleRoute
 from app.services.public_ingress import PublicIngressGuard
 app.router.route_class = ModuleRoute
 # Requests arriving via the public payments tunnel may only reach /p/*,
 # /api/public/* and /api/webhooks/*. No-op when no ingress host is configured.
 app.add_middleware(PublicIngressGuard)
+from app.request_context import RequestContext
+from app.services import audit as _audit  # noqa: F401 - audit rows record where they came from
+app.add_middleware(RequestContext)
 
 
 @app.exception_handler(HTTPException)
@@ -657,11 +708,18 @@ async def _redacted_unhandled_exception(request: Request, exc: Exception):
     return JSONResponse({"detail": redact_text(f"{type(exc).__name__}: {exc}")[:400]}, status_code=500)
 
 
-def _login_response(db: Session, username: str, password: str) -> LoginResponse:
+def _login_response(db: Session, username: str, password: str, code: str = "") -> LoginResponse:
     from app.services.node_scope import is_processing_node
 
     processing_node = is_processing_node()
     user = authenticate_processing_node(db, username, password) if processing_node else authenticate_user(db, username, password)
+    if not processing_node:
+        from app.services import second_factor
+        from app.services.bootstrap import is_first_password
+
+        second_factor.check_sign_in(db, user, code)
+        if not user.must_change_password and is_first_password(user, password):
+            user.must_change_password = True
     token = create_session(db, user)
     return _session_response(db, user, token)
 
@@ -682,6 +740,7 @@ def _session_response(db: Session, user: User, token: str) -> LoginResponse:
         access_token=token,
         token_type="bearer",
         username=user.username,
+        must_change_password=bool(user.must_change_password),
         permissions=sorted(perms),
         navigation=navigation_items(db, perms),
         modules={
@@ -815,6 +874,14 @@ def health_database():
 def health_details(_: User = Depends(require("hardware.view"))):
     from app.services.health import details
     return details()
+
+
+@app.get("/metrics")
+def metrics_text(_: User = Depends(require("hardware.view"))):
+    """Numbers for diagnosis: queues, decision times, database pool, disk (app/services/metrics.py)."""
+    from app.services.metrics import render
+
+    return Response(render(), media_type="text/plain; version=0.0.4; charset=utf-8", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health/diagnostics")
@@ -963,7 +1030,7 @@ def auth_setup(request: Request, db: Session = Depends(get_db)):
     return setup_status(db, local_request=_is_loopback_request(request))
 
 
-def _throttled_login(request: Request, db: Session, username: str, password: str) -> LoginResponse:
+def _throttled_login(request: Request, db: Session, username: str, password: str, code: str = "") -> LoginResponse:
     """Password sign-in with per-IP and per-username backoff and lockout."""
     import math
 
@@ -981,23 +1048,98 @@ def _throttled_login(request: Request, db: Session, username: str, password: str
             headers={"Retry-After": str(seconds)},
         )
     try:
-        response = _login_response(db, username, password)
+        response = _login_response(db, username, password, code)
     except HTTPException as exc:
-        if exc.status_code == 401:
+        # The password was right and only the code is still to come: not a wrong guess.
+        asked = isinstance(exc.detail, dict) and exc.detail.get("code") == "second_factor_required"
+        if exc.status_code == 401 and not asked:
             guard.record_failure(ip, username)
         raise
     guard.record_success(ip, username)
     return response
 
 
+@app.get("/auth/from-here")
+def staff_from_here(db: Session = Depends(get_db)):
+    """The portal asks this with its visitor's address: an answer means staff pages may be shown there.
+
+    The check itself is PublicIngressGuard's; this only has to be reachable.
+    """
+    from app.services.receipts import resolve_public_base_url
+
+    base = str(resolve_public_base_url(db) or "").strip().lower()
+    return {"ok": True, "public_https": base.startswith("https://")}
+
+
 @app.post("/auth/login", response_model=LoginResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    return _throttled_login(request, db, payload.username, payload.password)
+    return _throttled_login(request, db, payload.username, payload.password, payload.code)
 
 
 @app.post("/auth/token", response_model=LoginResponse)
 def login_token(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     return _throttled_login(request, db, form.username, form.password)
+
+
+@app.post("/auth/confirm")
+def confirm_password(payload: dict = Body(default_factory=dict), user: User = Depends(current_user),
+                     token: str | None = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    """The signed-in person types their password again; protected changes then work for five minutes."""
+    from app.services import step_up
+
+    return step_up.confirm(db, token, user, str((payload or {}).get("password") or ""))
+
+
+@app.post("/auth/password")
+def change_password(payload: dict = Body(default_factory=dict), user: User = Depends(current_user_password_due),
+                    token: str | None = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    """The signed-in person chooses a new password (also the way out of a password that works once)."""
+    from app.services.owner_alerts import user_changed
+    from app.services.users import change_own_password, user_dict
+
+    before = user_dict(user)
+    change_own_password(db, user, token, str((payload or {}).get("current") or ""), str((payload or {}).get("new") or ""))
+    user_changed(db, user, before, user_dict(user), password=True)
+    return {"ok": True}
+
+
+def _confirmed_user(user: User = Depends(current_user), token: str | None = Depends(oauth2_scheme),
+                    db: Session = Depends(get_db)) -> User:
+    """Anyone signed in, who typed the password again just now: for changes to the own sign-in."""
+    from app.services import step_up
+
+    step_up.demand(db, token, user)
+    return user
+
+
+@app.get("/auth/second-factor")
+def second_factor_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from app.services import second_factor
+
+    return second_factor.status(db, user)
+
+
+@app.post("/auth/second-factor/start")
+def second_factor_start(user: User = Depends(_confirmed_user), db: Session = Depends(get_db)):
+    from app.services import second_factor
+
+    return second_factor.start(db, user)
+
+
+@app.post("/auth/second-factor/enable")
+def second_factor_enable(payload: dict = Body(default_factory=dict), user: User = Depends(_confirmed_user),
+                         token: str | None = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    from app.services import second_factor
+
+    return second_factor.enable(db, user, str((payload or {}).get("code") or ""), token)
+
+
+@app.post("/auth/second-factor/disable")
+def second_factor_disable(payload: dict = Body(default_factory=dict), user: User = Depends(_confirmed_user),
+                          db: Session = Depends(get_db)):
+    from app.services import second_factor
+
+    return second_factor.disable(db, user, str((payload or {}).get("code") or ""))
 
 
 @app.post("/auth/media-token")
@@ -1050,7 +1192,7 @@ def list_kiosk_devices(db: Session = Depends(get_db), _: User = Depends(require(
 
 
 @app.post("/kiosk-devices")
-def create_kiosk_device(payload: dict = Body(default_factory=dict), db: Session = Depends(get_db), actor: User = Depends(require("users.manage"))):
+def create_kiosk_device(payload: dict = Body(default_factory=dict), db: Session = Depends(get_db), actor: User = Depends(require_confirmed("users.manage"))):
     """Enrol a kiosk PC. The credential is returned once and never stored in clear."""
     from app.services.kiosk_devices import create_device, device_dict
 
@@ -1064,6 +1206,8 @@ def create_kiosk_device(payload: dict = Body(default_factory=dict), db: Session 
     )
     write_audit(db, actor, "kiosk_device.create", "kiosk_device", str(row.id), row.name)
     db.commit()
+    from app.services.owner_alerts import tell
+    tell(db, actor, f"kiosk \"{row.name}\" added")
     created = {**device_dict(row), "credential": credential}
     if row.kind == "ANDROID_CASH":
         # For the enrolment QR: the TLS port and certificate pin, when kiosk TLS is on.
@@ -1115,7 +1259,7 @@ def logout(token: str | None = Depends(oauth2_scheme), db: Session = Depends(get
 
 
 @app.get("/auth/me")
-def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def me(user: User = Depends(current_user_password_due), db: Session = Depends(get_db)):
     from app.services.modules import ensure_modules_initialized, load_config, navigation_items
     from app.security import processing_node_permissions, user_permissions
     ensure_modules_initialized(db)
@@ -1125,6 +1269,7 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
         "id": user.id,
         "username": user.username,
         "full_name": user.full_name,
+        "must_change_password": bool(user.must_change_password),
         "permissions": sorted(perms),
         "modules": {
             "profile": cfg.get("profile"),

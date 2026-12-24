@@ -29,6 +29,7 @@ import com.zirp.kiosk.flow.DisplayTime
 import com.zirp.kiosk.flow.Money
 import com.zirp.kiosk.flow.Notices
 import com.zirp.kiosk.system.KioskAdminReceiver
+import com.zirp.kiosk.system.KioskLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -100,6 +101,39 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         vm.startIfNeeded()
         applyLockTask()
+        // Asked again a moment later: Android starts the lock in its own time.
+        renderLock()
+        binding.root.removeCallbacks(lockCheck)
+        binding.root.postDelayed(lockCheck, 2000)
+        updateCamera()
+    }
+
+    private val lockCheck = Runnable { renderLock() }
+
+    private fun renderLock() {
+        val text = when (KioskLock.state(this)) {
+            KioskLock.State.LOCKED -> null
+            KioskLock.State.PAUSED -> R.string.lock_paused
+            KioskLock.State.OFF -> R.string.lock_off
+        }
+        binding.lockWarning.visibility = if (text == null) View.GONE else View.VISIBLE
+        text?.let { binding.lockWarning.text = s(it) }
+    }
+
+    /** No Home, Back or status bar in a driver's way; a swipe shows them for a moment. */
+    @Suppress("DEPRECATION")   // the replacement needs Android 11; kiosk boards run 7.1
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Setup may use the camera meanwhile: give it back, and bind it again on return.
+        camera.stop()
+        cameraMode = ""
     }
 
     /** A HID barcode scanner types into the activity; route its keys away from any text field. */
@@ -161,6 +195,7 @@ class MainActivity : AppCompatActivity() {
     private fun applyLanguage(language: String) {
         val config = Configuration(resources.configuration).apply { setLocale(Locale(language)) }
         localized = createConfigurationContext(config)
+        renderLock()
         binding.languageButton.text = s(R.string.other_language)
         binding.languageButton.contentDescription = s(R.string.other_language_description)
         binding.scanPrompt.text = s(R.string.scan_prompt)

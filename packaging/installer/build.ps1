@@ -22,11 +22,15 @@
       -ThirdPartyDir  camera SDK DLLs, ffmpeg, mediamtx, nssm, VC++ redistributables
                       (vendor\...), FastALPR models (models\...), wheels (wheels\, wheels32\).
                       Default: packaging\thirdparty (git-ignored; never commit vendor binaries).
+                      postgresql\ inside it: the folder "pgsql" from EDB's "zip archive"
+                      of PostgreSQL 18 for Windows x86-64 (bin, lib, share).
+      -SkipPostgres   an installer without PostgreSQL, for sites that bring their own.
       -CacheDir       python-3.11.9-embed-amd64.zip / -win32.zip (default packaging\cache)
 
-    Signing (optional; never stored in the repository):
+    Signing (optional; never stored in the repository; see docs\development.md):
       -CertThumbprint <SHA1>   certificate in CurrentUser\My or LocalMachine\My, or
-      $env:ZIRP_SIGN_PFX + $env:ZIRP_SIGN_PFX_PASSWORD
+      $env:ZIRP_SIGN_PFX + $env:ZIRP_SIGN_PFX_PASSWORD   (a .pfx file)
+      -RequireSigned           stop at once when it cannot be signed: for releases
       -TimestampUrl            default http://timestamp.digicert.com
 
 .EXAMPLE
@@ -46,12 +50,14 @@ param(
     [string]$CertThumbprint = "",
     [string]$TimestampUrl = "http://timestamp.digicert.com",
     [switch]$SkipPortal,
+    [switch]$SkipPostgres,
     [switch]$StageOnly,
     [switch]$IncludeSource,
-    [switch]$AllowUnsigned = $true
+    [switch]$RequireSigned
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "signing.ps1")
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if ($Version -notmatch '^\d+\.\d+\.\d+([-+][0-9A-Za-z.\-]+)?$') { throw "Version must look like 1.4.0 or 1.4.0-rc1." }
 $Numeric = ($Version -replace '[-+].*$', '') + ".0"
@@ -61,6 +67,8 @@ if (-not $OutDir) { $OutDir = Join-Path $Repo "dist\installer" }
 $Work = Join-Path $Repo "build\installer"
 $Stage = Join-Path $Work "stage"
 $BinStage = Join-Path $Work "bin"
+$PgStage = Join-Path $Work "postgresql"
+$PgMajor = "18"      # the version Zirp is tested with (TESTED_MAJOR_VERSIONS); another one needs a data move on site
 $PyVer = "3.11.9"
 
 function Step([string]$Text) { Write-Host ""; Write-Host "==> $Text" -ForegroundColor Cyan }
@@ -110,7 +118,7 @@ function Find-SignTool {
     $kits = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
     $tool = Get-ChildItem $kits -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
-    if (-not $tool) { throw "Signing requested but signtool.exe (Windows SDK) is not installed." }
+    if (-not $tool) { throw "Signing needs signtool.exe. Install the Windows SDK (only 'Windows SDK Signing Tools for Desktop Apps')." }
     return $tool.FullName
 }
 
@@ -148,21 +156,33 @@ Need (Join-Path $ThirdPartyDir "models\fastalpr\detector\yolo-v9-t-384-license-p
 Need (Join-Path $ThirdPartyDir "wheels") "Offline wheel bundle"
 Need (Join-Path $CacheDir "python-$PyVer-embed-amd64.zip") "Embedded Python x64"
 Need (Join-Path $CacheDir "python-$PyVer-embed-win32.zip") "Embedded Python x86"
+$pgSource = Join-Path $ThirdPartyDir "postgresql"
+$pgVersion = ""
+if ($SkipPostgres) {
+    Write-Host "  PostgreSQL: not bundled (-SkipPostgres). A Site Server then needs its own." -ForegroundColor Yellow
+} else {
+    foreach ($f in @("postgres", "initdb", "pg_ctl", "pg_dump", "pg_restore", "psql")) {
+        Need (Join-Path $pgSource "bin\$f.exe") "PostgreSQL $PgMajor for the Site Server (put bin, lib and share in packaging\thirdparty\postgresql, or use -SkipPostgres)"
+    }
+    foreach ($d in @("lib", "share")) { Need (Join-Path $pgSource $d) "PostgreSQL's $d folder" }
+    if ("$(& (Join-Path $pgSource 'bin\postgres.exe') --version)" -match '(\d+)\.(\d+)') { $pgVersion = $Matches[0] }
+    if (-not $pgVersion -or $pgVersion.Split(".")[0] -ne $PgMajor) { throw "PostgreSQL $PgMajor is needed in $pgSource, found '$pgVersion'." }
+    Write-Host "  PostgreSQL: $pgVersion"
+}
 $BuildPy = Find-BuildPython
 Write-Host "Build Python: $BuildPy"
 $git = (& git -C $Repo rev-parse --short HEAD 2>$null)
 $dirty = [bool](& git -C $Repo status --porcelain 2>$null)
 
-$Cert = $null
-if ($CertThumbprint) {
-    $Cert = Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My -CodeSigningCert |
-        Where-Object { $_.Thumbprint -eq $CertThumbprint } | Select-Object -First 1
-    if (-not $Cert) { throw "Code-signing certificate $CertThumbprint not found in the certificate store." }
-} elseif ($env:ZIRP_SIGN_PFX) {
-    $Cert = Get-PfxCertificate -FilePath $env:ZIRP_SIGN_PFX
-}
-$Signing = [bool]$Cert -or [bool]$env:ZIRP_SIGN_PFX
-if (-not $Signing -and -not $AllowUnsigned) { throw "No signing certificate supplied." }
+# Everything signing needs is checked now, not after a long build.
+$signtool = ""
+if ($CertThumbprint -or $env:ZIRP_SIGN_PFX) { $signtool = Find-SignTool }
+$SigningCert = Open-SigningCertificate $CertThumbprint $env:ZIRP_SIGN_PFX $env:ZIRP_SIGN_PFX_PASSWORD
+$Signing = [bool]$SigningCert
+if ($Signing) { $Cert = $SigningCert.Certificate; Write-Host "Signing as: $($Cert.Subject) (until $($Cert.NotAfter.ToString('yyyy-MM-dd')))" }
+elseif ($RequireSigned) { throw "No signing certificate: use -CertThumbprint or ZIRP_SIGN_PFX (docs\development.md, 'Signing')." }
+else { Write-Host "  Not signed: Windows will warn about an unknown publisher." -ForegroundColor Yellow }
+try {
 
 # ---------------------------------------------------------------------------- stage
 Step "Staging release $Version"
@@ -261,7 +281,7 @@ Step "Smoke test of the staged runtime"
 $probe = @'
 import sys, importlib
 mods = ["fastapi", "uvicorn", "sqlalchemy", "alembic", "psycopg", "pydantic_settings", "numpy", "cv2",
-        "onnxruntime", "PySide6.QtCore", "PySide6.QtWidgets", "fast_alpr", "argon2", "qrcode", "PIL"]
+        "onnxruntime", "PySide6.QtCore", "PySide6.QtWidgets", "fast_alpr", "argon2", "qrcode", "PIL", "reportlab.platypus"]
 for m in mods:
     importlib.import_module(m)
 import onnxruntime as ort
@@ -270,7 +290,7 @@ import app.api_main  # the whole Site Service imports
 import app.desktop.launch
 # Every split module (source or compiled parts) and the migration chain.
 for m in ["app.site_service", "app.media_service", "app.recognition_worker", "app.services.media_gateway",
-          "app.services.captures", "app.services.alpr", "app.services.simulation", "app.desktop.main",
+          "app.services.captures", "app.services.alpr", "app.services.report_pdf", "app.services.simulation", "app.desktop.main",
           "app.desktop.setup", "app.release_tool", "app.cli"]:
     importlib.import_module(m)
 from app.migrations.runner import head_revision
@@ -287,6 +307,24 @@ try {
     $out32 = & (Join-Path $py32 "python.exe") -c "import struct, PIL; print(struct.calcsize('P') * 8)" 2>&1
     if ("$out32".Trim() -ne "32") { throw "32-bit runtime check failed: $out32" }
 } finally { Pop-Location; Remove-Item Env:\SMARTPARK_HOME -ErrorAction SilentlyContinue }
+
+# ---------------------------------------------------------------------------- the site database server
+if (-not $SkipPostgres) {
+    Step "PostgreSQL $pgVersion for the Site Server"
+    foreach ($d in @("bin", "lib", "share")) { Copy-Tree (Join-Path $pgSource $d) (Join-Path $PgStage $d) }
+    # Development files and pgAdmin's own libraries are not part of a server.
+    Get-ChildItem $PgStage -Recurse -File -Include *.lib, *.pdb, wx*.dll, stackbuilder.exe | Remove-Item -Force
+    foreach ($f in Get-ChildItem $pgSource -File -Filter "*licen*") { Copy-Item $f.FullName $PgStage }
+    # A server made from the staged files, on a spare port, stopped again: the whole payload works.
+    Push-Location $Stage
+    $env:SMARTPARK_HOME = $Stage
+    try {
+        $out = & (Join-Path $py64 "python.exe") -m app.postgres_bundle selftest --bin (Join-Path $PgStage "bin") 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "The staged PostgreSQL does not work:`n$($out | Out-String)" }
+        Write-Host ($out | Select-Object -Last 1)
+    } finally { Pop-Location; Remove-Item Env:\SMARTPARK_HOME -ErrorAction SilentlyContinue }
+    Set-Content (Join-Path $PgStage ".complete") $pgVersion -Encoding ASCII -NoNewline
+}
 
 # ---------------------------------------------------------------------------- portal
 if (-not $SkipPortal) {
@@ -343,6 +381,7 @@ $info = [ordered]@{
     product = "Zirp"; version = $Version; git_commit = $git; git_dirty = $dirty
     built_utc = (Get-Date).ToUniversalTime().ToString("o"); build_host = $env:COMPUTERNAME
     python = $PyVer; node = $(if ($SkipPortal) { $null } else { $nodeVer }); signed = $Signing
+    postgresql = $(if ($SkipPostgres) { $null } else { $pgVersion })
 }
 $info | ConvertTo-Json | Set-Content (Join-Path $Stage "BUILD-INFO.json") -Encoding UTF8
 if ($dirty) { Write-Warning "Building from a working tree with uncommitted changes (recorded in BUILD-INFO.json)." }
@@ -352,6 +391,7 @@ if ($Signing) {
     foreach ($ps in Get-ChildItem $BinStage -Filter *.ps1) {
         $sig = Set-AuthenticodeSignature -FilePath $ps.FullName -Certificate $Cert -TimestampServer $TimestampUrl -HashAlgorithm SHA256
         if ($sig.Status -ne "Valid") { throw "Signing $($ps.Name) failed: $($sig.StatusMessage)" }
+        Assert-Signed $ps.FullName
     }
 }
 
@@ -365,10 +405,9 @@ Step "Compiling installer with Inno Setup"
 $isccExe = Find-Iscc
 $isccArgs = @("/Q", "/DAppVersion=$Version", "/DAppVersionNumeric=$Numeric", "/DStageDir=$Stage",
               "/DBinDir=$BinStage", "/DOutputDir=$OutDir")
+if (-not $SkipPostgres) { $isccArgs += @("/DPostgresDir=$PgStage", "/DPostgresVersion=$pgVersion") }
 if ($Signing) {
-    $signtool = Find-SignTool
-    $who = if ($CertThumbprint) { "/sha1 $CertThumbprint" } else { "/f `"$env:ZIRP_SIGN_PFX`" /p `"$env:ZIRP_SIGN_PFX_PASSWORD`"" }
-    $isccArgs += "/Szirpsign=`"$signtool`" sign /fd sha256 /tr $TimestampUrl /td sha256 $who `$f"
+    $isccArgs += Get-InnoSignArgument $signtool $Cert.Thumbprint $TimestampUrl
     $isccArgs += "/DSignTool=zirpsign"
 }
 & $isccExe @isccArgs (Join-Path $PSScriptRoot "Zirp.iss")
@@ -377,11 +416,9 @@ $setup = Join-Path $OutDir "Zirp-Setup-$Version.exe"
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content "$setup.sha256" "$hash  Zirp-Setup-$Version.exe" -Encoding ASCII
 Copy-Item (Join-Path $Stage "BUILD-INFO.json") (Join-Path $OutDir "Zirp-Setup-$Version.BUILD-INFO.json")
-if ($Signing) {
-    $sig = Get-AuthenticodeSignature $setup
-    if ($sig.Status -ne "Valid") { throw "Installer signature is not valid: $($sig.StatusMessage)" }
-}
+if ($Signing) { Assert-Signed $setup }
 Write-Host ""
 Write-Host "Built: $setup" -ForegroundColor Green
 Write-Host "SHA-256: $hash"
 Write-Host "Signed: $Signing"
+} finally { Close-SigningCertificate $SigningCert }

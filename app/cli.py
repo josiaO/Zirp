@@ -6,6 +6,7 @@ from __future__ import annotations
     python -m app.cli db status|reset  site database facts / reset (see app/db_admin.py)
     python -m app.cli create-admin
     python -m app.cli reset-admin
+    python -m app.cli reset-second-factor NAME
 """
 
 import argparse
@@ -20,6 +21,7 @@ def create_admin():
     from .db import SessionLocal, ensure_schema
     from .models import Role, User, UserRole
     from .security import hash_password
+    from .services.passwords import problem
 
     ensure_schema()
     with SessionLocal() as db:
@@ -30,8 +32,11 @@ def create_admin():
         full_name=input("Full name: ").strip()
         password=getpass.getpass("Password: ")
         confirm=getpass.getpass("Confirm: ")
-        if password != confirm or len(password) < 10:
-            raise SystemExit("Passwords must match and be at least 10 characters")
+        if password != confirm:
+            raise SystemExit("The two passwords are not the same")
+        reason=problem(password, username=username)
+        if reason:
+            raise SystemExit(reason)
         user=User(username=username, full_name=full_name, password_hash=hash_password(password))
         db.add(user); db.flush()
         admin=db.scalar(select(Role).where(Role.name == "Admin"))
@@ -41,18 +46,43 @@ def create_admin():
 
 
 def reset_admin():
+    from sqlalchemy import select
+
     from .api_main import ensure_roles
     from .config import settings
     from .db import SessionLocal, ensure_schema
+    from .models import User
+    from .services import second_factor
+    from .services.audit import write_audit
     from .services.bootstrap import effective_bootstrap_password, reset_bootstrap_admin
 
     ensure_schema()
     with SessionLocal() as db:
         ensure_roles(db)
         action = reset_bootstrap_admin(db)
+        write_audit(db, None, "auth.admin_reset", "user", settings.bootstrap_username, "Administrator password reset on the Site Server")
+        two_step = second_factor.enabled(db, db.scalar(select(User).where(User.username == settings.bootstrap_username)))
     print(f"Admin {action}: {settings.bootstrap_username} / {effective_bootstrap_password()}")
     if not str(settings.bootstrap_password or "").strip():
         print("Password file:", settings.data_dir / "bootstrap_password.txt")
+    print("This password works for one sign-in: Zirp then asks for a new one.")
+    if two_step:
+        print("Two-step sign-in is still on for this account. If the phone is lost too, run: "
+              f"zirpctl reset-second-factor -User {settings.bootstrap_username}")
+
+
+def reset_second_factor(username: str):
+    from .db import SessionLocal, ensure_schema
+    from .services.second_factor import reset
+
+    ensure_schema()
+    with SessionLocal() as db:
+        try:
+            was_on = reset(db, username)
+        except LookupError:
+            raise SystemExit(f"There is no user named {username}") from None
+    print(f"Two-step sign-in is now off for {username}. They sign in with the password and can turn it on again."
+          if was_on else f"Two-step sign-in was not on for {username}.")
 
 
 def main():
@@ -68,13 +98,15 @@ def main():
     sub=p.add_subparsers(dest="command", required=True)
     sub.add_parser("create-admin")
     sub.add_parser("reset-admin")
+    sub.add_parser("reset-second-factor", help="turn two-step sign-in off for someone who lost the phone").add_argument("username")
     sub.add_parser("env", help="list / set / check settings in .env")
     sub.add_parser("db", help="site database status / reset (factory reset)")
     args=p.parse_args()
-    if args.command in {"create-admin", "reset-admin"}:
+    if args.command in {"create-admin", "reset-admin", "reset-second-factor"}:
         _use_site_database()
     if args.command == "create-admin": create_admin()
     elif args.command == "reset-admin": reset_admin()
+    elif args.command == "reset-second-factor": reset_second_factor(args.username)
 
 
 def _use_site_database() -> None:

@@ -35,6 +35,10 @@ DEFAULT_SITE_POLICY: dict[str, Any] = {
     "branding": "",
     "support_contacts": "",
     "public_base_url": "",
+    # Parking spaces; 0 = not set, and then only the number of cars is shown.
+    "capacity": 0,
+    # A casual car inside longer than this is listed as "entry without exit".
+    "long_stay_hours": 24,
 }
 
 # Named validators a site may opt into. NONE is the product default.

@@ -20,9 +20,27 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 1. Connect: the Zirp PC's address and a name; the PC approves it. No code to copy. -->
+        <!-- Shown while the kiosk is not locked to this app. -->
+        <LinearLayout android:id="@+id/lockCard" style="@style/SetupCard" android:visibility="gone">
+            <TextView android:id="@+id/lockTitle" style="@style/SetupHeading" android:textColor="@color/test" />
+            <TextView android:id="@+id/lockText" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/ink" android:textSize="16sp" />
+            <androidx.appcompat.widget.SwitchCompat android:id="@+id/homeScreen" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="8dp" android:text="@string/home_screen_switch" android:textColor="@color/ink" android:textSize="16sp" />
+        </LinearLayout>
+
+        <!-- Shown for as long as this kiosk talks to the Zirp PC without encryption. -->
+        <LinearLayout android:id="@+id/plainCard" style="@style/SetupCard" android:visibility="gone">
+            <TextView style="@style/SetupHeading" android:text="@string/not_encrypted_title" android:textColor="@color/test" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/not_encrypted_text" android:textColor="@color/ink" android:textSize="16sp" />
+        </LinearLayout>
+
+        <!-- 1. Connect: scan the PC's setup code (or type its address) and give a name; the PC approves it. -->
         <LinearLayout style="@style/SetupCard">
             <TextView style="@style/SetupHeading" android:text="@string/connect_title" />
+            <Button android:id="@+id/scanCode" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/scan_code" />
+            <LinearLayout android:id="@+id/scanBox" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                <TextView android:id="@+id/scanHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="8dp" android:paddingBottom="8dp" android:textColor="@color/ink" android:textSize="16sp" />
+                <androidx.camera.view.PreviewView android:id="@+id/scanPreview" android:layout_width="360dp" android:layout_height="270dp" android:layout_gravity="center_horizontal" />
+            </LinearLayout>
             <TextView style="@style/SetupLabel" android:text="@string/server_address" />
             <EditText android:id="@+id/serverUrl" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/server_address_hint" android:inputType="textUri" />
             <TextView style="@style/SetupLabel" android:text="@string/kiosk_name" />
@@ -177,5 +195,6 @@
         <TextView android:id="@+id/result" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:paddingTop="16dp" android:textIsSelectable="true" />
 
         <Button android:id="@+id/exitKiosk" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="@string/exit_kiosk" />
+        <Button android:id="@+id/removeLock" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/remove_lock" android:visibility="gone" />
     </LinearLayout>
 </ScrollView>

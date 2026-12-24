@@ -113,6 +113,9 @@ data class KioskConfig(
 ) {
     val isComplete: Boolean get() = serverUrl.isNotBlank() && deviceId.isNotBlank()
 
+    /** Fees, notes and this kiosk's credential cross the site's network readable for anyone on it. */
+    val isUnencrypted: Boolean get() = isComplete && !serverUrl.trim().startsWith("https://", ignoreCase = true)
+
     /** Takes cash: the cash use, with a note reader. */
     val takesCash: Boolean get() = usage == UsageMode.CASH && validator != ValidatorType.NONE
 

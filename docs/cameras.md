@@ -234,6 +234,7 @@ cd "C:\Program Files\Zirp\current"
 
 ## Related
 
+- How QY / HVX cameras behave: [camera-sdk-facts.md](camera-sdk-facts.md)
 - Barriers and ground loops: [gates-and-loops.md](gates-and-loops.md)
 - Services and logs: [operations.md](operations.md)
 - How the pieces fit together: [architecture.md](architecture.md)

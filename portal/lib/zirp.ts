@@ -1,5 +1,6 @@
 import "server-only";
-import { cookies } from "next/headers";
+import { cookies, headers as requestHeaders } from "next/headers";
+import { visitorChain } from "@/lib/visitor";
 
 /** Server-side access to the Zirp Site Service API. Never imported by client code. */
 
@@ -17,19 +18,42 @@ export function supportPhone(): string {
   return process.env.ZIRP_SUPPORT_PHONE || "";
 }
 
+/** Who is really asking, for API calls made on a signed-in person's behalf: the server checks and records it. */
+export async function visitorHeaders(): Promise<Record<string, string>> {
+  return { "x-forwarded-for": visitorChain(await requestHeaders()) };
+}
+
+/**
+ * Whether the sign-in cookie may only travel over HTTPS: yes as soon as the
+ * site's public address is https, unless ZIRP_SECURE_COOKIES says otherwise.
+ */
+export async function secureCookies(): Promise<boolean> {
+  const chosen = (process.env.ZIRP_SECURE_COOKIES || "").trim().toLowerCase();
+  if (chosen === "true" || chosen === "false") return chosen === "true";
+  try {
+    const res = await fetch(`${apiUrl()}/auth/from-here`, { headers: await visitorHeaders(), cache: "no-store" });
+    return res.ok && (await res.json()).public_https === true;
+  } catch {
+    return true; // can't tell: the safe answer
+  }
+}
+
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  /** info: what the API said besides the words, such as `code: "reauth_required"`. */
+  constructor(public status: number, message: string, public info: Record<string, unknown> = {}) {
     super(message);
   }
 }
 
-async function detail(res: Response): Promise<string> {
+async function failure(res: Response): Promise<ApiError> {
   try {
-    const body = await res.json();
-    return typeof body?.detail === "string" ? body.detail : JSON.stringify(body?.detail ?? body);
-  } catch {
-    return res.statusText || `HTTP ${res.status}`;
-  }
+    const { detail } = await res.json();
+    if (typeof detail === "string") return new ApiError(res.status, detail);
+    if (typeof detail?.message === "string") return new ApiError(res.status, detail.message, detail);
+    // A form error from FastAPI: the first one, in its own words.
+    if (Array.isArray(detail) && typeof detail[0]?.msg === "string") return new ApiError(res.status, detail[0].msg);
+  } catch { /* not JSON */ }
+  return new ApiError(res.status, res.statusText || `HTTP ${res.status}`);
 }
 
 /** GET/POST JSON from the API, optionally as the signed-in operator. */
@@ -40,6 +64,7 @@ export async function api<T>(path: string, init: RequestInit & { auth?: boolean 
     const token = (await cookies()).get(TOKEN_COOKIE)?.value;
     if (!token) throw new ApiError(401, "Not signed in");
     headers.set("authorization", `Bearer ${token}`);
+    for (const [name, value] of Object.entries(await visitorHeaders())) headers.set(name, value);
   }
   let res: Response;
   try {
@@ -47,7 +72,7 @@ export async function api<T>(path: string, init: RequestInit & { auth?: boolean 
   } catch {
     throw new ApiError(503, "The parking server is not reachable right now.");
   }
-  if (!res.ok) throw new ApiError(res.status, await detail(res));
+  if (!res.ok) throw await failure(res);
   return (await res.json()) as T;
 }
 
@@ -62,6 +87,7 @@ const HOP_BY_HOP = new Set([
 const NOT_FORWARDED = new Set([
   ...HOP_BY_HOP, "cookie", "authorization", "forwarded", "x-forwarded-for", "x-forwarded-host",
   "x-forwarded-proto", "x-forwarded-port", "x-real-ip", "cf-connecting-ip", "true-client-ip", "x-client-ip",
+  "x-zirp-peer",
 ]);
 
 const IP_LIKE = /^[0-9A-Fa-f:.]{2,45}$/;
@@ -103,6 +129,10 @@ export async function proxy(req: Request, path: string, opts: { auth?: boolean }
     const token = (await cookies()).get(TOKEN_COOKIE)?.value;
     if (!token) return Response.json({ detail: "Not signed in" }, { status: 401 });
     headers.set("authorization", `Bearer ${token}`);
+    headers.set("x-forwarded-for", visitorChain(req.headers));
+    // Staff may use the public name too (proxy.ts let them in by their address). Naming it here would
+    // make the server treat this as a driver's request and refuse it; it still checks every address above.
+    headers.delete("x-forwarded-host");
   }
   const body = ["GET", "HEAD"].includes(req.method) ? undefined : await req.arrayBuffer();
   let upstream: Response;
@@ -229,6 +259,7 @@ export type Transaction = {
   amount: number;
   currency: string;
   status: string;
+  is_test?: boolean;
   provider_transaction_id: string;
   confirmed_at: string | null;
   created_at: string;

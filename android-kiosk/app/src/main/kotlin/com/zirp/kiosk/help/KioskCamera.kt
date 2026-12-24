@@ -13,6 +13,7 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -39,6 +40,10 @@ class KioskCamera(private val context: Context, private val owner: LifecycleOwne
     private val analysis = Executors.newSingleThreadExecutor()
     private var provider: ProcessCameraProvider? = null
     private var capture: ImageCapture? = null
+    /** What this object bound: another screen's camera is not touched when this one stops. */
+    private var bound: Array<UseCase> = emptyArray()
+    /** Counts starts and stops, so a camera that gets ready after it was stopped stays off. */
+    private var turn = 0
     private var lastCode = ""
     private var lastCodeAt = 0L
 
@@ -67,7 +72,9 @@ class KioskCamera(private val context: Context, private val owner: LifecycleOwne
     /** Shows the camera in [view] and reports each QR it reads (the same code at most every 4 s). */
     fun startScanner(view: PreviewView, facing: String, onCode: (String) -> Unit) {
         if (!allowed || !present) return
+        val mine = ++turn
         withProvider { p ->
+            if (mine != turn) return@withProvider
             val camera = selector(p, facing) ?: return@withProvider
             val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
             val reader = MultiFormatReader().apply {
@@ -81,6 +88,7 @@ class KioskCamera(private val context: Context, private val owner: LifecycleOwne
                 p.unbindAll()
                 capture = null
                 p.bindToLifecycle(owner, camera, preview, analyzer)
+                bound = arrayOf(preview, analyzer)
             } catch (e: Exception) {
                 Log.w(TAG, "camera scanner not started", e)
             }
@@ -90,13 +98,16 @@ class KioskCamera(private val context: Context, private val owner: LifecycleOwne
     /** Shows the camera in [view], ready for [takeJpeg]. */
     fun startPhoto(view: PreviewView, facing: String) {
         if (!allowed || !present) return
+        val mine = ++turn
         withProvider { p ->
+            if (mine != turn) return@withProvider
             val camera = selector(p, facing) ?: return@withProvider
             val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
             val shot = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
             try {
                 p.unbindAll()
                 p.bindToLifecycle(owner, camera, preview, shot)
+                bound = arrayOf(preview, shot)
                 capture = shot
             } catch (e: Exception) {
                 Log.w(TAG, "camera not started", e)
@@ -132,7 +143,9 @@ class KioskCamera(private val context: Context, private val owner: LifecycleOwne
 
     fun stop() {
         capture = null
-        runCatching { provider?.unbindAll() }
+        turn++
+        runCatching { provider?.unbind(*bound) }
+        bound = emptyArray()
     }
 
     fun release() {

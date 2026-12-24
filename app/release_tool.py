@@ -1,13 +1,17 @@
 """Release helper used by the Windows installer tooling (packaging/installer/bin/zirpctl.ps1).
 
     python -m app.release_tool revision
-    python -m app.release_tool backup  --out FILE.sql
-    python -m app.release_tool restore --in  FILE.sql --yes
+    python -m app.release_tool backup  --out FILE
+    python -m app.release_tool restore --in  FILE --yes
+    python -m app.release_tool restore-test --in FILE [--if-due]      (into a scratch database, never the site's)
     python -m app.release_tool version
+    python -m app.release_tool kiosk-tls      (the secure kiosk port; makes its certificate if there is none)
 
-``backup`` writes the same consistent SQL dump as the Backups page
-(app/services/backup.dump_sql) plus ``FILE.sql.json`` with the schema revision,
-so a rollback knows which code version the dump belongs to. ``restore`` is
+``backup`` writes the same consistent dump as the Backups page
+(app/services/database_dump.py): FILE.dump on PostgreSQL, FILE.sql on SQLite,
+plus ``.json`` beside it with the schema revision, so a rollback knows which
+code version the dump belongs to. It prints the path it wrote. ``restore``
+reads both kinds, also the plain SQL files of earlier versions. It is
 destructive and refuses to run without ``--yes``; it first keeps the database
 it is about to replace (SQLite: renamed file; PostgreSQL: another dump).
 """
@@ -19,7 +23,6 @@ import json
 import os
 import shutil
 import sqlite3
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,23 +43,6 @@ def _configure_database() -> None:
     deployment = load_deployment_config()
     if deployment.configured:
         apply_runtime_database_config(deployment.database)
-
-
-def _postgres_tool(name: str, env_var: str) -> str | None:
-    """pg_dump/psql: explicit setting, PATH, then the newest local PostgreSQL install."""
-    explicit = os.environ.get(env_var)
-    if explicit:
-        return explicit
-    found = shutil.which(name)
-    if found:
-        return found
-    if os.name == "nt":
-        base = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "PostgreSQL"
-        candidates = list(base.glob(f"*/bin/{name}.exe"))
-        candidates.sort(key=lambda p: int(p.parts[-3]) if p.parts[-3].isdigit() else 0, reverse=True)
-        if candidates:
-            return str(candidates[0])
-    return None
 
 
 def _engine():
@@ -85,17 +71,14 @@ def product_version() -> str:
 
 def backup(out: Path) -> dict:
     from app.db import SessionLocal
-    from app.services.backup import dump_sql
+    from app.services.database_dump import dump_to_file
 
-    out.parent.mkdir(parents=True, exist_ok=True)
     with SessionLocal() as db:
-        body = dump_sql(db)
-    tmp = out.with_suffix(out.suffix + ".partial")
-    tmp.write_bytes(body)
-    os.replace(tmp, out)
+        out = dump_to_file(db, out)
     meta = {
         "file": out.name,
-        "bytes": len(body),
+        "path": str(out),
+        "bytes": out.stat().st_size,
         "schema_revision": schema_revision(),
         "dialect": _engine().dialect.name,
         "product_version": product_version(),
@@ -106,10 +89,14 @@ def backup(out: Path) -> dict:
 
 
 def restore(src: Path) -> dict:
+    from app.services.database_dump import is_archive, load_script, script_from
+
     engine = _engine()
-    script = src.read_text(encoding="utf-8")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     if engine.dialect.name == "sqlite":
+        if is_archive(src):
+            raise SystemExit("This is a PostgreSQL backup; this computer uses a SQLite database.")
+        script = src.read_text(encoding="utf-8")
         db_path = Path(engine.url.database or "")
         if not db_path.is_file():
             raise SystemExit(f"SQLite database not found: {db_path}")
@@ -128,32 +115,18 @@ def restore(src: Path) -> dict:
             conn.close()
         return {"restored": str(src), "kept_previous": str(kept)}
     if engine.dialect.name == "postgresql":
-        kept = src.with_name(f"before-restore-{stamp}.sql")
-        backup(kept)
-        psql = _postgres_tool("psql", "SMARTPARK_PSQL")
-        if not psql:
-            raise SystemExit("PostgreSQL restore needs psql from the PostgreSQL installation (set SMARTPARK_PSQL)")
-        url = engine.url
-        engine.dispose()
-        env = os.environ.copy()
-        if url.password:
-            env["PGPASSWORD"] = str(url.password)
-        base = [psql, "-v", "ON_ERROR_STOP=1", "--host", str(url.host or "127.0.0.1"),
-                "--port", str(url.port or 5432), "--username", str(url.username or ""), str(url.database)]
-        # One transaction (--single-transaction wraps every -c/-f): the schema
-        # reset and the load commit together or not at all. A dump that fails
-        # half way leaves the site database exactly as it was, not empty.
-        loaded = subprocess.run(
-            base + ["--single-transaction",
-                    "-c", "DROP SCHEMA public CASCADE; CREATE SCHEMA public;",
-                    "-f", str(src)],
-            env=env, capture_output=True, timeout=3600,
-        )
-        if loaded.returncode != 0:
-            raise SystemExit(f"Restore failed and was rolled back; the database is unchanged "
-                             f"(a copy was also kept in {kept}): "
-                             + loaded.stderr.decode("utf-8", "replace")[-800:])
-        return {"restored": str(src), "kept_previous": str(kept)}
+        try:
+            with script_from(src) as script:
+                kept = backup(src.with_name(f"before-restore-{stamp}"))["path"]
+                engine.dispose()
+                try:
+                    load_script(engine.url, script)
+                except RuntimeError as exc:
+                    raise SystemExit("Restore failed and was rolled back; the database is unchanged "
+                                     f"(a copy was also kept in {kept}): {exc}") from exc
+        except RuntimeError as exc:     # an unreadable backup, or no copy of the current database
+            raise SystemExit(f"Nothing was restored; the database is unchanged: {exc}") from exc
+        return {"restored": str(src), "kept_previous": kept}
     raise SystemExit(f"Unsupported database: {engine.dialect.name}")
 
 
@@ -193,7 +166,9 @@ def check() -> tuple[int, dict]:
     report["schema_revision"] = schema_revision()
     report["head_revision"] = head_revision()
     if report["dialect"] == "postgresql" and deployment.role == "SITE_SERVER":
-        tool = _postgres_tool("pg_dump", "SMARTPARK_PG_DUMP")
+        from app.services.database_dump import find_tool
+
+        tool = find_tool("pg_dump")
         report["pg_dump"] = tool or ""
         if not tool:
             report["problems"].append(
@@ -213,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("revision")
     sub.add_parser("version")
     sub.add_parser("check")
+    sub.add_parser("kiosk-tls")
     h = sub.add_parser("health")
     h.add_argument("--url", required=True)
     h.add_argument("--timeout", type=float, default=4.0)
@@ -221,6 +197,9 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("restore")
     r.add_argument("--in", dest="src", required=True)
     r.add_argument("--yes", action="store_true", help="confirm: this replaces the current database")
+    t = sub.add_parser("restore-test")
+    t.add_argument("--in", dest="src", required=True)
+    t.add_argument("--if-due", action="store_true", help="only when the last good test is a month old")
     args = parser.parse_args(argv)
     if args.command == "health":
         # Plain HTTP GET with every proxy disabled: what the installer uses to
@@ -236,10 +215,13 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"{type(exc).__name__}: {exc}"[:300])
             return 1
+    if args.command == "kiosk-tls":
+        from app.services.kiosk_tls import kiosk_tls_info
+
+        info = kiosk_tls_info()
+        print(json.dumps({"port": info["port"] if info else 0}))
+        return 0
     _configure_database()
-    pg_dump = _postgres_tool("pg_dump", "SMARTPARK_PG_DUMP")
-    if pg_dump:
-        os.environ["SMARTPARK_PG_DUMP"] = pg_dump   # read by app.services.backup.dump_sql
     if args.command == "check":
         code, report = check()
         print(json.dumps(report))
@@ -253,6 +235,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "backup":
         print(json.dumps(backup(Path(args.out))))
         return 0
+    if args.command == "restore-test":
+        from app.db import SessionLocal
+        from app.services.backup import restore_test_due, run_restore_test
+
+        with SessionLocal() as db:
+            if args.if_due and not restore_test_due(db):
+                print(json.dumps({"ok": True, "message": "not due"}))
+                return 0
+            result = run_restore_test(db, Path(args.src))
+        print(json.dumps(result))
+        return 4 if result["ok"] is False else 0
     if not args.yes:
         print("Refusing to restore without --yes (this replaces the current database).", file=sys.stderr)
         return 2

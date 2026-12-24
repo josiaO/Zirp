@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
 from app.db import Base
@@ -20,6 +20,14 @@ class AuditLog(Base):
     target_id: Mapped[str] = mapped_column(String(80), default="")
     detail: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
+    # Filled in by app/services/audit.py from the request that made the change.
+    client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    machine: Mapped[str | None] = mapped_column(String(64), nullable=True)      # the desktop's own word for its name
+    actor: Mapped[str | None] = mapped_column(String(80), nullable=True)        # the user name then; outlives the user
+    # Seals: app/services/audit_chain.py
+    seal_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True, unique=True, index=True)
+    prev_hash: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    row_hash: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 class Tariff(Base):
     """Car1 tariff snapshot. Portable JSON so PostgreSQL can take over later."""
@@ -70,6 +78,7 @@ class PaymentIntent(Base):
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_payment_intent_idempotency"),
         Index("ix_payment_intents_provider_status_id", "provider_id", "status", "id"),
+        Index("ix_payment_intents_created_at", "created_at"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     session_id: Mapped[int | None] = mapped_column(ForeignKey("parking_sessions.id"), nullable=True, index=True)
@@ -90,6 +99,8 @@ class PaymentTransaction(Base):
         UniqueConstraint("idempotency_key", name="uq_payment_txn_idempotency"),
         UniqueConstraint("provider_transaction_id", name="uq_payment_provider_txn"),
         Index("ix_payment_transactions_session_status", "session_id", "status"),
+        Index("ix_payment_transactions_confirmed_at", "confirmed_at"),
+        Index("ix_payment_transactions_reversed_at", "reversed_at"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     intent_id: Mapped[int | None] = mapped_column(ForeignKey("payment_intents.id"), nullable=True, index=True)
@@ -103,11 +114,15 @@ class PaymentTransaction(Base):
     idempotency_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
     operator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     confirmed_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
+    # Made with a simulated provider, a provider's test mode or on a test visit: never counted as money.
+    is_test: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # When the provider reported that it took the money back. The amount above stays as it was.
+    reversed_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
     extra: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
 
 class CashBoxCollection(Base):
-    """One count of a kiosk's cash box, compared with what the ledger says went in.
+    """The kiosk cash-box counts of before the daily close. Migration 0031 copied them to ``cash_closes``; nothing writes here now.
 
     ``ledger_amount`` is the face value of every note the device reported since
     the previous count; ``change_due`` is what the attendant should have paid

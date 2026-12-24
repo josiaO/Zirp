@@ -181,13 +181,14 @@ async def flush(db_factory) -> int:
     outcomes = _coordinator.flush(time.monotonic())
     if not outcomes:
         return 0
+    from app.db import loop_session, run_db
     from app.models import Camera
 
     applied = 0
     completed: set[int] = set()
     for outcome in outcomes:
-        with db_factory() as db:
-            camera = db.get(Camera, int(outcome.camera_id))
+        async with loop_session(db_factory) as db:
+            camera = await run_db(db.get, Camera, int(outcome.camera_id))
             if camera is None:
                 continue
             await _apply(camera, outcome, _evidence.get(int(outcome.camera_id)) or _Evidence(), db)

@@ -12,8 +12,8 @@ a test fails when a new setting is added without a home here:
 Where a value is kept (``scope``):
 
 * ``site``   in the site database, so every Zirp PC uses it;
-* ``server`` in this server's ``zirp.env``: secrets (the folder is readable by
-  SYSTEM and Administrators only) and values needed before the database opens;
+* ``server`` on this server: secrets in its secret store (``integration_secrets``),
+  and values needed before the database opens in its ``zirp.env``;
 * ``flags``  the existing video/recognition flags row.
 
 One rule decides which value counts: the screen wins, ``zirp.env`` is the
@@ -48,6 +48,7 @@ class Group:
     note: str
     test: str = ""               # what the Test button does
     test_to: str = ""            # what to type for the test ("" = nothing)
+    presets: tuple = ()          # {"label", "note", "values"}: fills in several settings at once
 
 
 @dataclass(frozen=True)
@@ -63,15 +64,36 @@ class Field:
     high: float | None = None
     caution: str = ""            # asked before saving
     when: tuple = ()             # ("other_setting", value): shown only with that choice
+    hidden: bool = False         # still obeyed, but replaced by another setting on the screen
 
+
+def _mail_server(label: str, host: str, port: int, security: str, note: str) -> dict[str, Any]:
+    return {"label": label, "note": note, "values": {
+        "alerts_email_provider": "smtp", "alerts_smtp_host": host, "alerts_smtp_port": port, "alerts_smtp_security": security}}
+
+
+MAIL_PRESETS = (
+    _mail_server("Gmail", "smtp.gmail.com", 587, "starttls",
+                 "User name: your whole Gmail address. Password: an app password from myaccount.google.com/apppasswords. "
+                 "Google offers it only when 2-Step Verification is on."),
+    _mail_server("Microsoft 365", "smtp.office365.com", 587, "starttls",
+                 "User name: the whole address. Your Microsoft 365 administrator must allow \"Authenticated SMTP\" for this mailbox. "
+                 "Microsoft is phasing out this kind of sign-in, so for a new setup Resend is the safer choice."),
+    _mail_server("Zoho Mail, free or personal", "smtp.zoho.com", 465, "ssl",
+                 "User name: the whole address. With two-factor sign-in on, make an app password in your Zoho account. "
+                 "Outside the US, use the server name shown in Zoho Mail's settings."),
+    _mail_server("Zoho Mail, paid with your own domain", "smtppro.zoho.com", 465, "ssl",
+                 "User name: the whole address. With two-factor sign-in on, make an app password in your Zoho account. "
+                 "Outside the US, use the server name shown in Zoho Mail's settings."),
+)
 
 GROUPS = (
-    Group("email", "integrations", "E-mail", "How Zirp sends e-mail. Who receives it is under Alerts.",
-          "Send a test e-mail", "E-mail address"),
-    Group("sms", "integrations", "SMS", "Text messages for alerts. Who receives them is under Alerts.",
+    Group("email", "integrations", "E-mail", "How Zirp sends e-mail. Who receives it is under Alert recipients.",
+          "Send a test e-mail", "E-mail address", MAIL_PRESETS),
+    Group("sms", "integrations", "SMS", "Text messages for alerts. Who receives them is under Alert recipients.",
           "Send a test SMS", "Phone number"),
     Group("webhook", "integrations", "Webhook", "Sends alerts to your own system, signed so it can trust them. "
-          "The addresses are recipients under Alerts.", "Send a test webhook", "https:// address"),
+          "The addresses are under Alert recipients.", "Send a test webhook", "https:// address"),
     Group("delivery", "integrations", "Delivery", "Shared by every alert channel."),
     Group("ai", "integrations", "AI second opinion", "Optional. Asks a cloud model about uncertain plates. "
           "It never opens a barrier, and parking works without it. The answers are on the Detections page.",
@@ -79,7 +101,7 @@ GROUPS = (
     Group("printer", "integrations", "Network printer", "For a receipt printer with its own network address. "
           "Choose it under Parking rules, where USB and Windows printers are too.", "Print a test ticket"),
     Group("payments", "integrations", "Payment timing", "ClickPesa keys are under Mobile money."),
-    Group("public", "integrations", "Public access and kiosks", "How phones and kiosks reach this server."),
+    Group("public", "integrations", "Network and kiosk ports", "How phones and kiosks reach this server. The guide is under Internet access."),
     Group("plates", "advanced", "Plate reading", "Each camera's zone and trigger line are set in its calibration."),
     Group("capture", "advanced", "Captures and repeats", "When reads count as the same car, and how long photos are kept."),
     Group("video", "advanced", "Video", "Defaults for every camera."),
@@ -111,8 +133,10 @@ FIELDS: dict[str, Field] = {field.name: field for field in (
         _f("alerts_smtp_from", "From address", "For example: parking@yourdomain.com"),
         _f("alerts_email_from_name", "From name", "Shown next to the address"),
         _f("alerts_smtp_host", "Mail server", "For example: smtp.gmail.com", when=("alerts_email_provider", "smtp")),
-        _f("alerts_smtp_port", "Port", "587 with STARTTLS, 465 for SSL", low=1, high=65535, when=("alerts_email_provider", "smtp")),
-        _f("alerts_smtp_starttls", "Encrypt with STARTTLS", when=("alerts_email_provider", "smtp")),
+        _f("alerts_smtp_port", "Port", "Usually 587 for STARTTLS, 465 for SSL", low=1, high=65535, when=("alerts_email_provider", "smtp")),
+        _f("alerts_smtp_security", "Security", when=("alerts_email_provider", "smtp"),
+           choices=(("starttls", "STARTTLS"), ("ssl", "SSL"), ("none", "None (not encrypted)"))),
+        _f("alerts_smtp_starttls", "Encrypt with STARTTLS", hidden=True),
         _f("alerts_smtp_verify_certificate", "Check the server's certificate", when=("alerts_email_provider", "smtp"),
            caution="Without this check another computer could pose as the mail server and read the password."),
         _f("alerts_smtp_username", "User name", when=("alerts_email_provider", "smtp")),
@@ -133,6 +157,8 @@ FIELDS: dict[str, Field] = {field.name: field for field in (
     *_fields("webhook",
         _f("alerts_webhook_secret", "Signing key", "Your system checks the X-Zirp-Signature header with it", scope="server", live=True)),
     *_fields("delivery",
+        _f("alerts_lan_addresses", "Devices on this network", "Names or numbers separated by commas; empty: internet only",
+           caution="Zirp will send requests to these devices on your own network."),
         _f("alerts_http_timeout_seconds", "Give up on one attempt after (seconds)", low=1, high=60),
         _f("alerts_max_attempts", "Attempts before giving up", low=1, high=50),
         _f("alerts_poll_seconds", "Check for waiting alerts every (seconds)", low=1, high=300),
@@ -169,7 +195,8 @@ FIELDS: dict[str, Field] = {field.name: field for field in (
         ),
     *_fields("public",
         _f("public_ingress_hosts", "Public host names",
-           "Names a tunnel forwards here, separated by commas. They reach the payment pages only."),
+           "Names a tunnel forwards here, separated by commas. They reach the payment pages only.", live=True),
+        _f("admin_networks", "Networks for staff screens", "For example 192.168.1.0/24. Empty: this site's private network"),
         _f("kiosk_tls_port", "Secure port for Android kiosks", "0 switches it off", low=0, high=65535),
         _f("kiosk_tls_host", "Secure port listens on"),
         _f("kiosk_tls_cert", "Certificate file", "Empty: Zirp makes its own"),
@@ -205,8 +232,10 @@ FIELDS: dict[str, Field] = {field.name: field for field in (
         _f("local_alpr_cooldown_seconds", "Pause between Zirp's own reads (seconds)", low=0, high=30),
         _f("live_plate_fresh_seconds", "Show a plate as current for (seconds)", low=1, high=60),
         _f("outbox_max_action_age_seconds", "An older read never opens a barrier (seconds)", low=1, high=120),
-        _f("media_retention_days", "Keep photos for (days)", low=1, high=3650,
-           caution="Photos older than this are deleted for good."),
+        _f("record_retention_days", "Keep plate reads and their photos for (days)", low=30, high=3650,
+           caution="Older ones are deleted for good. Visits and payments stay."),
+        _f("media_retention_days", "Keep loose photos for (days)", "Photos that belong to no plate read", low=1, high=3650,
+           caution="Loose photos older than this are deleted for good."),
         ),
     *_fields("video",
         _f("detect_fps", "Pictures searched a second", low=1, high=30),
@@ -286,7 +315,7 @@ FIELDS: dict[str, Field] = {field.name: field for field in (
         scope="server"),
 )}
 
-_SITE, _MONEY, _PARKING = "Settings → Site", "Settings → Mobile money", "Settings → Parking rules"
+_SITE, _MONEY, _PARKING = "Settings → Site", "Settings → Integrations → Mobile money", "Settings → Parking rules"
 _RECOGNITION, _TICKETS = "Settings → Recognition", "Settings → Tickets"
 ELSEWHERE: dict[str, str] = {
     **dict.fromkeys(("site_name", "site_timezone", "site_language", "site_locale", "fee_currency", "plate_validation",
@@ -318,13 +347,19 @@ RETIRED: frozenset[str] = frozenset({
     "virtual_loop_enabled", "alpr_capture_far_fallback_seconds", "alpr_detect_roi",
     # Each camera has its own smallest plate, in its calibration.
     "alpr_min_capture_plate_width_px", "recognition_pipeline",
-    # ClickPesa is the only mobile-money provider.
-    "flutterwave_secret_key", "flutterwave_secret_hash", "flutterwave_base_url", "flutterwave_allow_live_keys",
-    "flutterwave_customer_email", "flutterwave_default_network",
 })
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _URLS = {"alerts_africastalking_base_url", "alerts_sms_custom_url", "gemini_base_url", "hvx_host_url", "mediamtx_browser_base_url"}
+# A saved key is sent to its address, so a new address needs the key typed again:
+# otherwise anybody who may change settings could have the key sent to themselves.
+_KEY_OF_ADDRESS = {
+    "alerts_smtp_host": "alerts_smtp_password",
+    "alerts_sms_custom_url": "alerts_sms_custom_token",
+    "alerts_africastalking_base_url": "alerts_africastalking_api_key",
+    "gemini_base_url": "gemini_api_key",
+}
+_GUARDED = ("alerts_sms_custom_url", "alerts_africastalking_base_url", "gemini_base_url")
 _lock = threading.Lock()
 _install: dict[str, Any] = {}      # zirp.env / built-in value of every setting this process replaced
 
@@ -344,6 +379,16 @@ def is_secret(name: str) -> bool:
 
     return name in FIELDS and FIELDS[name].scope == "server" and (looks_secret(name) or name == "alerts_sms_custom_token") \
         and name != "kiosk_tls_key"        # a file path
+
+
+# Tuning that costs nothing if it is wrong for a while. Everything else asks for the password.
+_TUNING = {"plates", "capture", "video", "printer", "system"}
+
+
+def needs_password(name: str) -> bool:
+    """Whether changing this setting needs the password again (app/services/step_up.py)."""
+    field = FIELDS.get(name)
+    return field is None or is_secret(name) or bool(field.caution) or field.group not in _TUNING
 
 
 def clean(name: str, value: Any) -> Any:
@@ -379,7 +424,7 @@ def clean(name: str, value: Any) -> Any:
             raise ValueError(f"{field.label}: must start with http:// or https://")
     if name == "alerts_smtp_from" and value and not re.search(r"[^@\s<]+@[^@\s>]+\.[^@\s>]+", value):
         raise ValueError("From address: write a full e-mail address, for example parking@yourdomain.com")
-    if name == "alerts_email_provider" and value == "":
+    if name in {"alerts_email_provider", "alerts_smtp_security"} and value == "":
         return value                   # not chosen yet
     if field.choices and value not in [choice for choice, _ in field.choices]:
         raise ValueError(f"{field.label}: choose one of {', '.join(label for _, label in field.choices)}")
@@ -387,6 +432,10 @@ def clean(name: str, value: Any) -> Any:
         from app.services.alerts import custom_sms_body
 
         custom_sms_body(value, "+255700000000", "test", "Zirp")
+    if name == "admin_networks":
+        from app.services.public_ingress import parse_networks
+
+        parse_networks(value)
     if value != "":
         from app.env_tool import validate
 
@@ -396,13 +445,40 @@ def clean(name: str, value: Any) -> Any:
 
 def _together(values: dict[str, Any]) -> None:
     """Rules between settings, checked on what would be in force after saving."""
+    port, security = values["alerts_smtp_port"], values["alerts_smtp_security"]
+    if values["alerts_email_provider"] == "smtp" and values["alerts_smtp_host"]:
+        if port == 465 and security != "ssl":
+            raise ValueError("Port 465 is for SSL. Choose SSL as the security, or port 587 with STARTTLS.")
+        if port == 587 and security == "ssl":
+            raise ValueError("Port 587 is for STARTTLS. Choose STARTTLS as the security, or port 465 with SSL.")
     if float(values["recognition_medium_confidence"]) > float(values["recognition_high_confidence"]):
         raise ValueError("Medium confidence can't be higher than high confidence.")
     if values["alerts_sms_provider"] == "custom" and str(values["alerts_sms_custom_url"] or "").startswith("http://"):
-        from urllib.parse import urlsplit
-
-        if values["alerts_sms_custom_token"] and urlsplit(values["alerts_sms_custom_url"]).hostname not in {"localhost", "127.0.0.1"}:
+        if values["alerts_sms_custom_token"]:
             raise ValueError("The custom SMS address must start with https:// when a key is sent with it.")
+
+
+def _addresses(wanted: dict[str, Any], changes: dict[str, Any], before: dict[str, Any], after: dict[str, Any]) -> None:
+    from app.services import outbound
+
+    for name, key in _KEY_OF_ADDRESS.items():
+        value = wanted.get(name)
+        if not value or value == default_of(name) or outbound.same_host(value, before[name]):
+            continue
+        if before[key] and after[key] and not str(changes.get(key) or "").strip():
+            raise ValueError(f"{FIELDS[name].label}: type the {FIELDS[key].label} again too. It would be sent to the new address.")
+    for host in str(wanted.get("alerts_lan_addresses") or "").replace(";", ",").split(","):
+        if host.strip() and not re.fullmatch(r"[A-Za-z0-9._:\[\]-]+", host.strip()):
+            raise ValueError("Devices on this network: write only names or numbers, separated by commas.")
+    if wanted.get("gemini_base_url") and not wanted["gemini_base_url"].startswith("https://"):
+        raise ValueError("Gemini address: must start with https:// because the key is sent with every question.")
+    for name in _GUARDED:
+        if wanted.get(name):
+            try:
+                with outbound.lan_also(after["alerts_lan_addresses"]):
+                    outbound.check_when_saving(wanted[name])
+            except outbound.OutboundRefused as exc:
+                raise ValueError(f"{FIELDS[name].label}: {exc}") from exc
 
 
 def _video_rules(switches: dict[str, Any]) -> None:
@@ -449,6 +525,10 @@ def in_force(db) -> dict[str, Any]:
         from app.services.email_sender import provider
 
         result["alerts_email_provider"] = provider(result)
+    if not result["alerts_smtp_security"]:
+        from app.services.email_sender import security
+
+        result["alerts_smtp_security"] = security(result)
     return result
 
 
@@ -458,20 +538,27 @@ def default_of(name: str) -> Any:
 
 
 def view(db) -> dict[str, Any]:
+    from app.services.integration_secrets import fingerprint
+
     values, saved, switched = in_force(db), stored(db), _flags_stored(db)
     rows = []
     for name, field in FIELDS.items():
         secret = is_secret(name)
         value, default = values[name], default_of(name)
+        if field.hidden:
+            continue
         if name == "alerts_email_provider":
             default = value if name not in saved else "resend"
+        elif name == "alerts_smtp_security":
+            default = value if name not in saved else "starttls"
         source = "screen" if name in saved or (field.scope == "flags" and name in switched) else (
-            "default" if value == default else "server file")
+            "default" if value == default else "secret store" if secret else "server file")
         rows.append({
             "name": name, "group": field.group, "label": field.label, "help": field.help,
             "more": HELP[name], "when": list(field.when), "kind": kind_of(name),
             "choices": [{"value": v, "label": label} for v, label in field.choices],
             "low": field.low, "high": field.high, "secret": secret, "set": bool(value) if secret else None,
+            "fingerprint": fingerprint(value) if secret else None,
             "value": None if secret else value, "default": None if secret else default,
             "changed": value != default, "source": source, "scope": field.scope,
             "restart": not field.live and field.scope != "flags", "caution": field.caution,
@@ -518,13 +605,22 @@ def save(db, changes: dict[str, Any], *, confirmed: bool = False, env_path=None)
             value = clean(name, value)
             if value != before[name]:
                 wanted[name] = value
+    if wanted.get("alerts_smtp_port") is not None:
+        # The security shown may only follow from the old port; keep what the person saw.
+        wanted.setdefault("alerts_smtp_security", before["alerts_smtp_security"])
     after = {**before, **{n: (default_of(n) if v is None else v) for n, v in wanted.items()}}
     if not wanted:
         return []
     _together(after)
+    _addresses(wanted, changes, before, after)
     if any(FIELDS[n].scope == "flags" for n in wanted):
         _video_rules(after)
-    cautions = [f"{FIELDS[n].label}: {FIELDS[n].caution}" for n in wanted if FIELDS[n].caution and after[n] != before[n]
+    if wanted.get("alerts_smtp_security") == "none":
+        cautions = ["Security: without encryption anybody on the way can read the mail password. "
+                    "Only for a mail server on your own network."]
+    else:
+        cautions = []
+    cautions += [f"{FIELDS[n].label}: {FIELDS[n].caution}" for n in wanted if FIELDS[n].caution and after[n] != before[n]
                 and not (n == "alerts_smtp_verify_certificate" and after[n])]
     if cautions and not confirmed:
         raise NeedsConfirmation(cautions)
@@ -607,7 +703,9 @@ def apply(db, *, starting: bool = False) -> list[str]:
 def load_at_start(service: str) -> None:
     """Called once by each service, before it starts its cameras and loops."""
     from app.db import SessionLocal
+    from app.services import integration_secrets
 
+    integration_secrets.start(service, move=service == "site-service")
     try:
         with SessionLocal() as db:
             changed = apply(db, starting=True)

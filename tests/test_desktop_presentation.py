@@ -48,8 +48,14 @@ class FixtureApi:
                 "alerts": ["Preview data only — no hardware connected."],
                 "lanes": [{"label": "North entrance", "camera": "Online", "live_video": "Available", "plate_recognition": "Ready", "barrier": "Closed"}],
             }
+        if path == "/reports/options":
+            return {"today": "2026-12-14", "sites": [{"id": 1, "name": "Site"}], "gates": [{"id": 1, "name": "North"}],
+                    "people": [{"key": "person:5", "name": "asha"}], "methods": ["Cash", "Mobile money"], "site_reports": False}
         if path == "/backup":
             return {"offline_due": False, "cloud_due": False, "config": {}}
+        if path.startswith("/dashboard/breakdown?"):
+            from tests.test_desktop_page_layouts import BREAKDOWN
+            return BREAKDOWN
         if path.startswith("/dashboard/summary"):
             hours = [f"{h:02d}" for h in range(24)]
             entries = [0, 0, 0, 0, 1, 3, 8, 14, 18, 12, 9, 10, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -301,7 +307,34 @@ def test_navigation_filter_preserves_lazy_page_indexes(application, fixture_ui):
     assert "No matching pages" in window.navigation_result.text()
     QTest.keyClick(window.page_search, Qt.Key.Key_Escape)
     assert all(not window.nav.item(index).isHidden() for index in range(window.nav.count()))
-    assert fixture_api.requests == ["/backup"]
+    assert sorted(fixture_api.requests) == ["/backup", "/reports/options"]
+
+
+def test_a_manager_sees_two_pages_and_no_command_of_the_operators(application, fixture_ui, monkeypatch):
+    fixture_api, _settings = fixture_ui
+    held = {"manager.view", "manager.plates", "reports.view"}
+    monkeypatch.setattr(fixture_api, "can", lambda permission: permission in held)
+    monkeypatch.setattr(fixture_api, "nav_page", lambda page: page == "reports")
+    window = main.MainWindow()
+    names = [window.nav.item(index).text() for index in range(window.nav.count())]
+    assert sorted(names) == ["Manager", "Reports"] and window.nav.item(0).text() == "Manager"
+    commands = {action.text() for action in window.actions()}
+    assert not commands & {"Add", "Edit", "Delete", "Open gate", "Close gate", "Read plate and print ticket", "Scan ticket to exit",
+                           "Repair / reconfigure deployment"}
+    assert {"Refresh", "My sign-in…", "Sign out / Switch user"} <= commands
+    window._show_page(1)
+    page = window.pages[1]
+    assert isinstance(page, desk.ReportsPage) and page.backup_status.parentWidget().isHidden()
+    assert "/backup" not in fixture_api.requests            # not asked for what the server would refuse
+
+
+def test_an_admin_keeps_every_command_and_has_the_manager_page(application, fixture_ui, monkeypatch):
+    fixture_api, _settings = fixture_ui
+    monkeypatch.setattr(fixture_api, "can", lambda permission: True)
+    window = main.MainWindow()
+    names = [window.nav.item(index).text() for index in range(window.nav.count())]
+    assert "Manager" in names and names[0] != "Manager" and "Dashboard" in names
+    assert {"Add", "Open gate", "Repair / reconfigure deployment"} <= {action.text() for action in window.actions()}
 
 
 def test_shared_toolbar_action_uses_existing_refresh_dispatch(application, fixture_ui, monkeypatch):
@@ -682,7 +715,7 @@ def test_render_operator_workspaces(application, fixture_ui, tmp_path):
         assert window.width() == size[0]
         filename = f"{title.lower().replace(' ', '-')}-{appearance.lower().replace(' ', '-')}.png"
         assert window.grab().save(str(output / filename))
-    assert set(fixture_ui[0].requests) <= {"/dashboard", "/dashboard/summary?period=today", "/backup", "/sessions"}
+    assert set(fixture_ui[0].requests) <= {"/dashboard", "/dashboard/summary?period=today", "/dashboard/breakdown?period=today", "/backup", "/sessions", "/reports/options"}
     window.close()
 
 

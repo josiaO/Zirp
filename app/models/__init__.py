@@ -11,6 +11,7 @@ from .base import *  # noqa: F401,F403
 from .identity import *  # noqa: F401,F403
 from .topology import *  # noqa: F401,F403
 from .audit_billing import *  # noqa: F401,F403
+from .cash import CashClose, CashClosePayment  # noqa: F401
 from .parking import *  # noqa: F401,F403
 from .access_capture import *  # noqa: F401,F403
 from .alerts import *  # noqa: F401,F403

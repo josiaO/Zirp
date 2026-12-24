@@ -10,7 +10,7 @@ import pytest
 from app.config import Settings, settings
 from app.desktop.control_center import decimals_for, provider_test_text
 from app.models import AuditLog, SiteSetting
-from app.services import alerts, control_center as cc
+from app.services import alerts, control_center as cc, email_sender, integration_secrets
 from tests.test_runtime_settings import site  # noqa: F401  (fixture)
 
 
@@ -77,7 +77,8 @@ def test_secrets_are_never_shown_or_written_to_the_audit(site, clean_process):  
     reply = client.patch("/settings/control", headers=headers, json={"changes": {"alerts_smtp_password": "hush-hush"}})
     row = field(reply.json(), "alerts_smtp_password")
     assert "hush-hush" not in reply.text and row["value"] is None and row["set"] is True
-    assert settings.alerts_smtp_password == "hush-hush" and "hush-hush" in clean_process.read_text()
+    assert settings.alerts_smtp_password == "hush-hush" and integration_secrets.read("alerts_smtp_password") == "hush-hush"
+    assert not clean_process.exists() or "hush-hush" not in clean_process.read_text()
     import app.db
     with app.db.SessionLocal() as db:
         details = " ".join(entry.detail for entry in db.query(AuditLog))
@@ -103,7 +104,7 @@ def test_barriers_and_photo_deletion_ask_first(site):  # noqa: F811
 @pytest.mark.parametrize("changes", [
     {"alerts_smtp_port": 70000}, {"detect_fps": "many"}, {"alerts_smtp_port": 2.5}, {"db_sslmode": "maybe"},
     {"gemini_base_url": "file:///etc"}, {"alerts_sms_custom_body": "not json"}, {"alerts_smtp_host": "a\nb"},
-    {"database_url": "sqlite://"}, {"clickpesa_api_key": "x"}, {"flutterwave_secret_key": "x"}, {"nonsense": 1},
+    {"database_url": "sqlite://"}, {"clickpesa_api_key": "x"}, {"nonsense": 1},
     {"recognition_medium_confidence": 0.99, "recognition_high_confidence": 0.5},
     {"alerts_smtp_host": "ok.example.com", "alerts_smtp_port": 0},
 ])
@@ -136,13 +137,13 @@ def test_custom_sms_fills_the_message_without_changing_its_shape():
 
 
 def test_custom_sms_is_sent_and_a_refusal_is_reported(monkeypatch):
-    import httpx
+    from app.services import outbound
 
     sent = {}
     monkeypatch.setattr(settings, "alerts_sms_provider", "custom")
     monkeypatch.setattr(settings, "alerts_sms_custom_url", "https://sms.example.com/send")
     monkeypatch.setattr(settings, "alerts_sms_custom_token", "Bearer abc")
-    monkeypatch.setattr(httpx, "post", lambda url, **kw: sent.update(url=url, **kw) or SimpleNamespace(status_code=sent["code"], text="no credit"))
+    monkeypatch.setattr(outbound, "post", lambda url, **kw: sent.update(url=url, **kw) or SimpleNamespace(status_code=sent["code"], text="no credit"))
     sent["code"] = 202
     assert alerts.send_test("sms", "+255700000000")["ok"]
     assert sent["headers"]["Authorization"] == "Bearer abc" and json.dumps(sent["json"])
@@ -184,3 +185,55 @@ def test_browser_console_scripts_do_not_name_later_functions_while_loading():
         later = set().union(*defined[index + 1:]) - set().union(*defined[:index + 1])
         handlers = set(re.findall(r'^(?:if .*?\) )?[\w.()"\'-]+\.addEventListener\("\w+", (\w+)\)', text, re.M))
         assert not handlers & later
+
+
+# ---- e-mail: ready-made mail servers and the security choice
+
+def _smtp(**values):
+    return {"alerts_email_provider": "smtp", "alerts_smtp_host": "mail.example.com", **values}
+
+
+def test_every_mail_preset_saves_as_it_is(site):  # noqa: F811
+    client, headers = site
+    group = next(g for g in client.get("/settings/control", headers=headers).json()["groups"] if g["id"] == "email")
+    assert [p["values"]["alerts_smtp_host"] for p in group["presets"]] == [
+        "smtp.gmail.com", "smtp.office365.com", "smtp.zoho.com", "smtppro.zoho.com"]
+    for preset in group["presets"]:
+        assert preset["note"]
+        reply = client.patch("/settings/control", headers=headers, json={"changes": preset["values"]})
+        assert reply.status_code == 200, reply.text
+        assert (settings.alerts_smtp_port, email_sender.security()) in {(587, "starttls"), (465, "ssl")}
+
+
+def test_a_new_port_keeps_the_security_that_was_shown(site, monkeypatch):  # noqa: F811
+    client, headers = site
+    monkeypatch.setattr(settings, "alerts_smtp_port", 465)
+    assert client.patch("/settings/control", headers=headers, json={"changes": {"alerts_smtp_port": 2465}}).status_code == 200
+    assert email_sender.security() == "ssl"
+
+
+@pytest.mark.parametrize("port, switch, shown", [(465, True, "ssl"), (587, True, "starttls"), (25, False, "none")])
+def test_a_mail_server_set_up_before_the_choice_keeps_its_security(site, monkeypatch, port, switch, shown):  # noqa: F811
+    client, headers = site
+    monkeypatch.setattr(settings, "alerts_smtp_port", port)
+    monkeypatch.setattr(settings, "alerts_smtp_starttls", switch)
+    view = client.get("/settings/control", headers=headers).json()
+    row = field(view, "alerts_smtp_security")
+    assert row["value"] == shown and not row["changed"]
+    assert "alerts_smtp_starttls" not in [f["name"] for f in view["fields"]]
+
+
+@pytest.mark.parametrize("port, security, words", [(465, "starttls", "Port 465 is for SSL"), (587, "ssl", "Port 587 is for STARTTLS")])
+def test_a_port_and_security_that_never_work_together_are_refused(site, port, security, words):  # noqa: F811
+    client, headers = site
+    reply = client.patch("/settings/control", headers=headers,
+                         json={"changes": _smtp(alerts_smtp_port=port, alerts_smtp_security=security)})
+    assert reply.status_code == 422 and words in reply.json()["detail"]
+
+
+def test_no_encryption_has_to_be_confirmed(site):  # noqa: F811
+    client, headers = site
+    changes = _smtp(alerts_smtp_port=25, alerts_smtp_security="none")
+    asked = client.patch("/settings/control", headers=headers, json={"changes": changes})
+    assert asked.status_code == 409 and "read the mail password" in asked.json()["detail"]
+    assert client.patch("/settings/control", headers=headers, json={"changes": changes, "confirmed": True}).status_code == 200

@@ -15,8 +15,10 @@ Get-FileHash .\Zirp-Setup-<version>.exe -Algorithm SHA256
 
 The hash should match the one in the `.sha256` file and in the release notes.
 
-> Builds are not code-signed yet, so Windows SmartScreen may say "Unknown
-> publisher" the first time. Click **More info → Run anyway** after you've
+> Until a release is code-signed, Windows SmartScreen may say "Unknown
+> publisher". A signed release names its publisher in the Windows prompt; a new
+> signature can still bring the SmartScreen warning until enough people have
+> installed it. Click **More info → Run anyway** after you've
 > checked the hash.
 
 ## Before you start
@@ -25,7 +27,7 @@ The hash should match the one in the `.sha256` file and in the release notes.
 |---|---|
 | Windows 10 (1809 or later) or Windows 11, 64-bit | The installer refuses older systems. |
 | An administrator account | Zirp installs per machine and registers Windows services. |
-| PostgreSQL on the Site Server | The site database (tested: PostgreSQL 18). Zirp doesn't install PostgreSQL, but its setup wizard finds it and creates the Zirp login and database; see [database.md](database.md). |
+| PostgreSQL on the Site Server | The site database. The installer brings PostgreSQL 18 and sets it up by itself. If the PC already has PostgreSQL, Zirp uses that; see [database.md](database.md). |
 | 2 GB free disk at least | Photos and database backups grow over time; plan for more. |
 | A fixed LAN IP for the Site Server | Every other PC, camera and kiosk talks to it. Use a static address or a DHCP reservation; see [Network](#network). |
 
@@ -87,7 +89,9 @@ Ports between the computers:
 | Edge Node | TCP 8760 | The Site Server (node API) |
 
 The installer adds Windows Firewall rules for Zirp's own ports, open to the
-local subnet only. PostgreSQL's rule is yours to add, also limited to the site
+local subnet only. Sign-in and staff screens also refuse any address outside
+private networks ([payments.md](payments.md#publishing-the-pay-page-without-the-sign-in-page)).
+PostgreSQL's rule is yours to add, also limited to the site
 subnet ([database.md](database.md)).
 
 ## First install
@@ -102,6 +106,21 @@ subnet ([database.md](database.md)).
    you through the site LAN adapter, the site details (name, site code,
    country, currency, timezone), the database connection and the first
    administrator account.
+5. Sign in. After setup, the **Setup checklist** page opens.
+
+### Setup checklist
+
+The page shows what works and what is still to do: database, cameras, barriers,
+ticket printer, payment kiosk, mobile money, alerts, backup and free disk
+space. Each part has a button to the place where you set it up. Anyone who may
+change the site's settings can open it later from the page bar.
+
+**Testing a barrier:** close the lane first, so nobody and no car is under the
+barrier. Press **Test this barrier**, tick that the lane is closed, and open
+it. Zirp then asks whether you saw it open; only a "Yes" makes it ready. The
+test is recorded as a manual opening with your name. Check that the barrier is
+down again before you open the lane. After a change of camera or controller,
+the barrier has to be tested again.
 
 If setup is interrupted (power cut, window closed), open Zirp again: the
 wizard says the previous setup did not finish and resumes safely. Existing
@@ -244,7 +263,7 @@ files behind it:
 | "Error creating service!" / "marked for deletion" | A window (Services, Task Manager, Event Viewer) holds the old service open | Close them and run the installer again; if it repeats, restart the PC first. |
 | Edge Node: "requires the Site Server database schema to be current" | The Site Server is still on the older version | Upgrade the Site Server first, then the node. |
 | "An earlier activation ... did not finish" | Power cut or the installer was closed mid-way | Run the same installer again; it repairs the activation. |
-| Wizard: PostgreSQL not found | PostgreSQL is not installed on this PC, or its service is stopped | Install PostgreSQL (18 tested) or start `postgresql-x64-<version>`; see [database.md](database.md). |
+| Wizard: PostgreSQL not found | PostgreSQL is not installed on this PC, or its service is stopped | Run the installer again (**Repair**) for Zirp's own server, or start your `postgresql-x64-<version>` service; see [database.md](database.md). |
 | Wizard: password authentication failed / no pg_hba entry | Wrong login, or PostgreSQL does not allow this computer | The wizard's "What to do" text says which; [database.md](database.md) has the failure table. |
 | Edge Node: Site Server not reachable / timed out | Firewall on the Site Server, wrong address, or the Site Server is off | Check the [port table](#network) and that the Site Server has a fixed address. |
 | Zirp starts with "role does not match the installation" | The saved setup is for another role than the one picked in the installer | Click **Run setup**: it is locked to the installed role. To change the role on purpose, run the installer and choose "Change the role or options of this computer". |

@@ -92,6 +92,9 @@ class Series:
 class ChartData:
     labels: list[str] = field(default_factory=list)
     series: list[Series] = field(default_factory=list)
+    names: list[str] = field(default_factory=list)      # the label in full, for the hover text
+    marks: list[bool] = field(default_factory=list)     # points of a line to ring, and what the ring means
+    mark_text: str = ""
 
 
 class _PlotBase(QWidget):
@@ -183,10 +186,12 @@ class _PlotBase(QWidget):
             self.hover = index
             self.update()
         if index >= 0:
-            lines = [f"<b>{self.data.labels[index]}</b>"]
+            lines = [f"<b>{(self.data.names or self.data.labels)[index]}</b>"]
             for s in self.data.series:
                 value = s.values[index] if index < len(s.values) else None
                 lines.append(f"{i18n.tr(s.name)}: {s.text(value)}")
+            if index < len(self.data.marks) and self.data.marks[index]:
+                lines.append(i18n.tr(self.data.mark_text))
             QToolTip.showText(event.globalPosition().toPoint(), "<br>".join(lines), self)
         else:
             QToolTip.hideText()
@@ -276,6 +281,10 @@ class LineChart(_PlotBase):
             painter.fillPath(fill, area)
             painter.setPen(QPen(colour, 2)); painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(path)
+        painter.setPen(QPen(text_colour(self), 1.5)); painter.setBrush(self.palette().base())
+        for i, point in points:
+            if i < len(self.data.marks) and self.data.marks[i]:
+                painter.drawEllipse(point, 4, 4)
         if 0 <= self.hover < count:
             x = rect.left() + slot * (self.hover + 0.5)
             painter.setPen(QPen(grid_colour(self), 1, Qt.PenStyle.DashLine))
@@ -297,12 +306,12 @@ class MeterList(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.rows: list[tuple[str, float, str, str | None]] = []
+        self.rows: list[tuple[str, float, str, str | int | None]] = []
         self.whole: float | None = None
         self.setMinimumHeight(60)
 
     def set_rows(self, rows, whole: float | None = None):
-        """rows: (name, value, figure text, optional status colour)."""
+        """rows: (name, value, figure text, optional status colour or number of a series colour)."""
         self.rows = list(rows)
         self.whole = whole
         self.setMinimumHeight(max(60, 30 * len(self.rows) + 8))
@@ -335,7 +344,7 @@ class MeterList(QWidget):
             painter.drawRoundedRect(track, 4, 4)
             filled = QRectF(track.left(), track.top(), max(0.0, track.width() * min(1.0, value / largest)), track.height())
             if filled.width() > 0:
-                painter.setBrush(QColor(colour) if colour else series_colour(self, 1))
+                painter.setBrush(QColor(colour) if isinstance(colour, str) else series_colour(self, colour or 1))
                 painter.drawRoundedRect(filled, 4, 4)
             painter.setPen(text_colour(self))
             painter.drawText(QRectF(name_w + bar_w + 8, y, figure_w - 8, 24),

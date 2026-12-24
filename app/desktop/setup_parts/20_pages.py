@@ -266,7 +266,7 @@ class _SetupPagesMixin:
         self.postgres_radio.setChecked(use_postgres)
         self.sqlite_radio.setChecked(not use_postgres)
         body.addWidget(self.postgres_radio)
-        self.postgres_description = _label(f"The site database every computer on the site shares. {PRODUCT_NAME} expects an existing PostgreSQL installation with a dedicated {PRODUCT_NAME} login; this package does not bundle PostgreSQL (see docs/database.md).")
+        self.postgres_description = _label(f"The site database every computer on the site shares. {PRODUCT_NAME} uses the PostgreSQL its installer set up on this computer, or one you already have, with a dedicated {PRODUCT_NAME} login (see docs/database.md).")
         body.addWidget(self.postgres_description)
         links = self.postgres_links = QLabel(
             'Technician resources: '
@@ -276,8 +276,11 @@ class _SetupPagesMixin:
         links.setOpenExternalLinks(True)
         links.setWordWrap(True)
         body.addWidget(links)
-        self.database_network_hint = _label(f"Install PostgreSQL as a Windows service before testing. The Site Server owns this database. A Processing / Edge Node must point to the Site Server's PostgreSQL host; it must not use SQLite or create a local database.")
+        self.database_network_hint = _label(f"The Site Server owns this database. A Processing / Edge Node must point to the Site Server's PostgreSQL host; it must not use SQLite or create a local database.")
         body.addWidget(self.database_network_hint)
+        self.pg_bundled_status = _label("")
+        self.pg_bundled_status.hide()
+        body.addWidget(self.pg_bundled_status)
         # Site Server only: find PostgreSQL here and prepare the Zirp login
         # and database with the administrator password, used once.
         self.pg_assistant_box = QGroupBox("Prepare PostgreSQL on this computer")

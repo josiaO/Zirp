@@ -9,6 +9,7 @@ Errors carry a machine-readable code: ``{"detail": {"code": "...", "message": ".
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
@@ -19,6 +20,7 @@ from app.db import get_db
 from app.models import User
 from app.security import require, require_any
 from app.services.public_ingress import _RateLimiter
+from app.services.step_up import require_confirmed
 
 from .module_routes import ModuleRoute
 
@@ -269,6 +271,18 @@ def register() -> APIRouter:
         return kiosk_pairing.create_request(db, name=payload.name, secret=payload.secret, address=address,
                                             app_version=payload.app_version)
 
+    @router.get("/kiosk/v1/pairing/server")
+    def kiosk_pairing_server() -> dict[str, Any]:
+        """Asked over the plain port by a kiosk whose address was typed, before it sends its pairing secret."""
+        from app.services.kiosk_tls import kiosk_tls_info
+
+        try:
+            return {"tls": kiosk_tls_info()}
+        except Exception as exc:  # noqa: BLE001 - never "no encryption" when it is only broken
+            logging.getLogger("smartpark.kiosk").warning("kiosk TLS is not usable: %s", exc)
+            raise HTTPException(503, {"code": "kiosk_tls_unusable", "message": "The encrypted connection for kiosks is not working "
+                                      "on the Zirp PC. Its Site Service log says why (KIOSK TLS)."}) from None
+
     @router.get("/kiosk/v1/pairing/{request_id}")
     def kiosk_pairing_status(request_id: str, x_pairing_secret: str = Header(default=""),
                              db: Session = Depends(get_db)) -> dict[str, Any]:
@@ -281,18 +295,31 @@ def register() -> APIRouter:
         from app.config import settings
         from app.services import kiosk_pairing
 
-        return {"requests": kiosk_pairing.waiting(db),
-                "server_addresses": kiosk_pairing.server_addresses(int(settings.api_port or 8760))}
+        from app.services.kiosk_enrolment import setup_code
+        from app.services.kiosk_tls import kiosk_tls_info
+
+        port = int(settings.api_port or 8760)
+        addresses = kiosk_pairing.server_addresses(port)
+        try:
+            code = setup_code(addresses, port, kiosk_tls_info())
+        except Exception as exc:  # noqa: BLE001 - a broken certificate: no code rather than one without encryption
+            logging.getLogger("smartpark.kiosk").warning("no kiosk setup code, kiosk TLS is not usable: %s", exc)
+            code = ""
+        return {"requests": kiosk_pairing.waiting(db), "server_addresses": addresses, "setup_code": code,
+                "kiosk_tls_port": int(settings.kiosk_tls_port or 0)}
 
     @router.post("/kiosk-cash/pairing/{request_id}/approve")
     def kiosk_pairing_approve(request_id: str, payload: dict = Body(default_factory=dict), db: Session = Depends(get_db),
-                              user: User = Depends(require("users.manage"))) -> dict[str, Any]:
+                              user: User = Depends(require_confirmed("users.manage"))) -> dict[str, Any]:
         from app.services import kiosk_pairing
         from app.services.audit import write_audit
 
         device = kiosk_pairing.approve(db, request_id, created_by=user.id, name=(payload or {}).get("name"))
         write_audit(db, user, "kiosk_device.pair", "kiosk_device", str(device["id"]), device["name"])
         db.commit()
+        from app.services.owner_alerts import tell
+
+        tell(db, user, f"cash kiosk \"{device['name']}\" approved")
         return device
 
     @router.post("/kiosk-cash/pairing/{request_id}/reject")
@@ -328,12 +355,12 @@ def register() -> APIRouter:
                              _: User = Depends(require("payments.cash_exceptions"))) -> list[dict[str, Any]]:
         from sqlalchemy import select
 
-        from app.models import CashBoxCollection
+        from app.models import CashClose
 
-        query = select(CashBoxCollection)
+        query = select(CashClose).where(CashClose.kiosk_device_id.is_not(None))
         if kiosk_device_id is not None:
-            query = query.where(CashBoxCollection.kiosk_device_id == kiosk_device_id)
-        rows = db.scalars(query.order_by(CashBoxCollection.id.desc()).limit(limit)).all()
+            query = query.where(CashClose.kiosk_device_id == kiosk_device_id)
+        rows = db.scalars(query.order_by(CashClose.id.desc()).limit(limit)).all()
         return [svc.collection_view(r) for r in rows]
 
     return router

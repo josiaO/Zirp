@@ -1,6 +1,7 @@
 import asyncio
 import io
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -71,7 +72,7 @@ def test_media_process_retries_schema_startup_race_instead_of_exiting():
          patch("app.services.runtime.acquire_instance_lock", return_value=True), \
          patch.object(media_service, "_service_step", side_effect=[missing, {"state": "RUNNING"}]), \
          patch.object(media_service, "_write_status") as status, \
-         patch.object(media_service.time, "sleep", side_effect=[None, KeyboardInterrupt]), \
+         patch.object(media_service, "time", Mock(wraps=time, sleep=Mock(side_effect=[None, KeyboardInterrupt]))), \
          patch.object(mediamtx, "stop"), \
          patch("app.deployment.load_deployment_config", return_value=SimpleNamespace(
              runs_local_gate_runtime=True, configured=True, database=None)), \

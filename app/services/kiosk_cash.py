@@ -44,7 +44,7 @@ from app.infrastructure.payments.ledger import (
 )
 from app.models import (
     AuditLog,
-    CashBoxCollection,
+    CashClose,
     KioskDevice,
     ParkingSession,
     PaymentIntent,
@@ -717,60 +717,27 @@ def resolve_exception(
     return _exception_view(db, intent)
 
 
-def _device_cash_rows(db: Session, device: KioskDevice, since: datetime | None) -> list[PaymentTransaction]:
-    query = select(PaymentTransaction).where(PaymentTransaction.provider_id == PROVIDER_ID)
-    if since is not None:
-        query = query.where(PaymentTransaction.created_at > since)
-    return [t for t in db.scalars(query.order_by(PaymentTransaction.id)).all()
-            if (t.extra or {}).get("device_id") == device.device_id]
+def record_collection(db: Session, user: User, *, kiosk_device_pk: int, counted_amount: int, note: str = "") -> dict[str, Any]:
+    """Count a kiosk's cash box: its part of the daily close (app/services/cash_close.py)."""
+    from app.services import cash_close
+
+    return collection_view(cash_close.count(db, user, counted_amount, who=f"kiosk:{int(kiosk_device_pk)}", note=note))
 
 
-def record_collection(
-    db: Session,
-    user: User,
-    *,
-    kiosk_device_pk: int,
-    counted_amount: int,
-    note: str = "",
-) -> dict[str, Any]:
-    """Record a cash-box count and compare it with the ledger since the last count."""
-    device = db.get(KioskDevice, int(kiosk_device_pk))
-    if device is None:
-        raise _error(404, "device_not_found", "No kiosk device with that id.")
-    last = db.scalar(select(CashBoxCollection).where(CashBoxCollection.kiosk_device_id == device.id)
-                     .order_by(CashBoxCollection.counted_at.desc(), CashBoxCollection.id.desc()).limit(1))
-    since = _aware(last.counted_at) if last else None
-    rows = _device_cash_rows(db, device, since)
-    ledger = sum(_money((t.extra or {}).get("note_value", t.amount)) for t in rows)
-    change = sum(_money((t.extra or {}).get("change_due")) for t in rows)
-    entry = CashBoxCollection(
-        kiosk_device_id=device.id, period_start=since, counted_at=_now(), counted_amount=int(counted_amount),
-        ledger_amount=ledger, change_due=change, notes_count=len(rows), currency="TZS", counted_by=user.id,
-        note=str(note or "")[:400],
-    )
-    db.add(entry)
-    db.add(AuditLog(user_id=user.id, action="payments.cash_box_count", target_type="kiosk_device",
-                    target_id=str(device.id), detail=f"counted {int(counted_amount)} ledger {ledger}"))
-    db.commit()
-    db.refresh(entry)
-    return collection_view(entry)
-
-
-def collection_view(entry: CashBoxCollection) -> dict[str, Any]:
-    counted = _money(entry.counted_amount)
-    ledger = _money(entry.ledger_amount)
-    start = _aware(entry.period_start)
-    at = _aware(entry.counted_at)
+def collection_view(entry: CashClose) -> dict[str, Any]:
+    counted, expected = _money(entry.counted_amount), _money(entry.expected_amount)
+    start, at = _aware(entry.period_start), _aware(entry.counted_at)
     return {
         "id": entry.id,
         "kiosk_device_id": entry.kiosk_device_id,
         "period_start": start.isoformat() if start else None,
         "counted_at": at.isoformat() if at else None,
         "counted_amount": counted,
-        "ledger_amount": ledger,
-        "difference": counted - ledger,
+        "ledger_amount": expected,
+        "difference": counted - expected,
         "change_due": _money(entry.change_due),
-        "notes_count": int(entry.notes_count or 0),
+        "notes_count": int(entry.payments_count or 0),
         "currency": entry.currency or "TZS",
         "note": entry.note or "",
+        "state": entry.state,
     }

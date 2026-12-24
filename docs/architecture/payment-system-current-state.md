@@ -63,7 +63,7 @@ Both tables are in `app/models/audit_billing.py`.
 | Column | Meaning today |
 |---|---|
 | `session_id` | the parking session |
-| `provider_id` | `kiosk_manual`, `simulated`, `clickpesa`, `flutterwave` (unused) |
+| `provider_id` | `kiosk_manual`, `simulated`, `clickpesa` |
 | `method` | `KIOSK_CASH`, `MOBILE_MONEY`, `MOBILE_SIMULATED`, `CARD_SIMULATED` |
 | `amount`, `currency` | requested amount (server-computed) |
 | `status` | `CREATED`, `PENDING`, `SUCCEEDED`, `FAILED`, `EXPIRED`, plus `BLOCKED`, `MISMATCH` written by `mobile_payments.py` |
@@ -217,7 +217,7 @@ real provider is active, and only works when
 The public surface is enforced by `app/services/public_ingress.py`: on a host
 listed in `public_ingress_hosts` only the receipt page and its images,
 `/api/public/payment-intents`, `/api/public/payment-status/*`,
-`/api/webhooks/clickpesa|flutterwave`, `/health` and signed alert photos are
+`/api/webhooks/clickpesa`, `/health` and signed alert photos are
 reachable, with per-route rate limits. Kiosk cash and simulated pay are
 explicitly excluded. The tunnel connector is a separate optional process.
 
@@ -246,7 +246,7 @@ record.
 | `tests/test_desktop_kiosk_device.py` | kiosk device enrollment and sign-in from the desktop |
 | `tests/test_payments_clickpesa.py` | ClickPesa adapter, checksum, verification |
 | `tests/test_payments_mock_clickpesa.py` | end-to-end against the mock ClickPesa service |
-| `tests/test_payments_flutterwave.py` | the unused Flutterwave adapter |
+| `tests/test_mobile_payment_flow.py` | the public pay flow: nothing is credited before ClickPesa confirms amount, currency and reference |
 | `tests/test_payment_exit_grace.py` | exit grace and reopening |
 | `tests/test_payment_settings_api.py` | payment settings API |
 | `tests/test_public_ingress.py` | public surface allow-list and rate limits |

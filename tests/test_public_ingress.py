@@ -26,7 +26,7 @@ from app.services import public_ingress
 class PublicIngressPolicyTests(unittest.TestCase):
     def test_public_paths(self):
         for path in ("/p/abc", "/s/abc", "/p/abc/status", "/api/public/payment-intents", "/api/public/payment-status/abc",
-                     "/api/webhooks/flutterwave", "/api/webhooks/clickpesa", "/health"):
+                     "/api/webhooks/clickpesa", "/health"):
             self.assertTrue(public_ingress.is_public_path(path), path)
         for path in ("/", "/cameras", "/cameras/1/live.mjpeg", "/gates/1/open", "/media/gateway", "/auth/login",
                      "/payments", "/payments/health", "/sessions", "/api/publicx", "/hvx", "/docs"):
@@ -47,7 +47,7 @@ class PublicIngressPolicyTests(unittest.TestCase):
             self.assertFalse(public_ingress.request_allowed("/cameras", {"host": "127.0.0.1:8760",
                                                                           "x-forwarded-host": "pay2.example.com"}))
             self.assertTrue(public_ingress.request_allowed("/cameras", {"host": "127.0.0.1:8760"}))
-            self.assertTrue(public_ingress.request_allowed("/api/webhooks/flutterwave", {"host": "pay.example.com"}))
+            self.assertTrue(public_ingress.request_allowed("/api/webhooks/clickpesa", {"host": "pay.example.com"}))
 
     def test_rate_limiter_is_bounded_by_route_family_without_token_keys(self):
         public_ingress.reset_rate_limiter()
@@ -100,7 +100,7 @@ class PublicIngressMiddlewareTests(unittest.TestCase):
         res = self.client.get("/api/public/payment-status/nope", headers={"host": "pay.example.com"})
         self.assertEqual(res.status_code, 404)
         self.assertEqual(res.json()["detail"], "Receipt not found")  # reached the route, not the guard
-        hook = self.client.post("/api/webhooks/flutterwave", content=b"{}", headers={"host": "pay.example.com"})
+        hook = self.client.post("/api/webhooks/clickpesa", content=b"{}", headers={"host": "pay.example.com"})
         self.assertEqual(hook.status_code, 401)  # reached the handler: unsigned webhook rejected
         health = self.client.get("/health", headers={"host": "pay.example.com"})
         self.assertEqual(health.status_code, 200)

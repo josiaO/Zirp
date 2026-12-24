@@ -5,11 +5,11 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import Role, User, UserRole, UserStatus
+from app.models import AuthSession, Role, User, UserRole, UserStatus
 from app.security import hash_password, verify_password
 
 MIN_BOOTSTRAP_LEN = 12
@@ -53,16 +53,42 @@ def generate_bootstrap_password() -> str:
     return secrets.token_urlsafe(18)
 
 
-def effective_bootstrap_password() -> str:
-    """Env override wins. Otherwise reuse or create a per-install password file."""
+def stored_bootstrap_password() -> str:
+    """The first-run password if there still is one (env override, else the file); never makes one up."""
     explicit = str(settings.bootstrap_password or "").strip()
     if explicit:
         return explicit
+    try:
+        return bootstrap_password_path().read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def is_first_password(user: User, password: str) -> bool:
+    """Whether someone just signed in with the first-run password: it must be replaced.
+
+    Also catches a site set up by an older version, where nothing asked for it.
+    """
+    first = stored_bootstrap_password() if user.username == settings.bootstrap_username else ""
+    return bool(first) and secrets.compare_digest(first.encode("utf-8"), str(password).encode("utf-8"))
+
+
+def forget_first_password(user: User) -> None:
+    """The administrator chose a password: the file with the old one opens nothing now."""
+    if user.username != settings.bootstrap_username:
+        return
+    try:
+        bootstrap_password_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def effective_bootstrap_password() -> str:
+    """Env override wins. Otherwise reuse or create a per-install password file."""
+    stored = stored_bootstrap_password()
+    if stored:
+        return stored
     path = bootstrap_password_path()
-    if path.is_file():
-        stored = path.read_text(encoding="utf-8").strip()
-        if stored:
-            return stored
     password = generate_bootstrap_password()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(password + "\n", encoding="utf-8")
@@ -89,6 +115,7 @@ def ensure_bootstrap_admin(db: Session) -> bool:
         username=settings.bootstrap_username,
         full_name="Site Admin",
         password_hash=hash_password(password),
+        must_change_password=True,
     )
     db.add(user)
     db.flush()
@@ -101,7 +128,8 @@ def bootstrap_password_works(db: Session) -> bool:
     user = db.scalar(select(User).where(User.username == settings.bootstrap_username))
     if user is None:
         return False
-    return verify_password(user.password_hash, effective_bootstrap_password())
+    first = stored_bootstrap_password()
+    return bool(first) and verify_password(user.password_hash, first)
 
 
 def reset_bootstrap_admin(db: Session) -> str:
@@ -121,6 +149,8 @@ def reset_bootstrap_admin(db: Session) -> str:
             pass
     password = effective_bootstrap_password()
     user.password_hash = hash_password(password)
+    user.must_change_password = True
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
     user.status = UserStatus.ACTIVE.value
     db.commit()
     return "reset"
@@ -150,8 +180,8 @@ def setup_status(db: Session, *, local_request: bool = False) -> dict:
     elif not password_ok:
         hint = (
             "This PC already has an admin account, so an older password will be rejected. "
-            f"The install password is in {path}. "
-            "If that password is rejected, run: python -m app.cli reset-admin"
+            + (f"The install password is in {path}. " if path.is_file() else "")
+            + "If that password is rejected, run: python -m app.cli reset-admin"
         )
     elif bootstrap is not None and _within_first_run_window(bootstrap) and claim_bootstrap_disclosure():
         password = effective_bootstrap_password()

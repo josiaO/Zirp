@@ -37,12 +37,48 @@ $z = "C:\Program Files\Zirp\bin\zirpctl.ps1"
 & $z services start
 & $z backup -Label manual        # database dump now
 & $z report                      # deployment report: logs\install\deployment-report-latest.md
+& $z service-accounts status     # which Windows accounts the services use (below)
+& $z lane-login list             # which database login each lane PC uses (below)
 & $z rollback                    # back to the previous version
 & $z rollback -RestoreDatabase   # ...and the database from before the update
 ```
 
 Start menu shortcuts: **Zirp status and versions**, **Zirp logs** and **Zirp
 startup check**.
+
+## Fewer rights for services and lane PCs
+
+Two settings, both off until you switch them on. Try each on one computer first
+and take a car in and out before you do the next.
+
+**Service accounts.** As installed, the services run as LocalSystem, and anyone
+signed in to Windows can start and stop them. With
+
+```powershell
+& $z service-accounts restricted
+```
+
+each service runs under its own Windows account (`NT SERVICE\SmartParkSiteService`
+and so on). It has no password and no administrator rights, and can write only
+the folders under `C:\ProgramData\SmartParkEdge` it needs. Only administrators and
+members of the local group **Zirp technicians** can start and stop Zirp;
+everyone else can still see whether it runs. Add someone with:
+
+```powershell
+Add-LocalGroupMember -Group "Zirp technicians" -Member NAME
+```
+
+They sign out and in again. If a service doesn't run under its new account, the
+command goes back to the old accounts by itself. The choice stays through
+updates; uninstalling Zirp forgets it. Test afterwards: a car in and out,
+barriers, photos, printing, live video and a backup copy to another computer.
+To go back: `& $z service-accounts standard`. The nightly backup still runs as
+SYSTEM, and a camera SDK host that starts at sign-in still runs as that user.
+
+**A database login for each lane PC.** As installed, an Edge Node uses the
+site's own database login, which may change everything. To give it one that can
+only do a lane's work, see
+[A login for each lane PC](database.md#a-login-for-each-lane-pc).
 
 ## Is it healthy?
 
@@ -54,6 +90,18 @@ From any browser on the LAN:
 | `http://<server>:8760/health/ready` | It's ready to take traffic |
 | `http://<server>:8760/health/database` | The database link is fine |
 | `http://<server>:8760/health/pipeline` | Per camera: frame age, reconnects, recognition state |
+| `http://<server>:8760/metrics` | Numbers for a monitoring program (Prometheus format). Needs a signed-in account that may see hardware |
+
+What to look at in `/metrics`:
+
+| Number | Worry when |
+|---|---|
+| `zirp_queue_depth{queue="plate-events"}` | It stays above 0: reads wait to be decided |
+| `zirp_lane_decision_seconds` | The 0.95 value passes a few seconds: a slow database, printer or barrier |
+| `zirp_db_connections_in_use` | It stays at `zirp_db_connections_limit`: requests wait for a connection |
+| `zirp_disk_free_ratio` | Below 0.20; below 0.10 make room now |
+| `zirp_event_loop_lag_seconds` | The 0.95 value passes 0.25: video and screens stutter |
+| `zirp_metrics_unreadable` | Above 0: a group of numbers couldn't be read |
 
 ## Logs
 
@@ -102,8 +150,9 @@ Settings > Integrations > E-mail. Save, then press **Send a test e-mail**.
   domain under Domains, create an API key with "Sending access", then fill in
   the key and a From address on that domain. Before the domain is verified,
   `onboarding@resend.dev` works for mail to your own Resend address only.
-- **Your own mail server.** Fill in the server, port 587 with STARTTLS (or
-  465), the user name and the password. Gmail and Outlook need an app password.
+- **Your own mail server.** Choose Gmail, Microsoft 365 or Zoho Mail to fill in
+  the server, the port and the security, or type your own (587 with STARTTLS, or
+  465 with SSL). Then add the user name and the password. Gmail and Outlook need an app password.
   The server's certificate is checked before the password is sent. A server on
   your own network without a real certificate needs "Check the server's
   certificate" switched off.
@@ -111,7 +160,25 @@ Settings > Integrations > E-mail. Save, then press **Send a test e-mail**.
 A site that already used a mail server keeps using it after an update. If its
 certificate isn't valid, e-mail now stops with a message that says so.
 
-Who receives the messages is under Settings > Alerts.
+Who receives the messages is under Settings > Integrations > Alert recipients.
+
+### Setting up the owner digest
+
+A daily or weekly e-mail with the site's money, cash, cars and open items. Set
+up e-mail first. Then, under Settings > Integrations > Owner digest:
+
+1. Add a recipient and press **Save digest**.
+2. Press **Send a sample now** and look at the e-mail.
+3. Switch on **Every day** or **Every week**, choose the time and save again.
+
+It is about finished days: at 07:00 it tells about yesterday. Whoever is on the
+list sees what the site earned, so Zirp asks for your password and tells the
+alert recipients about every change. The page also says when the next one goes
+out and whether the last one arrived at the mail server.
+
+The link opens only on the site's own network or over its VPN. If phones can't
+find the server by its name, type its network address in "Address of the back
+office", for example `http://192.0.2.10:3000`.
 
 ### Setting up the AI second opinion
 
@@ -209,3 +276,72 @@ After a reboot the services start on their own, before anyone signs in. Only
 the camera SDK host waits for a sign-in, if you didn't install it as a service
 (see [install.md](install.md#pick-a-role)). `tools\Test-RebootRecovery.ps1`
 checks a planned reboot end to end.
+
+## Changes that ask for the password again
+
+A desktop is often left signed in at a counter, so these changes ask for the
+password once more: mobile-money settings, alert settings and test messages,
+integration keys, barrier, gate, camera-connection and database settings, the
+public address, users and roles, and adding or approving a kiosk. After that the
+same sign-in is not asked again for five minutes. Tuning settings, such as plate
+reading and video, never ask.
+
+Desktops older than the Site Server do not know this question and show an error
+instead; update them together with the server.
+
+## Passwords and two-step sign-in
+
+A password needs at least 10 characters. Common ones (`P@ssw0rd2026!`), only
+numbers, repeated pieces, and ones that contain the user name are refused. This
+applies when a password is set; existing ones keep working.
+
+A password that somebody else chose works for one sign-in: the first-run
+password, the one from **Reset administrator**, and one an administrator sets for
+another person under Users. Zirp then asks for a new one and allows nothing else
+until it is saved. A new user's first password is not included. The web portal
+can't change passwords: do it in the desktop or the web console.
+
+Anyone who can change settings or users can turn on a second step under
+**Actions → My sign-in** in the desktop: scan the QR code with an authenticator
+app and type the code it shows. It needs no internet. Write down the ten recovery
+codes; each works once instead of the phone. The phone and the Site Server must
+show the same time, to about half a minute.
+
+If the phone and the codes are lost, an administrator runs this on the Site
+Server; the password stays the same:
+
+```powershell
+zirpctl reset-second-factor -User NAME
+```
+
+The secret is kept in the Site Server's own secret store, not in the database.
+After moving the database to another server, use a recovery code or the command
+above, then turn it on again.
+
+## The audit log
+
+Each entry names the person, the time, the address the request came from and the
+name of the desktop computer. A changed key is written as two short fingerprints
+(`ab12 -> cd34`), never as the key.
+
+About once a minute the Site Server seals new entries with a key kept in its own
+secret store. `GET /audit/verify` (for anyone who may read the log) checks all
+seals and answers `"ok": false` when a sealed entry was changed or removed in the
+database. Restoring an older backup is reported the same way, because the newest
+entries are then really missing. After moving the database to a new server, older
+entries are counted as `sealed_by_earlier_server`: that server's key is gone, so
+they can no longer be checked.
+
+## What the owner is told
+
+Everyone under **Settings → Integrations → Alert recipients** also gets a message when somebody changes
+mobile-money settings, switches real money on or off, changes alert settings or
+other protected settings, changes the public address or the barrier switch in
+Developer Playground, adds, changes or removes an administrator, changes anybody's
+roles, adds or approves a kiosk, or types three wrong passwords when asked to
+confirm. The message says what, who, when and from which computer, never a key.
+
+These messages go out even when alerts are switched off, and a recipient who was
+just removed still gets the one about it. They use the same SMS, e-mail or
+webhook settings: if those are what was broken, the message waits in the queue,
+and the change is still in the audit log.

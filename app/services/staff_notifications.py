@@ -2,7 +2,7 @@
 
 A notification is stored first (staff see it in the desktop and portal
 whatever happens to delivery), then one delivery row per alert recipient (the
-recipients set in Settings -> Alerts) is queued and sent by the alert delivery
+recipients set in Settings -> Integrations) is queued and sent by the alert delivery
 loop with the same SMS / email / webhook senders and backoff. A message to an
 applicant (approved / declined) is a delivery to that applicant's phone.
 
@@ -11,6 +11,7 @@ Delivery never blocks the request that caused it.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -36,6 +37,8 @@ NEW_APPLICATION = "SUBSCRIPTION_APPLICATION"
 PLAN_CHANGED = "SUBSCRIPTION_PLAN_CHANGED"
 SUBSCRIPTION_PAID = "SUBSCRIPTION_PAID"
 APPLICANT_MESSAGE = "APPLICANT_MESSAGE"
+OWNER_DIGEST = "OWNER_DIGEST"            # app/services/digest.py; holds the site's money, so staff never see it in their list
+DIGEST_KEEPS_TRYING = timedelta(hours=16)  # an internet connection that is down in the morning must not cost the owner the day
 
 
 def _now() -> datetime:
@@ -52,21 +55,25 @@ def notify(
     ref_id: int | None = None,
     to_staff: bool = True,
     extra_sms: list[tuple[str, str]] | None = None,
+    even_if_off: bool = False,
+    also_to: list[dict[str, str]] | None = None,
 ) -> StaffNotification:
     """Store a notification and queue its deliveries. Caller commits.
 
     ``extra_sms``: (phone, text) pairs, e.g. the applicant's own number.
+    ``even_if_off``: also when alerts are switched off. ``also_to``: recipients
+    besides the saved ones, e.g. those that were just removed.
     """
     note = StaffNotification(kind=kind, title=title[:200], body=body, ref_type=ref_type, ref_id=ref_id)
     db.add(note)
     db.flush()
     targets: list[tuple[str, str, str]] = []
     if to_staff:
-        from app.services.alerts import alert_settings
+        from app.services.alerts import active_recipients, alert_settings
 
         cfg = alert_settings(db)
-        if cfg.get("enabled", True):
-            for recipient in cfg.get("recipients") or []:
+        if even_if_off or cfg.get("enabled", True):
+            for recipient in [*active_recipients(cfg), *(also_to or [])]:
                 channel = str(recipient.get("channel") or "").lower()
                 to = str(recipient.get("to") or "").strip()
                 if channel in {"sms", "email", "webhook"} and to:
@@ -100,7 +107,7 @@ def notification_dict(row: StaffNotification) -> dict[str, Any]:
 
 
 def list_notifications(db: Session, *, unread_only: bool = False, limit: int = 100) -> list[dict[str, Any]]:
-    stmt = select(StaffNotification).order_by(StaffNotification.id.desc()).limit(limit)
+    stmt = select(StaffNotification).where(StaffNotification.kind != OWNER_DIGEST).order_by(StaffNotification.id.desc()).limit(limit)
     if unread_only:
         stmt = stmt.where(StaffNotification.read_at.is_(None))
     return [notification_dict(row) for row in db.scalars(stmt).all()]
@@ -128,7 +135,13 @@ def _send(delivery: NotificationDelivery, note: StaffNotification) -> str:
     if delivery.channel == "sms":
         return alerts.send_sms(delivery.recipient, delivery.text or note.title)
     if delivery.channel == "email":
-        return alerts.send_email(delivery.recipient, f"Zirp: {note.title}", delivery.text or note.body,
+        if note.kind == OWNER_DIGEST:
+            from app.services import digest
+
+            return alerts.send_email(delivery.recipient, note.title, delivery.text, reference=f"notice-{delivery.id}",
+                                     html=digest.as_html(json.loads(note.body)))
+        subject = note.title if note.title.startswith("Zirp") else f"Zirp: {note.title}"
+        return alerts.send_email(delivery.recipient, subject, delivery.text or note.body,
                                  reference=f"notice-{delivery.id}")
     if delivery.channel == "webhook":
         return alerts.send_webhook(delivery.recipient, {
@@ -172,7 +185,8 @@ def deliver_due(db: Session, *, now: datetime | None = None, sender: Callable | 
             delivery = db.get(NotificationDelivery, delivery_id)
             delivery.attempts = int(delivery.attempts or 0) + 1
             delivery.last_error = f"{type(exc).__name__}: {exc}"[:500]
-            if delivery.attempts >= int(settings.alerts_max_attempts or 8):
+            waits = note.kind == OWNER_DIGEST and now - as_utc(note.created_at) < DIGEST_KEEPS_TRYING
+            if delivery.attempts >= int(settings.alerts_max_attempts or 8) and not waits:
                 delivery.status = DEAD
                 counts["dead"] += 1
                 log.error("NOTIFY dead id=%s channel=%s: %s", delivery.id, delivery.channel, delivery.last_error)

@@ -90,7 +90,7 @@ def test_zone_without_lines_keeps_refusing_everything_outside():
 
 
 def test_only_plates_inside_the_calibration_are_offered_for_reading(monkeypatch):
-    monkeypatch.setattr(cc, "for_camera", lambda camera_id, camera=None: _config())
+    monkeypatch.setattr(cc, "for_camera", lambda camera_id, camera=None, **_: _config())
     parked = _box(0.03, 0.80, confidence=0.99)         # most confident, but outside
     arriving = _box(0.5, 0.55, confidence=0.70)
     kept, refused = cc.plates_to_read(1, b"", [parked, arriving])
@@ -99,7 +99,7 @@ def test_only_plates_inside_the_calibration_are_offered_for_reading(monkeypatch)
 
 
 def test_uncalibrated_camera_reads_every_plate(monkeypatch):
-    monkeypatch.setattr(cc, "for_camera", lambda camera_id, camera=None: {**cc.DEFAULTS, "enabled": False})
+    monkeypatch.setattr(cc, "for_camera", lambda camera_id, camera=None, **_: {**cc.DEFAULTS, "enabled": False})
     boxes = [_box(0.03, 0.80), _box(0.5, 0.55)]
     assert cc.plates_to_read(1, b"", boxes)[0] == boxes
 
@@ -116,7 +116,7 @@ def _read(api, camera, boxes, recognize):
     with patch("app.services.media_gateway.gateway.peek_detect", return_value=None), \
          patch("app.services.alpr.locate_plate_boxes", return_value=(boxes, {"available": True})), \
          patch("app.services.alpr.recognize_arrival_bytes", side_effect=recognize), \
-         patch.object(cc, "for_camera", lambda camera_id, camera=None: _config()), \
+         patch.object(cc, "for_camera", lambda camera_id, camera=None, **_: _config()), \
          patch.object(api, "_persist_capture_event", AsyncMock()), \
          patch.object(api, "_crop_from_alpr", return_value=b""):
         return asyncio.run(run())
@@ -247,7 +247,7 @@ def _read_native(api, camera, jpeg, native, recognize, found=()):
     with patch("app.services.media_gateway.gateway.peek_detect", return_value=None), \
          patch("app.services.alpr.locate_plate_boxes", return_value=(list(found), {"available": True})), \
          patch("app.services.alpr.recognize_arrival_bytes", side_effect=recognize), \
-         patch.object(cc, "for_camera", lambda camera_id, camera=None: _config(picture_quality=False)), \
+         patch.object(cc, "for_camera", lambda camera_id, camera=None, **_: _config(picture_quality=False)), \
          patch.object(api, "_persist_capture_event", AsyncMock()), \
          patch.object(api, "_crop_from_alpr", return_value=b""):
         return asyncio.run(run())
@@ -323,7 +323,7 @@ def _searched_roi(native):
 
     with patch("app.services.media_gateway.gateway.peek_detect", return_value=None), \
          patch("app.services.alpr.locate_plate_boxes", side_effect=locate), \
-         patch.object(cc, "for_camera", lambda camera_id, camera=None: _config(picture_quality=False)), \
+         patch.object(cc, "for_camera", lambda camera_id, camera=None, **_: _config(picture_quality=False)), \
          patch.object(api, "_persist_capture_event", AsyncMock()), \
          patch.object(api, "_crop_from_alpr", return_value=b""):
         asyncio.run(run())
@@ -442,7 +442,7 @@ def test_the_final_check_records_where_a_stored_plate_was(monkeypatch):
     from app.services import captures
 
     rows = _emitted(monkeypatch)
-    monkeypatch.setattr(cc, "for_camera", lambda camera_id, camera=None: _config())
+    monkeypatch.setattr(cc, "for_camera", lambda camera_id, camera=None, **_: _config())
     verdict = cc.evaluate_frame(b"", [_box(0.5, 0.55)], _config())[0]
     captures._trace_calibration_check(SimpleNamespace(id=3), {"source": "fastalpr", "snap_type": 2}, verdict)
     stage, fields = rows[-1]

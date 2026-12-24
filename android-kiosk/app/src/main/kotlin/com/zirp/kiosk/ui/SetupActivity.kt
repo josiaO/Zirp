@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.widget.AdapterView
@@ -13,7 +14,9 @@ import android.widget.SeekBar
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
+import com.zirp.kiosk.AutoCloseableScanner
 import com.zirp.kiosk.Hardware
 import com.zirp.kiosk.R
 import com.zirp.kiosk.api.ApiException
@@ -21,7 +24,9 @@ import com.zirp.kiosk.api.HttpKioskApi
 import com.zirp.kiosk.api.KioskPairing
 import com.zirp.kiosk.api.PairingStatus
 import com.zirp.kiosk.api.PinnedTls
+import com.zirp.kiosk.api.SecurePortClosed
 import com.zirp.kiosk.api.ServerAddress
+import com.zirp.kiosk.api.SetupCode
 import com.zirp.kiosk.audio.Prompt
 import com.zirp.kiosk.audio.Sound
 import com.zirp.kiosk.api.SiteOptions
@@ -43,6 +48,9 @@ import com.zirp.kiosk.hal.vendor.essp.EsspCrypto
 import com.zirp.kiosk.hal.vendor.serial.UsbAccess
 import com.zirp.kiosk.hal.vendor.serial.UsbIds
 import com.zirp.kiosk.hal.vendor.serial.UsbPrinterTransport
+import com.zirp.kiosk.help.KioskCamera
+import com.zirp.kiosk.system.KioskLock
+import com.zirp.kiosk.system.KioskLock.homeScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +60,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import javax.net.ssl.SSLException
 
 /**
  * Attendant setup, behind a setup PIN (chosen on first setup; five wrong PINs
@@ -59,14 +68,21 @@ import java.util.Locale
  * which note reader, printer and scanner the kiosk has, what the kiosk is for,
  * its voice, sounds and Help button, and the receipt's own text.
  *
- * Connecting is pairing by approval: type the PC's address and a name, press
- * Connect, and approve the kiosk in the desktop app when the number on both
- * screens matches. The device id and credential arrive by themselves.
+ * Connecting is pairing by approval: scan the setup code on the PC (or type its
+ * address), give a name, press Connect, and approve the kiosk in the desktop app
+ * when the number on both screens matches. The device id and credential arrive by
+ * themselves.
  */
 class SetupActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySetupBinding
     private val store by lazy { container.configStore }
     private var pairingJob: Job? = null
+
+    // Scanning the PC's setup code: the kiosk's camera, its USB or serial scanner, or one that types.
+    private val camera by lazy { KioskCamera(this, this) }
+    private var codeReader: AutoCloseableScanner? = null
+    private var codeJob: Job? = null
+    private var scannedCode: SetupCode? = null
 
     // Spinner positions, in the order of the string arrays.
     private val validators = listOf(ValidatorType.NONE, ValidatorType.SIMULATED, ValidatorType.ESSP)
@@ -84,6 +100,12 @@ class SetupActivity : AppCompatActivity() {
         if (store.hasSetupPin()) askPin() else binding.result.text = "First setup: connect, choose the hardware, choose a setup PIN, then Save."
 
         binding.connect.setOnClickListener { connect() }
+        binding.scanCode.setOnClickListener { if (binding.scanBox.visibility == View.VISIBLE) stopScan() else startScan() }
+        binding.serverUrl.doAfterTextChanged { typed ->
+            // A scanner in keyboard mode types the code into the address: take it once it is whole.
+            val text = typed.toString().trim()
+            if (SetupCode.looksLikeOne(text) && text.endsWith("}")) onScanned(text)
+        }
         binding.cancelPairing.setOnClickListener { stopPairing(getString(R.string.pairing_stopped)) }
         binding.showAdvanced.setOnClickListener {
             binding.advanced.visibility = if (binding.advanced.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -111,8 +133,11 @@ class SetupActivity : AppCompatActivity() {
         binding.exitKiosk.setOnClickListener {
             container.lockTaskSuspended = true
             runCatching { stopLockTask() }
-            Toast.makeText(this, "Lock task off until the app restarts.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Kiosk lock off until the app restarts.", Toast.LENGTH_LONG).show()
+            binding.root.postDelayed({ showLock() }, 500)
         }
+        binding.removeLock.setOnClickListener { askRemoveLock() }
+        binding.homeScreen.setOnClickListener { setHomeScreen(binding.homeScreen.isChecked) }
         onSelect(binding.validatorType) { showFields() }
         onSelect(binding.printerType) { showFields() }
         onSelect(binding.scannerType) { showFields() }
@@ -124,12 +149,25 @@ class SetupActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         showStatus()
+        showLock()
+    }
+
+    override fun onPause() {
+        stopScan()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        camera.release()
+        super.onDestroy()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         // After Save: leave setup once the attendant has answered.
-        if (requestCode == PERMISSIONS_THEN_FINISH) finish() else showStatus()
+        if (requestCode == PERMISSIONS_THEN_FINISH) return finish()
+        showStatus()
+        if (requestCode == PERMISSION_TO_SCAN) binding.root.post { startScan(ask = false) }
     }
 
     /** Hides the form until the right PIN is entered; Cancel leaves setup. */
@@ -170,6 +208,7 @@ class SetupActivity : AppCompatActivity() {
         binding.credential.setText("")
         binding.credential.hint = if (store.hasCredential()) "saved" else "not set"
         binding.serverPin.setText(c.serverPin)
+        renderEncryption()
 
         binding.usage.check(if (c.usage == UsageMode.CHECK_ONLY) binding.usageCheck.id else binding.usageCash.id)
         binding.payElsewhere.setText(c.payElsewhereText)
@@ -293,25 +332,133 @@ class SetupActivity : AppCompatActivity() {
         binding.allowPermissions.visibility = if ((camera || !hasCamera) && mic) View.GONE else View.VISIBLE
     }
 
+    // --- kiosk lock -----------------------------------------------------------------
+
+    private fun showLock() {
+        val state = KioskLock.state(this)
+        val owner = KioskLock.isOwner(this)
+        binding.lockCard.visibility = if (state == KioskLock.State.LOCKED) View.GONE else View.VISIBLE
+        binding.exitKiosk.visibility = if (state == KioskLock.State.LOCKED) View.VISIBLE else View.GONE
+        binding.removeLock.visibility = if (owner) View.VISIBLE else View.GONE
+        binding.homeScreen.visibility = if (owner) View.GONE else View.VISIBLE
+        binding.homeScreen.isChecked = homeScreen
+        if (owner) {
+            binding.lockTitle.text = "The kiosk lock is off for now"
+            binding.lockText.text = "It comes back when the app or the kiosk restarts."
+        } else {
+            binding.lockTitle.text = "This kiosk is not locked"
+            binding.lockText.text = "It works, but a driver can leave this app and use the tablet. Never leave it alone in public like this.\n" +
+                "To lock it: on the Zirp PC, Start menu → Zirp → Lock a payment kiosk (once per kiosk, with a USB cable). " +
+                "Until then, switch on the line below and choose Zirp Kiosk as Home app, Always."
+        }
+    }
+
+    private fun setHomeScreen(on: Boolean) {
+        homeScreen = on
+        if (on) runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }.onFailure {
+            Toast.makeText(this, "Press the Home button and choose Zirp Kiosk, Always.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun askRemoveLock() {
+        AlertDialog.Builder(this)
+            .setTitle("Remove the kiosk lock for good?")
+            .setMessage("Do this before uninstalling the app or giving the kiosk another job. Drivers can then leave the app. " +
+                "To lock it again you need the Zirp PC and a USB cable.")
+            .setPositiveButton("Remove the lock") { _, _ ->
+                runCatching { stopLockTask() }
+                val done = runCatching { KioskLock.removeOwner(this) }.isSuccess
+                Toast.makeText(this, if (done) "The kiosk lock is removed." else "Android refused. A factory reset removes it.", Toast.LENGTH_LONG).show()
+                binding.root.postDelayed({ showLock() }, 500)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     // --- pairing ------------------------------------------------------------------
 
+    /** Reads the setup code with everything this kiosk has: camera, USB or serial scanner, keyboard scanner. */
+    private fun startScan(ask: Boolean = true) {
+        if (ask && camera.present && !camera.allowed) {
+            return requestPermissions(arrayOf(Manifest.permission.CAMERA), PERMISSION_TO_SCAN)
+        }
+        stopScan()
+        val c = read()
+        val withCamera = camera.present && camera.allowed
+        if (c.scanner == ScannerType.USB || c.scanner == ScannerType.SERIAL) {
+            container.reload()     // the running kiosk holds the scanner: let go (it starts again afterwards)
+            codeReader = runCatching { Hardware.openScanner(this, c) }.getOrNull()
+            codeReader?.let { reader -> codeJob = lifecycleScope.launch { reader.scans.collect(::onScanned) } }
+        }
+        binding.scanBox.visibility = View.VISIBLE
+        binding.scanPreview.visibility = if (withCamera) View.VISIBLE else View.GONE
+        binding.scanCode.setText(R.string.scan_code_stop)
+        binding.scanHint.text = "On the Zirp PC: Users → Kiosk devices → Show setup code. " + when {
+            withCamera -> "Hold the code in front of this kiosk's camera or its ticket scanner."
+            codeReader != null -> "Hold the code (or a phone photo of it) in front of the ticket scanner."
+            else -> "Scan it with a scanner that types, or type the address below. For this kiosk's own USB scanner, press " +
+                "\"${getString(R.string.use_kiosk_hardware)}\" first."
+        }
+        binding.serverUrl.requestFocus()
+        if (withCamera) camera.startScanner(binding.scanPreview, c.cameraFacing, ::onScanned)
+    }
+
+    private fun stopScan() {
+        camera.stop()
+        codeJob?.cancel()
+        codeJob = null
+        codeReader?.close()
+        codeReader = null
+        binding.scanBox.visibility = View.GONE
+        binding.scanCode.setText(R.string.scan_code)
+    }
+
+    private fun onScanned(text: String) {
+        val code = try {
+            SetupCode.parse(text)
+        } catch (e: SetupCode.Refused) {
+            if (SetupCode.looksLikeOne(binding.serverUrl.text.toString())) binding.serverUrl.setText("")
+            binding.pairingStatus.text = e.message
+            return
+        }
+        stopScan()
+        scannedCode = code
+        binding.serverUrl.setText(code.servers.first())
+        binding.serverPin.setText(code.pin)
+        container.audio.sounds.play(Sound.SUCCESS, force = true)
+        if (binding.kioskName.text.isNullOrBlank()) {
+            binding.pairingStatus.text = "Code read. Give this kiosk a name and press Connect."
+            binding.kioskName.requestFocus()
+        } else {
+            connect()
+        }
+    }
+
     /** Asks the Zirp PC to enrol this kiosk and waits for someone to approve it there. */
     private fun connect() {
+        stopScan()
         val typed = binding.serverUrl.text.toString()
-        val pairing = runCatching { KioskPairing(typed) }.getOrElse {
+        val address = runCatching { ServerAddress.normalize(typed) }.getOrElse {
             binding.pairingStatus.text = it.message ?: "Type the Zirp PC's address, for example 192.168.1.10"
             return
         }
-        binding.serverUrl.setText(pairing.baseUrl)
+        val pin = binding.serverPin.text.toString().trim()
+        // An address from the code: the PC's other addresses are tried too.
+        val addresses = (listOf(address) + (scannedCode?.servers?.takeIf { address in it } ?: emptyList())).distinct()
+        runCatching { addresses.forEach { KioskPairing(it, pin) } }.onFailure {
+            binding.pairingStatus.text = "The certificate pin under Advanced is not valid. Scan the code on the Zirp PC again."
+            return
+        }
+        binding.serverUrl.setText(address)
         val name = binding.kioskName.text.toString().trim().ifEmpty { "Cash kiosk" }
         pairingJob?.cancel()
         setPairing(waiting = true)
-        binding.pairingStatus.text = "Contacting ${pairing.baseUrl}…"
+        binding.pairingStatus.text = "Contacting $address…"
         pairingJob = lifecycleScope.launch {
             try {
-                val start = pairing.start(name, appVersion())
+                val (pairing, start) = KioskPairing.startAny(addresses, pin, name, appVersion())
                 binding.pairingCode.text = start.code
                 binding.pairingCode.visibility = View.VISIBLE
                 binding.pairingStatus.text = "Reached the Zirp PC. Now, on that PC: Users → Kiosk devices → select \"$name\" → Approve. " +
@@ -343,7 +490,13 @@ class SetupActivity : AppCompatActivity() {
                     else "The Zirp PC refused: ${e.message}",
                 )
             } catch (e: Exception) {
-                stopPairing(unreachable(pairing.baseUrl, e))
+                stopPairing(
+                    if (e is SecurePortClosed) "The Zirp PC answers, but not on its secure kiosk port ${e.port}. On the Site Server: Users → Kiosk devices → " +
+                        "Allow another network… → Open the secure kiosk port. Then press Connect again."
+                    else if (e is SSLException) "The PC at $address is not the one this code came from, or its certificate was renewed. " +
+                        "Nothing was sent to it. Show the setup code on the Zirp PC again and scan it. (${e.message})"
+                    else unreachable(addresses.joinToString(" or "), e),
+                )
             }
         }
     }
@@ -353,9 +506,10 @@ class SetupActivity : AppCompatActivity() {
         val url = pairing.serverUrlFor(status)
         binding.serverUrl.setText(url)
         binding.deviceId.setText(status.deviceId)
-        binding.serverPin.setText(status.tls?.pin ?: "")
+        binding.serverPin.setText(pairing.pinFor(status))
         binding.kioskName.setText(status.name.ifBlank { name })
         store.save(read(), status.credential)
+        renderEncryption()
         binding.credential.setText("")
         binding.credential.hint = "saved"
         setPairing(waiting = false)
@@ -363,6 +517,11 @@ class SetupActivity : AppCompatActivity() {
         container.audio.sounds.play(Sound.SUCCESS, force = true)
         binding.pairingStatus.text = "Connected as \"${status.name.ifBlank { name }}\" (${status.deviceId}).\n" +
             (if (store.hasSetupPin()) "" else "Choose a setup PIN below, ") + "check the hardware, then press Save."
+    }
+
+    /** The saved connection, not what is being typed: that is what the kiosk uses now. */
+    private fun renderEncryption() {
+        binding.plainCard.visibility = if (store.load().isUnencrypted) View.VISIBLE else View.GONE
     }
 
     private fun stopPairing(message: String) {
@@ -383,7 +542,7 @@ class SetupActivity : AppCompatActivity() {
     private fun unreachable(url: String, e: Exception): String =
         "Cannot reach the Zirp PC at $url (${e.message ?: e.javaClass.simpleName}).\n" +
             "Check: this kiosk and the PC are on the same network; the address is the PC's (see Users → Kiosk devices on the PC); " +
-            "the Zirp Site Service is running; the PC's firewall allows port ${ServerAddress.DEFAULT_PORT} from this kiosk."
+            "the Zirp Site Service is running; the PC's firewall allows port ${Regex(":(\\d+)$").find(url)?.groupValues?.get(1) ?: ServerAddress.DEFAULT_PORT} from this kiosk."
 
     // --- checks and save ------------------------------------------------------------
 
@@ -542,5 +701,6 @@ class SetupActivity : AppCompatActivity() {
     private companion object {
         const val PERMISSIONS = 7
         const val PERMISSIONS_THEN_FINISH = 8
+        const val PERMISSION_TO_SCAN = 9
     }
 }

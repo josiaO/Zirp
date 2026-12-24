@@ -111,6 +111,16 @@ def _refresh(force: bool = False) -> None:
         _cache.update(at=now, stored=stored, plate_validation=validation)
 
 
+def due() -> bool:
+    """Will the values in memory run out soon? Then a worker thread should read them again."""
+    return not _cache["at"] or time.monotonic() - float(_cache["at"]) >= _REFRESH_SECONDS / 2
+
+
+def refresh_if_due() -> None:
+    if due():
+        _refresh(force=True)
+
+
 def invalidate() -> None:
     _cache["at"] = 0.0
 

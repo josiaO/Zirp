@@ -23,6 +23,7 @@ from app.api_main import app, ensure_roles
 from app.db import Base, get_db
 from app.models import Role, User, UserRole
 from app.security import hash_password
+from tests.step_up_help import confirmed  # noqa: E402
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 M4A = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64
@@ -64,7 +65,7 @@ class KioskHelpTests(unittest.TestCase):
                 db.add(UserRole(user_id=user.id, role_id=role.id))
             db.commit()
         self.client = TestClient(app)
-        self.admin = self.login("boss")
+        self.admin = confirmed(self.client, self.login("boss"))
         self.desk = self.login("desk")
         self.kiosk = self.pair_kiosk("Exit kiosk")
 

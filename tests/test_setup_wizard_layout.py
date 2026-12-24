@@ -15,9 +15,17 @@ PAGES = ("welcome", "role", "connection", "requirements", "network", "site_page"
 
 @pytest.fixture(scope="module")
 def qapp():
+    from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
+    # Another desktop test may have left its font and theme on the shared application; the wizard has neither.
+    look = app.styleSheet(), app.font()
+    app.setStyleSheet("")
+    app.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont))
+    yield app
+    app.setStyleSheet(look[0])
+    app.setFont(look[1])
 
 
 def _squeezed(page):

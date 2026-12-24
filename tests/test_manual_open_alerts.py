@@ -302,12 +302,12 @@ def test_sms_adapter_reads_africastalking_status():
 
     with patch.object(settings, "alerts_africastalking_username", "sandbox"), \
             patch.object(settings, "alerts_africastalking_api_key", "k" * 20), \
-            patch("httpx.post", return_value=Response(101)) as post:
+            patch("app.services.outbound.post", return_value=Response(101)) as post:
         assert alerts.send_sms("+255712345678", "hi") == "m1"
         assert post.call_args.kwargs["headers"]["apiKey"] == "k" * 20
     with patch.object(settings, "alerts_africastalking_username", "sandbox"), \
             patch.object(settings, "alerts_africastalking_api_key", "k" * 20), \
-            patch("httpx.post", return_value=Response(403)):
+            patch("app.services.outbound.post", return_value=Response(403)):
         with pytest.raises(alerts.AlertSendError):
             alerts.send_sms("+255712345678", "hi")
 

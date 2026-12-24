@@ -11,6 +11,11 @@ from PySide6.QtWidgets import (
 from .cyber import apply_depth
 
 
+VISITOR_KINDS = {"CASUAL": "Pay per visit", "SUBSCRIBER": "Subscribers", "REGISTERED": "Registered",
+                 "VIP": "VIP", "VVIP": "VVIP", "SEASON": "Season", "VISITOR": "Visitor pass",
+                 "GROUP": "Linked cars"}
+
+
 def configure_table(table: QTableWidget):
     table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
     table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)

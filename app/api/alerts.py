@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import AlertDelivery, ManualOpenEvent, User
 from app.security import require
+from app.services import step_up
+from app.services.step_up import require_confirmed
 
 from .module_routes import ModuleRoute
 
@@ -108,11 +110,13 @@ def register() -> APIRouter:
     def put_alert_settings(
         payload: dict = Body(default_factory=dict),
         db: Session = Depends(get_db),
-        user: User = Depends(require("settings.manage")),
+        user: User = Depends(require_confirmed("settings.manage")),
     ):
-        from app.services.alerts import provider_status, save_alert_settings
+        from app.services.alerts import active_recipients, alert_settings, provider_status, save_alert_settings
         from app.services.audit import write_audit
+        from app.services.owner_alerts import recipients, tell
 
+        old = alert_settings(db)
         try:
             saved = save_alert_settings(db, payload or {})
         except (ValueError, KeyError, TypeError) as exc:
@@ -120,14 +124,23 @@ def register() -> APIRouter:
         write_audit(db, user, "settings.alerts", "site_setting", "alerts",
                     f"{len(saved.get('recipients') or [])} recipients, enabled={saved.get('enabled')}")
         db.commit()
+        def addresses(rows):
+            return {(row["channel"], row["to"]) for row in rows}
+
+        changed = ["recipients"] if addresses(active_recipients(old)) != addresses(recipients(db)) else []
+        changed += [name for name in ("enabled", "notify_zero_fee", "notify_failed_commands") if old.get(name) != saved.get(name)]
+        if changed:
+            # Those who were removed or switched off hear about it too.
+            tell(db, user, "alert settings changed", changed, also_to=active_recipients(old))
         return {**saved, "providers": provider_status()}
 
     @router.post("/settings/alerts/test")
-    async def test_alert(payload: dict = Body(default_factory=dict), _: User = Depends(require("settings.manage"))):
+    async def test_alert(payload: dict = Body(default_factory=dict), user: User = Depends(require_confirmed("settings.manage"))):
         import asyncio
 
         from app.services.alerts import send_test
 
+        step_up.limit(user, "test", step_up.TESTS_A_MINUTE)
         try:
             return await asyncio.to_thread(send_test, str(payload.get("channel") or ""), str(payload.get("to") or ""))
         except ValueError as exc:

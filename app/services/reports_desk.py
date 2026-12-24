@@ -4,24 +4,35 @@ from __future__ import annotations
 
 import csv
 import io
-from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import (
     AuditLog,
+    Gate,
     GateCommandRecord,
+    KioskDevice,
     ParkingSession,
     PaymentTransaction,
     RegisteredVehicle,
     User,
-    VehicleCapture,
 )
+from app.services import figures, manager_view
 from app.services.kiosk_lookup import format_stay
-from app.services.simulation import OPEN_STATUSES
-from app.services.site_policy import as_site_local, as_site_utc, site_policy
+from app.services.site_policy import as_site_local, as_site_utc, format_money, format_when, site_policy
+from app.services.site_reports import Report, Section, safe_cell
+
+# Staff who work with the cars themselves see plates in the reports.
+PLATE_READERS = ("dashboard.view", "fees.view", "payments.view")
+REPORT_READERS = (*PLATE_READERS, "reports.view")
+METHODS = (figures.CASH, figures.MOBILE, figures.CARD, figures.BANK, figures.OTHER)
+
+# Payments listed on a screen, and in a file.
+SCREEN_PAYMENTS = 500
+FILE_PAYMENTS = 200_000
+HIDDEN = "Hidden"
 
 
 def _aware(dt: datetime, policy: dict | None = None) -> datetime:
@@ -48,61 +59,87 @@ def parse_range(start: datetime | None, end: datetime | None, policy: dict | Non
     return start_at, end_at
 
 
-def _money(amount: float, currency: str) -> str:
-    return f"{currency} {amount:,.0f}"
+class UnknownChoice(ValueError):
+    """A site, gate, person or method that does not exist."""
 
 
-def report_summary(db: Session, start: datetime | None = None, end: datetime | None = None) -> dict:
+def _people(db: Session) -> list[dict]:
+    """Everyone who can have taken money, as the filter names them. A kiosk's own account is not a person."""
+    kiosks = db.execute(select(KioskDevice.id, KioskDevice.name, KioskDevice.device_id, KioskDevice.user_id)).all()
+    machines = {user for _id, _name, _device, user in kiosks}
+    people = db.execute(select(User.id, User.username).order_by(User.username)).all()
+    return [*({"key": f"person:{number}", "name": name} for number, name in people if number not in machines),
+            *({"key": f"kiosk:{number}", "name": name or device} for number, name, device, _user in kiosks),
+            {"key": "nobody", "name": figures.NO_OPERATOR}]
+
+
+def options(db: Session, *, site_reports: bool) -> dict:
+    """What the report page can choose from. ``today`` is the site's day, not the visitor's."""
+    policy, gates = site_policy(db), manager_view.gate_names(db)
+    places = manager_view.sites(db)
+    of_site = dict(db.execute(select(Gate.id, Gate.site_id)).all())
+    return {
+        "today": as_site_local(datetime.now(timezone.utc), policy).date().isoformat(),
+        "sites": [{"id": row.id, "name": manager_view.site_name(row, policy)} for row in places],
+        "gates": [{"id": number, "name": name, "site": of_site.get(number)} for number, name in sorted(gates.items(), key=lambda item: item[1])],
+        "people": _people(db), "methods": list(METHODS), "site_reports": site_reports,
+    }
+
+
+def _chosen(db: Session, site: int | None, gate: int | None, taker: str | None, method: str | None) -> tuple[int | None, str]:
+    """The site to keep to, and the filters in words."""
+    places, words = manager_view.sites(db), []
+    try:
+        only = manager_view.only(places, site)
+    except LookupError as exc:
+        raise UnknownChoice("There is no such site.") from exc
+    if only is not None:
+        words.append(f"Site: {next(row.name for row in places if row.id == only)}")
+    if gate is not None:
+        name = manager_view.gate_names(db).get(gate)
+        if name is None:
+            raise UnknownChoice("There is no such gate.")
+        words.append(f"Gate: {name}")
+    if taker:
+        name = next((row["name"] for row in _people(db) if row["key"] == taker), None)
+        if name is None:
+            raise UnknownChoice("There is no such person or kiosk.")
+        words.append(f"Taken by: {name}")
+    if method:
+        if method not in METHODS:
+            raise UnknownChoice("There is no such payment method.")
+        words.append(f"Method: {method}")
+    return only, " · ".join(words)
+
+
+def report_summary(db: Session, start: datetime | None = None, end: datetime | None = None, *,
+                   payments_limit: int = SCREEN_PAYMENTS, plates: bool = True, site: int | None = None, gate: int | None = None,
+                   taker: str | None = None, method: str | None = None) -> dict:
+    """Every total is counted by app/services/figures, as on the Dashboard.
+
+    The list of payments is the newest ``payments_limit`` of them; the totals
+    are of all. Without ``plates`` no plate leaves here, and neither does what
+    people typed about a manual action, which may name one.
+
+    ``site`` and ``gate`` narrow cars and money: a payment belongs to the gate
+    its car came in by. ``taker`` and ``method`` narrow the money only.
+    """
     policy = site_policy(db)
     start_at, end_at = parse_range(start, end, policy)
-    currency = "TZS"
-    sample = db.scalar(select(ParkingSession.currency).where(ParkingSession.currency != "").limit(1))
-    if sample:
-        currency = sample
+    currency = str(policy.get("currency") or "TZS")
 
-    entries = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.entry_time >= start_at,
-            ParkingSession.entry_time < end_at,
-        )
-    ) or 0
-    exits = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.exit_time >= start_at,
-            ParkingSession.exit_time < end_at,
-        )
-    ) or 0
-    still_inside = db.scalar(
-        select(func.count(ParkingSession.id)).where(ParkingSession.status.in_(tuple(OPEN_STATUSES)))
-    ) or 0
-    unpaid = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.status.in_(tuple(OPEN_STATUSES)),
-            ParkingSession.parker_kind == "CASUAL",
-            ParkingSession.amount_due > ParkingSession.amount_paid,
-        )
-    ) or 0
+    site, chosen = _chosen(db, site, gate, taker, method)
+    more = figures.chosen(db, gate=gate, taker=taker, method=method)
 
-    paid_rows = db.execute(
-        select(PaymentTransaction.method, func.count(PaymentTransaction.id), func.coalesce(func.sum(PaymentTransaction.amount), 0))
-        .where(
-            PaymentTransaction.status == "SUCCEEDED",
-            PaymentTransaction.confirmed_at >= start_at,
-            PaymentTransaction.confirmed_at < end_at,
-        )
-        .group_by(PaymentTransaction.method)
-    ).all()
-    by_method = []
-    collected = 0.0
-    for method, count, amount in paid_rows:
-        value = float(amount or 0)
-        collected += value
-        by_method.append({
-            "method": method or "UNKNOWN",
-            "count": int(count or 0),
-            "amount": value,
-            "label": _money(value, currency),
-        })
+    entries = figures.entries(db, start_at, end_at, site, gate=gate)
+    left = figures.exits(db, start_at, end_at, site, gate=gate)
+    inside = figures.inside_now(db, site, gate=gate)
+    takings = figures.takings(db, start_at, end_at, site, more=more)
+    collected = float(takings.total.amount)
+    by_method = [{"method": name, "count": part.count, "amount": float(part.amount), "label": format_money(part.amount, policy)}
+                 for name, part in takings.by_method().items()]
+    subscriptions = takings.by_kind()[figures.SUBSCRIPTIONS]
+    reversed_ = figures.reversed_payments(db, start_at, end_at, site, more=more)
 
     payments = [
         {
@@ -115,64 +152,22 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
         }
         for row in db.scalars(
             select(PaymentTransaction)
-            .where(
-                PaymentTransaction.confirmed_at >= start_at,
-                PaymentTransaction.confirmed_at < end_at,
-            )
+            .where(*figures.counted_payments(start_at, end_at, site), *more)
             .order_by(PaymentTransaction.id.desc())
-            .limit(500)
+            .limit(payments_limit)
         ).all()
     ]
+    average_stay = left.average_stay
 
-    stays = []
-    for row in db.scalars(
-        select(ParkingSession).where(
-            ParkingSession.exit_time >= start_at,
-            ParkingSession.exit_time < end_at,
-            ParkingSession.entry_time.is_not(None),
-        )
-    ).all():
-        start = row.entry_time
-        finish = row.exit_time
-        if start is None or finish is None:
-            continue
-        if start.tzinfo is None:
-            start = start.replace(tzinfo=timezone.utc)
-        if finish.tzinfo is None:
-            finish = finish.replace(tzinfo=timezone.utc)
-        stays.append(max(0, int((finish - start).total_seconds())))
-    average_stay = int(sum(stays) / len(stays)) if stays else 0
-    free_exits = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.exit_time >= start_at,
-            ParkingSession.exit_time < end_at,
-            ParkingSession.amount_due <= 0,
-            ParkingSession.parker_kind == "CASUAL",
-        )
-    ) or 0
-
-    users = {row.id: row.username for row in db.scalars(select(User)).all()}
-    operator_totals: dict[str, dict] = defaultdict(lambda: {"count": 0, "amount": 0.0})
-    day_totals: dict[str, dict] = defaultdict(lambda: {"count": 0, "amount": 0.0})
-    for row in db.scalars(
-        select(PaymentTransaction).where(
-            PaymentTransaction.status == "SUCCEEDED",
-            PaymentTransaction.confirmed_at >= start_at,
-            PaymentTransaction.confirmed_at < end_at,
-        )
-    ).all():
-        name = users.get(row.operator_id) or "No operator (phone or system)"
-        operator_totals[name]["count"] += 1
-        operator_totals[name]["amount"] += float(row.amount or 0)
-        if row.confirmed_at:
-            stamp = as_site_local(row.confirmed_at, policy).date().isoformat()
-            day_totals[stamp]["count"] += 1
-            day_totals[stamp]["amount"] += float(row.amount or 0)
+    day_totals: dict[str, figures.Sum] = {}
+    for slot, part in takings.by(lambda row: row.slot).items():
+        day = as_site_local(figures.slot_time(slot), policy).date().isoformat()
+        day_totals.setdefault(day, figures.Sum()).add(part.count, part.amount)
 
     outstanding_rows = []
     for row in db.scalars(
         select(ParkingSession)
-        .where(ParkingSession.status.in_(tuple(OPEN_STATUSES)))
+        .where(*figures.inside(site, gate))
         .order_by(ParkingSession.entry_time)
     ).all():
         due = float(row.amount_due or 0)
@@ -195,27 +190,42 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
             "note": "Fee still open" if remaining > 0 else "Inside — fee not closed yet",
         })
 
-    accuracy = _accuracy(db, start_at, end_at)
+    accuracy = _accuracy(db, start_at, end_at, site, gate)
     exceptions = _exceptions(db, start_at, end_at)
+    unfiltered = "The filters do not apply to this list." if chosen else None
+    cars_only = "Taken by and method apply to the money only." if taker or method else None
+    counted = None if len(payments) == takings.total.count else (
+        f"Only the newest {len(payments):,} of {takings.total.count:,} payments are listed. The totals are of all of them.")
     seasons = _seasons(db)
+    if not plates:
+        for row in (*outstanding_rows, *seasons):
+            row["plate"] = HIDDEN
+        for row in exceptions:
+            row["detail"] = HIDDEN
 
     sections = [
         {
             "title": "Visits",
             "rows": [
-                {"label": "Cars entered", "value": str(int(entries))},
-                {"label": "Cars exited", "value": str(int(exits))},
-                {"label": "Still inside now", "value": str(int(still_inside))},
-                {"label": "Casual visits still unpaid", "value": str(int(unpaid))},
-                {"label": "Average stay of cars that left", "value": format_stay(average_stay) if stays else "—"},
-                {"label": "Casual exits with no fee", "value": str(int(free_exits))},
+                {"label": "Cars entered", "value": str(entries)},
+                {"label": "Cars exited", "value": str(left.count)},
+                {"label": "Still inside now", "value": str(inside.count)},
+                {"label": "Casual visits still unpaid", "value": str(inside.unpaid)},
+                {"label": "Average stay of cars that left", "value": format_stay(average_stay) if average_stay is not None else "—"},
+                {"label": "Casual exits with no fee", "value": str(left.free)},
+                {"label": "Casual exits not fully paid", "value": f"{left.unpaid} · {format_money(left.unpaid_amount, policy)}"},
+                {"label": "Closed by a supervisor", "value": str(left.by_supervisor)},
             ],
         },
         {
             "title": "Money collected",
-            "rows": [{"label": "Total", "value": _money(collected, currency)}] + [
-                {"label": item["method"].replace("_", " ").title(), "value": f"{item['count']} payments · {item['label']}"}
+            "rows": [{"label": "Total", "value": format_money(collected, policy)}] + [
+                {"label": item["method"], "value": f"{item['count']} payments · {item['label']}"}
                 for item in by_method
+            ] + [
+                {"label": label, "value": f"{part.count} payments · {format_money(part.amount, policy)}"}
+                for label, part in (("Subscriptions, part of the total", subscriptions),
+                                    ("Taken back by the provider, not subtracted", reversed_)) if part.count
             ],
         },
         {
@@ -224,7 +234,7 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
         },
     ]
     reports = [
-        _sheet("overview", "Overview", [], [], sections),
+        _sheet("overview", "Overview", [], [], sections, note=cars_only),
         _sheet("payments", "Payments", [
             {"key": "when", "label": "When"},
             {"key": "session_id", "label": "Session"},
@@ -232,7 +242,7 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
             {"key": "amount", "label": "Amount"},
             {"key": "currency", "label": "Currency"},
             {"key": "status", "label": "Status"},
-        ], payments),
+        ], payments, note=counted),
         _sheet("outstanding", "Cars still inside or owing", [
             {"key": "plate", "label": "Plate"},
             {"key": "kind", "label": "Kind"},
@@ -242,32 +252,32 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
             {"key": "paid", "label": "Paid"},
             {"key": "remaining", "label": "Still to pay"},
             {"key": "note", "label": "Note"},
-        ], outstanding_rows),
+        ], outstanding_rows, note=cars_only),
         _sheet("daily", "Takings by day", [
             {"key": "day", "label": "Day"},
             {"key": "count", "label": "Payments"},
             {"key": "amount", "label": "Amount"},
         ], [
-            {"day": day, "count": bucket["count"], "amount": round(bucket["amount"], 2)}
-            for day, bucket in sorted(day_totals.items())
+            {"day": day, "count": part.count, "amount": float(part.amount)}
+            for day, part in sorted(day_totals.items())
         ]),
         _sheet("operators", "Cash by operator", [
             {"key": "operator", "label": "Operator"},
             {"key": "count", "label": "Payments"},
             {"key": "amount", "label": "Amount"},
         ], [
-            {"operator": name, "count": bucket["count"], "amount": round(bucket["amount"], 2)}
-            for name, bucket in sorted(operator_totals.items())
+            {"operator": name, "count": part.count, "amount": float(part.amount)}
+            for name, part in takings.by_taker().items()
         ]),
         _sheet("accuracy", "Plate reading accuracy", [
             {"key": "label", "label": "Measure"},
             {"key": "value", "label": "Value"},
-        ], [{"label": row["label"], "value": row["value"]} for row in accuracy["summary_rows"]]),
+        ], [{"label": row["label"], "value": row["value"]} for row in accuracy["summary_rows"]], note=cars_only),
         _sheet("exceptions", "Manual actions and plate corrections", [
             {"key": "when", "label": "When"},
             {"key": "action", "label": "Action"},
             {"key": "detail", "label": "Detail"},
-        ], exceptions),
+        ], exceptions, note=unfiltered),
         _sheet("seasons", "Season and registered plates", [
             {"key": "plate", "label": "Plate"},
             {"key": "owner", "label": "Owner"},
@@ -275,68 +285,49 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
             {"key": "valid_from", "label": "Starts"},
             {"key": "valid_until", "label": "Ends"},
             {"key": "state", "label": "State"},
-        ], seasons),
+        ], seasons, note=unfiltered),
     ]
+    for sheet in reports:
+        sheet["filters"] = chosen
     return {
         "ok": True,
         "currency": currency,
+        "filters": chosen,
+        "period": f"{format_when(start_at, policy)} to {format_when(end_at, policy)}",
         "start": start_at.isoformat(),
         "end": end_at.isoformat(),
-        "entries": int(entries),
-        "exits": int(exits),
-        "still_inside": int(still_inside),
-        "unpaid_casual": int(unpaid),
-        "average_stay_seconds": average_stay,
+        "entries": entries,
+        "exits": left.count,
+        "still_inside": inside.count,
+        "unpaid_casual": inside.unpaid,
+        "average_stay_seconds": average_stay or 0,
         "collected": collected,
-        "collected_label": _money(collected, currency),
+        "collected_label": format_money(collected, policy),
         "by_method": by_method,
         "payments": payments,
+        "payments_total": takings.total.count,
         "sections": sections,
         "reports": reports,
         "accuracy": accuracy["rates"],
     }
 
 
-def _sheet(report_id: str, title: str, columns: list[dict], rows: list[dict], sections: list | None = None) -> dict:
+def _sheet(report_id: str, title: str, columns: list[dict], rows: list[dict], sections: list | None = None,
+           note: str | None = None) -> dict:
     return {
         "id": report_id,
         "title": title,
         "columns": columns,
         "rows": rows,
         "sections": sections or [],
+        "note": note or "",
     }
 
 
-def _accuracy(db: Session, start_at: datetime, end_at: datetime) -> dict:
-    reads = 0
-    both = 0
-    agreed = 0
-    disagreed = 0
-    corrected = 0
-    held = 0
-    for row in db.scalars(
-        select(VehicleCapture).where(
-            VehicleCapture.created_at >= start_at,
-            VehicleCapture.created_at < end_at,
-        )
-    ).all():
-        reads += 1
-        box = row.bbox if isinstance(row.bbox, dict) else {}
-        fusion = box.get("fusion") if isinstance(box.get("fusion"), dict) else {}
-        native = str(fusion.get("native_plate") or box.get("native_plate") or "").strip().upper()
-        local = str(fusion.get("local_plate") or box.get("local_plate") or "").strip().upper()
-        if box.get("operator_plate"):
-            corrected += 1
-        if box.get("needs_review") or box.get("pending_confirmation"):
-            held += 1
-        if native and local:
-            both += 1
-            if native == local:
-                agreed += 1
-            else:
-                disagreed += 1
-        elif fusion.get("disagreed"):
-            disagreed += 1
+def _accuracy(db: Session, start_at: datetime, end_at: datetime, site: int | None = None, gate: int | None = None) -> dict:
+    found = figures.accuracy(db, start_at, end_at, site, gate=gate)
+    reads, both, agreed, disagreed, corrected, held = (
+        found.reads, found.paired, found.agreed, found.disagreed, found.corrected, found.held)
     agreement = f"{round(100 * agreed / both)}% of {both}" if both else "No paired reads in this period"
     correction = f"{corrected} of {reads}" if reads else "No reads in this period"
     rows = [
@@ -441,13 +432,31 @@ def table_csv(report: dict) -> str:
         writer.writerow(["section", "label", "value"])
         for section in report["sections"]:
             for row in section.get("rows") or []:
-                writer.writerow([section.get("title") or "", row.get("label") or "", row.get("value") or ""])
+                writer.writerow([section.get("title") or "", safe_cell(row.get("label") or ""), row.get("value") or ""])
+        writer.writerows([line] for line in (report.get("filters"), report.get("note")) if line)
         return buffer.getvalue()
     columns = report.get("columns") or []
     writer.writerow([column["label"] for column in columns])
     for row in report.get("rows") or []:
-        writer.writerow([row.get(column["key"], "") for column in columns])
+        writer.writerow([safe_cell(row.get(column["key"], "")) for column in columns])
+    writer.writerows([line] for line in (report.get("filters"), report.get("note")) if line)
     return buffer.getvalue()
+
+
+def as_report(db: Session, summary: dict, sheet: dict) -> Report:
+    """One of these lists in the form the PDF is made from."""
+    from decimal import Decimal
+
+    policy = site_policy(db)
+    cell = lambda value: Decimal(str(value)).quantize(Decimal("0.01")) if isinstance(value, float) else value  # noqa: E731
+    parts = [Section(part["title"], ["", ""], [[row["label"], row["value"]] for row in part["rows"]]) for part in sheet["sections"]]
+    if sheet["columns"]:
+        parts.append(Section(sheet["title"], [column["label"] for column in sheet["columns"]],
+                             [[cell(row.get(column["key"])) for column in sheet["columns"]] for row in sheet["rows"]]))
+    parts[-1].note = sheet["note"]
+    place = summary["period"] + (f" · {summary['filters']}" if summary["filters"] else "")
+    return Report(sheet["id"], sheet["title"], str(policy.get("name") or "Parking"), place, sheet["id"],
+                  format_when(datetime.now(timezone.utc), policy, zone=True), summary["currency"], parts)
 
 
 def report_csv(summary: dict) -> str:

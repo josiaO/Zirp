@@ -14,7 +14,9 @@ import javax.net.ssl.X509TrustManager
  * server key whose SHA-256 pin was enrolled ("sha256/<base64 of the
  * SubjectPublicKeyInfo hash>", the same form OkHttp's CertificatePinner uses),
  * and nothing else. The host name is not checked: the pin already names the
- * one server, and LAN servers are reached by IP.
+ * one server, and LAN servers are reached by IP. Nor are the certificate's dates:
+ * a board without a clock battery or internet may wake up in 1970 after a power
+ * cut, and must still reach its server.
  */
 object PinnedTls {
     private const val PREFIX = "sha256/"
@@ -37,7 +39,6 @@ object PinnedTls {
             val leaf = chain?.firstOrNull() ?: throw CertificateException("server sent no certificate")
             val actual = pinOf(leaf)
             if (actual != expected) throw CertificateException("server certificate pin $actual does not match the enrolled pin")
-            leaf.checkValidity()
         }
 
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) =

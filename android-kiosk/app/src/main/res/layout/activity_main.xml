@@ -380,6 +380,20 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- For the attendant: a driver can leave this app. Never hidden while that is so. -->
+    <TextView
+        android:id="@+id/lockWarning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingStart="32dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="32dp"
+        android:textColor="@color/test"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- Attendant status: device, note reader, online/offline -->
     <TextView
         android:id="@+id/status"

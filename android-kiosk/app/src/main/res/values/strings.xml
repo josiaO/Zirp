@@ -124,11 +124,19 @@
     <string name="camera_not_allowed">Camera not allowed: open setup and press Allow camera and microphone.</string>
     <string name="type_plate_only">Type your number plate</string>
 
+    <!-- For the attendant, on the start screen -->
+    <string name="lock_off">Attendant: this kiosk is not locked. A driver can leave this app.</string>
+    <string name="lock_paused">Attendant: the kiosk lock is off until the app restarts.</string>
+
     <!-- Setup (attendant only, English) -->
     <string translatable="false" name="setup">Setup</string>
     <string translatable="false" name="setup_title">Kiosk setup</string>
+    <string translatable="false" name="not_encrypted_title">Not encrypted</string>
+    <string translatable="false" name="not_encrypted_text">This kiosk talks to the Zirp PC in plain text: anyone on the site\'s network could read or change what is paid, and copy this kiosk\'s key. To fix it: on the Zirp PC open Users → Kiosk devices → Show setup code, press the button below and scan it, then approve this kiosk there. If the code brings no encryption, set Settings → Integrations → Secure port for Android kiosks to 8761 on the Zirp PC and restart its Site Service.</string>
     <string translatable="false" name="connect_title">1. Connect to the Zirp PC</string>
-    <string translatable="false" name="server_address">Zirp PC address (shown in the desktop app: Users → Kiosk devices)</string>
+    <string translatable="false" name="scan_code">Scan the code on the Zirp PC</string>
+    <string translatable="false" name="scan_code_stop">Stop scanning</string>
+    <string translatable="false" name="server_address">Or type the Zirp PC address (shown in the desktop app: Users → Kiosk devices)</string>
     <string translatable="false" name="server_address_hint">e.g. 192.168.1.10</string>
     <string translatable="false" name="kiosk_name">Kiosk name</string>
     <string translatable="false" name="kiosk_name_hint">e.g. Exit kiosk</string>
@@ -146,6 +154,8 @@
     <string translatable="false" name="test_connection">Test connection</string>
     <string translatable="false" name="list_usb">List USB devices</string>
     <string translatable="false" name="exit_kiosk">Leave kiosk lock until restart</string>
+    <string translatable="false" name="remove_lock">Remove the kiosk lock for good…</string>
+    <string translatable="false" name="home_screen_switch">Home button comes back to the kiosk</string>
     <string translatable="false" name="server_pin">Server certificate pin (https only; sha256/…)</string>
     <string translatable="false" name="validator_key">eSSP fixed key (16 hex digits; blank = plain SSP)</string>
     <string translatable="false" name="scanner_port">Scanner port: usb, usb:VVVV:PPPP, or a /dev/tty… board port</string>

@@ -140,6 +140,11 @@ def authenticate_processing_node(db: Session, username: str, password: str) -> U
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node username or password")
     canonical_username = load_deployment_config().node_username.strip()
 
+    from .lane_login import is_lane_login
+
+    # With its own database login this computer cannot read or repair accounts;
+    # the node credential, which the setup wizard sets to the same password, decides.
+    restricted = is_lane_login(db)
     user = db.scalar(
         select(User)
         .options(selectinload(User.roles).selectinload(UserRole.role))
@@ -156,7 +161,7 @@ def authenticate_processing_node(db: Session, username: str, password: str) -> U
     # Prefer the existing scoped UI account.  If setup was interrupted or an
     # older installer created only the node registry row, verify the source
     # credential and repair that account atomically.
-    if user is not None and verify_password(user.password_hash, password):
+    if user is not None and not restricted and verify_password(user.password_hash, password):
         return user
 
     node = db.scalar(select(Node).where(Node.node_id == str(settings.node_id).strip()))
@@ -164,6 +169,12 @@ def authenticate_processing_node(db: Session, username: str, password: str) -> U
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node username or password")
     if not verify_node_credential(node.credential_hash, password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node username or password")
+
+    if restricted:
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                detail="This lane computer has no account yet. Pair it again with the site login.")
+        return user
 
     role = db.scalar(select(Role).where(Role.name == "Processing Node"))
     if role is None:
@@ -235,14 +246,19 @@ def revoke_session(db: Session, token: str) -> None:
         db.commit()
 
 
-def load_user_from_token(db: Session, token: str | None) -> User:
+def load_user_from_token(db: Session, token: str | None, *, password_change_due: bool = False) -> User:
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     row = db.scalar(select(AuthSession).where(AuthSession.token_hash == _token_hash(token)))
-    return _user_for_session(db, row)
+    return _user_for_session(db, row, password_change_due=password_change_due)
 
 
-def _user_for_session(db: Session, row: AuthSession | None) -> User:
+def _user_for_session(db: Session, row: AuthSession | None, *, password_change_due: bool = False) -> User:
+    """The person behind a sign-in.
+
+    Someone who still has to replace a password that was given to them is
+    refused everywhere, except where ``password_change_due=True`` allows it.
+    """
     if not row:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
     expires_at = row.expires_at
@@ -258,6 +274,9 @@ def _user_for_session(db: Session, row: AuthSession | None) -> User:
     )
     if not user or user.status != UserStatus.ACTIVE.value:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account unavailable")
+    if user.must_change_password and not password_change_due:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
+            "code": "password_change_required", "message": "Choose your own password first; this one was only for signing in once."})
     _enforce_installation_account_boundary(user)
     return user
 
@@ -334,6 +353,14 @@ def current_user(
 ) -> User:
     """Authorization header only. Tokens in URLs leak into logs and history."""
     return load_user_from_token(db, token)
+
+
+def current_user_password_due(
+    token: str | None = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    """Like ``current_user``, also for someone who must first choose a new password."""
+    return load_user_from_token(db, token, password_change_due=True)
 
 
 def media_user(

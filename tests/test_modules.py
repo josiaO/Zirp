@@ -211,7 +211,7 @@ class ModuleRegistryTests(unittest.TestCase):
     def test_disabled_feature_routes_are_unavailable_even_to_admin(self):
         with self.Session() as db:
             apply_profile(db, PROFILE_LPR_ONLY)
-        for path in ("/payments", "/sessions", "/gates", "/fees/tariff", "/vehicles", "/p/no-token", "/reports/payments.csv"):
+        for path in ("/payments", "/sessions", "/gates", "/fees/tariff", "/vehicles", "/p/no-token", "/reports/payments.csv", "/reports/daily-close", "/cash-closes"):
             response = self.client.get(path, headers=self.headers)
             self.assertEqual(response.status_code, 404, path)
             self.assertIn("Module not enabled", response.json()["detail"])

@@ -96,8 +96,7 @@ def main() -> int:
     os.environ["XDG_DATA_HOME"] = str(work / "data")
     os.environ["SMARTPARK_ENV_FILE"] = str(work / "settings.env")
     os.environ["SMARTPARK_DATABASE_URL"] = "sqlite:///" + (work / "dev.db").as_posix()
-    if args.tls_port:
-        os.environ["SMARTPARK_KIOSK_TLS_PORT"] = str(args.tls_port)
+    os.environ["SMARTPARK_KIOSK_TLS_PORT"] = str(args.tls_port)       # 0: no encryption, never the site's default port
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from app.config import settings

@@ -14,6 +14,7 @@ if str(ROOT) not in sys.path:
 from app.api.payment_settings import payment_settings_view, save_payment_settings
 from app.config import settings
 from app.env_tool import read_env
+from app.services import integration_secrets
 
 KEYS = ("payments_mobile_provider", "clickpesa_client_id", "clickpesa_api_key", "clickpesa_checksum_key",
         "clickpesa_base_url", "clickpesa_live_enabled", "payments_live_provider_confirmed")
@@ -39,7 +40,8 @@ def test_save_writes_env_and_applies_without_restart(tmp_path):
     }, env_path=env)
     stored = read_env(env)
     assert stored["SMARTPARK_SITE_NAME"] == "Test"            # other settings kept
-    assert stored["SMARTPARK_CLICKPESA_API_KEY"] == "secret-key-value"
+    assert "secret-key-value" not in env.read_text(encoding="utf-8")
+    assert integration_secrets.read("clickpesa_api_key") == "secret-key-value"
     assert stored["SMARTPARK_PAYMENTS_MOBILE_PROVIDER"] == "clickpesa"
     assert settings.clickpesa_client_id == "ID-123456"         # live at once
     assert view["clickpesa_api_key_set"] is True
@@ -51,7 +53,7 @@ def test_empty_secret_keeps_the_stored_one(tmp_path):
     env = tmp_path / ".env"
     save_payment_settings({"clickpesa_api_key": "first-key"}, env_path=env)
     save_payment_settings({"clickpesa_api_key": "", "clickpesa_client_id": "X"}, env_path=env)
-    assert read_env(env)["SMARTPARK_CLICKPESA_API_KEY"] == "first-key"
+    assert integration_secrets.read("clickpesa_api_key") == "first-key"
     assert settings.clickpesa_api_key == "first-key"
 
 

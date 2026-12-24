@@ -55,6 +55,6 @@ class TtlCache:
         return {"size": size, "hits": self.hits, "misses": self.misses, "ttl": self.ttl}
 
 
-dashboard_cache = TtlCache(ttl_seconds=3.0, maxsize=8)
+dashboard_cache = TtlCache(ttl_seconds=3.0, maxsize=32)
 health_cache = TtlCache(ttl_seconds=1.0, maxsize=8)
 url_cache = TtlCache(ttl_seconds=60.0, maxsize=32)

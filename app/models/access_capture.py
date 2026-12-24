@@ -26,6 +26,9 @@ class VehicleCapture(Base):
               postgresql_where=text("image_id > 0 AND camera_id IS NOT NULL")),
         Index("ix_vehicle_captures_camera_image", "camera_id", "image_id"),
         Index("ix_vehicle_captures_camera_latest", "camera_id", "id"),
+        Index("ix_vehicle_captures_snapshot_path", "snapshot_path"),
+        Index("ix_vehicle_captures_crop_path", "crop_path"),
+        Index("ix_vehicle_captures_created_at", "created_at"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     camera_id: Mapped[int | None] = mapped_column(ForeignKey("cameras.id"), nullable=True, index=True)
@@ -92,6 +95,7 @@ class RegisteredVehicle(Base):
 class AccessDecision(Base):
     """Authorization outcome for one plate event. Does not pulse hardware."""
     __tablename__ = "access_decisions"
+    __table_args__ = (Index("ix_access_decisions_created_at", "created_at"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     session_id: Mapped[int | None] = mapped_column(ForeignKey("parking_sessions.id"), nullable=True, index=True)
     plate: Mapped[str] = mapped_column(String(32), default="", index=True)

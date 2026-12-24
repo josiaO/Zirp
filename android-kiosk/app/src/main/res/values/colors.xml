@@ -22,4 +22,10 @@
     <color name="plate_ink">#111827</color>
     <color name="status_bar">#091B3F</color>
     <color name="plain_button">#D6D7D7</color>
+    <!-- Used only by the Cyber look's drawables; Android wants every colour here as well (a release build fails without). -->
+    <color name="slab_top">#FFFFFF</color>
+    <color name="slab_mid">#F3F5F9</color>
+    <color name="slab_low">#E8EEF8</color>
+    <color name="slab_edge">#D6D7D7</color>
+    <color name="side">#C3CCDB</color>
 </resources>

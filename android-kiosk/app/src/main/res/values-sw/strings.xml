@@ -114,6 +114,9 @@
     <string name="help_failed">Ombi la msaada halijatumwa. Tafadhali nenda kwa mhudumu.</string>
     <string name="help_not_supported">Mashine hii bado haiwezi kumwita mhudumu. Tafadhali nenda kwa mhudumu.</string>
 
+    <string name="lock_off">Mhudumu: kioski hiki hakijafungwa. Dereva anaweza kutoka kwenye programu.</string>
+    <string name="lock_paused">Mhudumu: kufuli ya kioski imezimwa hadi programu iwashwe upya.</string>
+
     <string name="pay_elsewhere">Tafadhali lipa kwa mhudumu.</string>
     <string name="camera_scan_hint">Onyesha QR ya tiketi mbele ya kamera</string>
     <string name="camera_not_allowed">Kamera haijaruhusiwa.</string>

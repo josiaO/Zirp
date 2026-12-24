@@ -25,6 +25,7 @@ def _check_camera_adapter(value):
 class LoginRequest(BaseModel):
     username: str
     password: str
+    code: str = Field(default="", max_length=64)   # two-step sign-in, when it is on
 
 
 class LoginResponse(BaseModel):
@@ -32,6 +33,7 @@ class LoginResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     username: str
+    must_change_password: bool = False
     permissions: list[str]
     navigation: list[dict] = []
     modules: dict = {}
@@ -291,6 +293,8 @@ class SitePolicyUpdate(BaseModel):
     branding: str | None = None
     support_contacts: str | None = None
     public_base_url: str | None = None
+    capacity: int | None = Field(default=None, ge=0, le=100_000)
+    long_stay_hours: int | None = Field(default=None, ge=1, le=720)
 
 
 class MigrationFlagsUpdate(BaseModel):
@@ -402,6 +406,10 @@ class BackupSettingsUpdate(BaseModel):
     cloud_url: str | None = None
     cloud_token: str | None = None
     cloud_interval_hours: int | None = None
+    copy_enabled: bool | None = None
+    copy_folder: str | None = Field(default=None, max_length=400)
+    copy_user: str | None = Field(default=None, max_length=200)
+    copy_password: str | None = Field(default=None, max_length=300)
 
 
 class VehicleUpdate(BaseModel):

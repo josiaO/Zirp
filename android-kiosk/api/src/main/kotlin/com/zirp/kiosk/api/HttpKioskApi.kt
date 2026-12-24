@@ -23,6 +23,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -127,9 +128,10 @@ class HttpKioskApi(
 
     private suspend fun signIn(stale: String?): String = signInLock.withLock {
         token?.let { if (it != stale) return it }      // another call already signed in again
-        val body = encode(AuthRequest.serializer(), AuthRequest(deviceId, credential()))
+        val secret = credential()
+        val body = encode(AuthRequest.serializer(), AuthRequest(deviceId, secret))
         val response = send(Request.Builder().url(url("kiosk/auth")).post(body.toRequestBody(JSON_MEDIA)).build())
-        if (response.code != 200) throw errorFor(response.code, response.body)
+        if (response.code != 200) throw errorFor(response.code, response.body, secret)
         val fresh = KioskJson.decodeFromString(AuthResponse.serializer(), response.body).token
         token = fresh
         fresh
@@ -164,17 +166,25 @@ class HttpKioskApi(
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         /**
-         * Short timeouts: the flow owns retries and decides when to stop and print
-         * a credit slip. OkHttp must never repeat a request on its own.
+         * The client for one Site Service: pinned TLS when a pin is enrolled, else the defaults
+         * (https then needs a certificate Android itself trusts, for exactly that host name).
          */
-        /** The client for one Site Service: pinned TLS when a pin is enrolled, else the defaults. */
         fun clientFor(baseUrl: String, pin: String): OkHttpClient {
             if (pin.isBlank()) return defaultClient()
             require(baseUrl.trim().startsWith("https://", ignoreCase = true)) { "a certificate pin needs an https:// server URL" }
             return PinnedTls.client(defaultClient(), pin)
         }
 
+        /**
+         * Short timeouts: the flow owns retries and decides when to stop and print
+         * a credit slip. OkHttp must never repeat a request on its own. It talks to
+         * the Site Service itself: no proxy and no redirect gets to see a request.
+         */
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addNetworkInterceptor(LanOnly())
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
@@ -185,8 +195,12 @@ class HttpKioskApi(
             .connectionPool(ConnectionPool(2, 3, TimeUnit.SECONDS))
             .build()
 
-        /** Reads `{"detail": {"code": ..., "message": ...}}`, FastAPI's plain `detail`, or anything else. */
-        internal fun errorFor(status: Int, body: String): ApiException {
+        /**
+         * Reads `{"detail": {"code": ..., "message": ...}}`, FastAPI's plain `detail`, or anything else.
+         * [secret] is what was sent: a server may repeat it, and errors are shown and logged.
+         */
+        internal fun errorFor(status: Int, answer: String, secret: String = ""): ApiException {
+            val body = if (secret.isEmpty()) answer else answer.replace(secret, "(hidden)")
             var code = "http_$status"
             var message = body.take(200).ifBlank { "HTTP $status" }
             runCatching {
@@ -197,7 +211,11 @@ class HttpKioskApi(
                     }
                     is JsonArray -> {
                         code = "invalid_request"
-                        message = detail.toString().take(200)
+                        // Which field and why, never "input": that is what this kiosk sent.
+                        message = detail.filterIsInstance<JsonObject>().joinToString("; ") { problem ->
+                            val field = (problem["loc"] as? JsonArray)?.lastOrNull()?.jsonPrimitive?.contentOrNull ?: "request"
+                            "$field: ${problem["msg"]?.jsonPrimitive?.contentOrNull ?: "not valid"}"
+                        }.take(200)
                     }
                     is JsonPrimitive -> message = detail.content
                     null -> Unit

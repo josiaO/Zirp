@@ -47,6 +47,19 @@
                 android:resource="@xml/usb_device_filter" />
         </activity>
 
+        <!-- Off until setup's "Home button comes back to the kiosk" is switched on: for a kiosk that is not device owner. -->
+        <activity
+            android:name=".ui.HomeScreen"
+            android:enabled="false"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".ui.SetupActivity"
             android:exported="false"
@@ -63,15 +76,17 @@
             android:exported="false"
             android:theme="@style/Theme.ZirpKiosk.Setup" />
 
+        <!-- Android itself delivers this one; other apps have no business starting the kiosk. -->
         <receiver
             android:name=".system.BootReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 
-        <!-- Lets the kiosk become device owner once (adb shell dpm set-device-owner ...) and pin itself with lock task. -->
+        <!-- Exported because Android's device-policy service calls it; the permission keeps everyone else out. -->
+        <!-- Lets the kiosk become device owner once (the "Lock a payment kiosk" helper on the Zirp PC) and pin itself with lock task. -->
         <receiver
             android:name=".system.KioskAdminReceiver"
             android:exported="true"

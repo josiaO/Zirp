@@ -6,17 +6,22 @@ for the Windows desktop client.
 
 from __future__ import annotations
 
+from html import escape
+from urllib.parse import urlencode
+
 from PySide6.QtCore import QDate
 from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import (
     QComboBox, QDateEdit, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-    QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from .api import api
 from .common import run_task, show_status
 from .presentation import label_for
 from app.branding import PRODUCT_NAME
+
+BACKUP_TIMEOUT = 2 * 3600
 
 
 REPORTS = (
@@ -145,6 +150,8 @@ def format_sheet(sheet: dict | None) -> str:
     if not sheet:
         return "That report is not in this pack."
     lines = [str(sheet.get("title") or "Report"), ""]
+    if sheet.get("note"):
+        lines += [str(sheet["note"]), ""]
     for section in sheet.get("sections") or []:
         lines.append(str(section.get("title") or ""))
         for row in section.get("rows") or []:
@@ -161,7 +168,32 @@ def format_sheet(sheet: dict | None) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
-def print_text(parent, title: str, body: str) -> None:
+# The two reports the server puts together itself: address, title, the field it takes and how a date is written there.
+SITE_REPORTS = {"daily-close": ("Daily close report", "day", "yyyy-MM-dd"), "monthly": ("Monthly report", "month", "yyyy-MM")}
+
+
+def site_report_html(report: dict) -> str:
+    """The report's tables. Every text is escaped: names come from people."""
+    text = lambda value: escape(str(value if value is not None else ""))  # noqa: E731
+    out = [f"<h2>{text(report.get('title'))}</h2><p>{text(report.get('site'))}<br>{text(report.get('period'))}<br>"
+           f"Amounts in {text(report.get('currency'))}. Made {text(report.get('made'))}.</p>"]
+    for part in report.get("sections") or []:
+        sides = ["right" if column.get("number") else "left" for column in part["columns"]]
+        line = lambda cells, tag: "<tr>" + "".join(f'<{tag} align="{side}">{text(cell)}</{tag}>' for side, cell in zip(sides, cells)) + "</tr>"  # noqa: E731
+        out.append(f"<h3>{text(part['title'])}</h3>")
+        if part["rows"]:
+            rows = [line([column["label"] for column in part["columns"]], "th"), *(line(row, "td") for row in part["rows"])]
+            if part.get("total"):
+                rows.append(line(part["total"], "th"))
+            out.append('<table cellspacing="0" cellpadding="5" border="1" style="border-collapse:collapse">' + "".join(rows) + "</table>")
+        else:
+            out.append("<p>Nothing in this period.</p>")
+        if part.get("note"):
+            out.append(f"<p>{text(part['note'])}</p>")
+    return "".join(out)
+
+
+def print_text(parent, title: str, body: str, *, html: bool = False) -> None:
     try:
         from PySide6.QtPrintSupport import QPrintDialog, QPrinter
         printer = QPrinter()
@@ -169,11 +201,25 @@ def print_text(parent, title: str, body: str) -> None:
         dialog.setWindowTitle(title)
         if dialog.exec():
             doc = QTextDocument()
-            doc.setPlainText(body or "")
+            (doc.setHtml if html else doc.setPlainText)(body or "")
             doc.print_(printer)
             return
     except Exception as exc:
         QMessageBox.warning(parent, title, f"Printing is not available on this computer.\n\n{exc}")
+
+
+def backup_lines(status: dict) -> list[str]:
+    """What the Backup part says about each kind of copy, problems first."""
+    lines = list(status.get("warnings") or [])
+    lines.append(f"{status.get('offline_message') or ''} {status.get('cloud_message') or ''}".strip())
+    if status.get("copy_enabled"):
+        when = str(status.get("last_copy_at") or "")[:10]
+        lines.append(f"Copied to {status.get('copy_folder')} on {when}." if when else "Not copied to the other place yet.")
+        if status.get("last_copy_error"):
+            lines.append(status["last_copy_error"])
+    if status.get("last_test_message") and status.get("last_test_ok") is not False:
+        lines.append(f"{str(status.get('last_test_at') or '')[:10]}: {status['last_test_message']}")
+    return [line for line in lines if line]
 
 
 class ReportsPage(QWidget):
@@ -190,6 +236,7 @@ class ReportsPage(QWidget):
         self.kind = QComboBox()
         for key, label in REPORTS:
             self.kind.addItem(label, key)
+        self.kind.currentIndexChanged.connect(self._fields)
         # Date pickers sized to a date: the text boxes used to stretch across
         # the whole window. ``.text()`` still gives "yyyy-MM-dd".
         self.start = QDateEdit(QDate.currentDate()); self.end = QDateEdit(QDate.currentDate())
@@ -203,28 +250,48 @@ class ReportsPage(QWidget):
         print_one.clicked.connect(self.print_current)
         print_all = QPushButton("Print all")
         print_all.clicked.connect(self.print_pack)
-        download = QPushButton("Download this report")
-        download.clicked.connect(self.download)
-        for widget in (
-            label_for("&Report", self.kind), self.kind,
-            label_for("&From", self.start), self.start,
-            label_for("&To", self.end), self.end,
-            show,
-        ):
+        download = QPushButton("Save as CSV")
+        download.clicked.connect(lambda: self.download("csv"))
+        self.pdf_btn = QPushButton("Save as PDF")
+        self.pdf_btn.clicked.connect(lambda: self.download("pdf"))
+        self.start_label, self.end_label = label_for("&From", self.start), label_for("&To", self.end)
+        for widget in (label_for("&Report", self.kind), self.kind, self.start_label, self.start, self.end_label, self.end):
             row.addWidget(widget)
         row.addStretch()
         layout.addLayout(row)
+        # Filters: filled when the server has said what there is to choose from.
+        self.filters: dict[str, QComboBox] = {}
+        self.filter_row = QWidget()
+        filters = QHBoxLayout(self.filter_row); filters.setContentsMargins(0, 0, 0, 0)
+        for name, label, every in (("site", "Site", "All sites"), ("gate", "Gate", "All gates"), ("taker", "Taken by", "Everyone"),
+                                   ("method", "Method", "All methods")):
+            box = self.filters[name] = QComboBox()
+            box.addItem(every, "")
+            box.setAccessibleName(label)
+            part = QWidget(); one = QHBoxLayout(part); one.setContentsMargins(0, 0, 8, 0)
+            one.addWidget(label_for(label, box)); one.addWidget(box)
+            filters.addWidget(part)
+        filters.addStretch()
+        layout.addWidget(self.filter_row)
+        self._field("site").setVisible(False)          # only where there are several
         report_actions = QHBoxLayout()
         self.show_btn, self.download_btn = show, download
-        for widget in (print_one, print_all, download):
+        self.print_all = print_all
+        for widget in (show, print_one, print_all, download, self.pdf_btn):
             report_actions.addWidget(widget)
         report_actions.addStretch()
         layout.addLayout(report_actions)
-        self.body = QPlainTextEdit()
+        self.body = QTextEdit()
         self.body.setAccessibleName("Report contents")
         self.body.setPlaceholderText("Choose a report and date range, then select Show report.")
         self.body.setReadOnly(True)
+        self.body.setMinimumHeight(400)
         layout.addWidget(self.body, 1)
+        # Backup is the desk's work: someone who only reads reports does not see it.
+        backup = QWidget()
+        layout.addWidget(backup)
+        layout = QVBoxLayout(backup)
+        layout.setContentsMargins(0, 0, 0, 0)
         backup_title = QLabel("Backup")
         backup_title.setStyleSheet("font-size:18px;font-weight:700")
         layout.addWidget(backup_title)
@@ -237,7 +304,6 @@ class ReportsPage(QWidget):
         self.url.setPlaceholderText("https://backup.example/smartpark")
         self.token = QLineEdit()
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
-        self.token.setPlaceholderText("Leave blank to keep the saved token")
         self.hours = QLineEdit("24")
         self.enabled = QComboBox()
         self.enabled.addItem("Off", False)
@@ -247,6 +313,19 @@ class ReportsPage(QWidget):
         form.addRow("Cloud token", self.token)
         form.addRow("Cloud every (hours)", self.hours)
         form.addRow("Cloud backup", self.enabled)
+        self.copy_folder = QLineEdit()
+        self.copy_folder.setPlaceholderText(r"\\computer\share\Zirp   or   E:\Zirp")
+        self.copy_user = QLineEdit()
+        self.copy_user.setPlaceholderText("Only if the network folder asks for one")
+        self.copy_password = QLineEdit()
+        self.copy_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.copy_enabled = QComboBox()
+        self.copy_enabled.addItem("Off", False)
+        self.copy_enabled.addItem("On", True)
+        form.addRow("Copy every night to (another computer or disk)", self.copy_folder)
+        form.addRow("User name for that folder", self.copy_user)
+        form.addRow("Password for that folder", self.copy_password)
+        form.addRow("Nightly copy", self.copy_enabled)
         layout.addLayout(form)
         actions = QHBoxLayout()
         save = QPushButton("Save backup schedule")
@@ -255,35 +334,85 @@ class ReportsPage(QWidget):
         offline.clicked.connect(self.download_backup)
         cloud = QPushButton("Run cloud backup now")
         cloud.clicked.connect(self.run_cloud)
+        copy_now = QPushButton("Copy now")
+        copy_now.clicked.connect(self.run_copy)
         snooze = QPushButton("Remind me tomorrow")
         snooze.clicked.connect(self.snooze)
         manage = api.can("settings.manage")
-        self.save_btn, self.offline_btn, self.cloud_btn, self.snooze_btn = save, offline, cloud, snooze
-        for button in (save, offline, cloud):
+        self.save_btn, self.offline_btn, self.cloud_btn, self.copy_btn, self.snooze_btn = save, offline, cloud, copy_now, snooze
+        for button in (save, offline, copy_now, cloud):
             button.setVisible(manage)
             actions.addWidget(button)
         actions.addWidget(snooze)
         actions.addStretch()
         layout.addLayout(actions)
         self.pack = None
-        self._load_backup()
+        self.shown_html = ""
+        run_task(self, lambda: api.get("/reports/options"), self._apply_options, on_error=lambda _message, _exc: None)
+        self.backup_type = "dump"
+        backup.setVisible(api.can("dashboard.view") or manage)
+        if api.can("dashboard.view") or manage:
+            self._load_backup()
+
+    def _apply_options(self, options):
+        """The site's day, what the filters offer, and the two site reports for those who may read them."""
+        options = options or {}
+        today = QDate.fromString(str(options.get("today") or ""), "yyyy-MM-dd")
+        if today.isValid():
+            for field in (self.start, self.end):
+                if field.date() == QDate.currentDate():
+                    field.setDate(today)
+        for name, rows in (("site", [(row["name"], str(row["id"])) for row in options.get("sites") or []]),
+                           ("gate", [(row["name"], str(row["id"])) for row in options.get("gates") or []]),
+                           ("taker", [(row["name"], row["key"]) for row in options.get("people") or []]),
+                           ("method", [(row, row) for row in options.get("methods") or []])):
+            for label, key in rows:
+                self.filters[name].addItem(label, key)
+        self._field("site").setVisible(len(options.get("sites") or []) > 1)
+        if options.get("site_reports"):
+            for place, (key, (label, _field, _written)) in enumerate(SITE_REPORTS.items()):
+                self.kind.insertItem(place, label, key)
+            self.kind.setCurrentIndex(0)
+        self._fields()
+
+    def _field(self, name: str) -> QWidget:
+        return self.filters[name].parentWidget()
+
+    def _fields(self, *_):
+        """A site report takes one day or month and the site, the lists take a period and every filter."""
+        single = self.kind.currentData() in SITE_REPORTS
+        month = self.kind.currentData() == "monthly"
+        self.start.setDisplayFormat("yyyy-MM" if month else "yyyy-MM-dd")
+        self.start_label.setText("&Month" if month else "&Day" if single else "&From")
+        for widget in (self.end_label, self.end, self.print_all, self._field("gate"), self._field("taker"), self._field("method")):
+            widget.setVisible(not single)
 
     def _range(self) -> str:
-        start = self.start.text().strip()
-        end = self.end.text().strip()
-        bits = []
-        if start:
-            bits.append(f"start={start}")
-        if end:
-            bits.append(f"end={end}")
-        return ("?" + "&".join(bits)) if bits else ""
+        """The period and the filters. For a site report only its day or month, and the site."""
+        chosen = {name: box.currentData() for name, box in self.filters.items() if box.currentData()}
+        if self.kind.currentData() in SITE_REPORTS:
+            _label, field, written = SITE_REPORTS[self.kind.currentData()]
+            found = {field: self.start.date().toString(written), **({"site": chosen["site"]} if "site" in chosen else {})}
+        else:
+            found = {"start": self.start.date().toString("yyyy-MM-dd"), "end": self.end.date().toString("yyyy-MM-dd"), **chosen}
+        return "?" + urlencode(found)
+
+    def _show_site_report(self, report):
+        self.shown_html = site_report_html(report or {})
+        self.body.setHtml(self.shown_html)
 
     def show_report(self):
+        self.shown_html = ""
         self.body.setPlainText("Preparing the report…")
         def failed(message, _exc):
             self.body.setPlainText(message)
             QMessageBox.warning(self, "Reports", message)
-        run_task(self, lambda: api.get(f"/reports/summary{self._range()}", timeout=20), self._show_pack,
+        kind, query = self.kind.currentData(), self._range()
+        if kind in SITE_REPORTS:
+            run_task(self, lambda: api.get(f"/reports/{kind}{query}", timeout=30), self._show_site_report,
+                     buttons=self.show_btn, busy_text="Preparing…", on_error=failed)
+            return
+        run_task(self, lambda: api.get(f"/reports/summary{query}", timeout=20), self._show_pack,
                  buttons=getattr(self, "show_btn", None), busy_text="Preparing…", on_error=failed)
 
     def _show_pack(self, pack):
@@ -296,6 +425,9 @@ class ReportsPage(QWidget):
         if not self.body.toPlainText().strip():
             QMessageBox.information(self, "Reports", "Show a report first.")
             return
+        if self.shown_html:
+            print_text(self, f"{PRODUCT_NAME} report", self.shown_html, html=True)
+            return
         print_text(self, f"{PRODUCT_NAME} report", self.body.toPlainText())
 
     def print_pack(self):
@@ -305,27 +437,35 @@ class ReportsPage(QWidget):
             return
         print_text(self, f"{PRODUCT_NAME} audit pack", "\n\n".join(format_sheet(sheet) for sheet in sheets))
 
-    def download(self):
-        kind = self.kind.currentData() or "payments"
-        query = self._range()
-        joiner = "&" if query else "?"
+    def download(self, form: str = "csv"):
+        kind, query = self.kind.currentData() or "payments", self._range()
+        if kind in SITE_REPORTS:
+            path_, name = f"/reports/{kind}{query}&format={form}", f"zirp-{kind}-{self.start.text()}.{form}"
+        else:
+            path_, name = f"/reports/export.{form}{query}&kind={kind}", f"smartpark-{kind}.{form}"
         def save(data):
-            path, _ = QFileDialog.getSaveFileName(self, "Save report", f"smartpark-{kind}.csv", "CSV (*.csv)")
+            path, _ = QFileDialog.getSaveFileName(self, "Save report", name, f"{form.upper()} (*.{form})")
             if not path:
                 return
             with open(path, "wb") as handle:
                 handle.write(data)
             QMessageBox.information(self, "Reports", f"Saved {path}")
-        run_task(self, lambda: api.get_bytes(f"/reports/export.csv{query}{joiner}kind={kind}", timeout=20), save,
-                 buttons=getattr(self, "download_btn", None), busy_text="Downloading…", title="Reports")
+        run_task(self, lambda: api.get_bytes(path_, timeout=60), save,
+                 buttons=self.pdf_btn if form == "pdf" else self.download_btn, busy_text="Downloading…", title="Reports")
 
     def _apply_backup(self, status: dict):
         status = status or {}
-        self.backup_status.setText(f"{status.get('offline_message') or ''} {status.get('cloud_message') or ''}".strip())
+        self.backup_status.setText("\n".join(backup_lines(status)))
+        self.backup_type = status.get("file_type") or self.backup_type
         self.days.setText(str(status.get("reminder_days") or 7))
         self.url.setText(status.get("cloud_url") or "")
         self.hours.setText(str(status.get("cloud_interval_hours") or 24))
         self.enabled.setCurrentIndex(1 if status.get("cloud_enabled") else 0)
+        self.copy_folder.setText(status.get("copy_folder") or "")
+        self.copy_user.setText(status.get("copy_user") or "")
+        self.copy_enabled.setCurrentIndex(1 if status.get("copy_enabled") else 0)
+        for field, known in ((self.token, "cloud_token_set"), (self.copy_password, "copy_password_set")):
+            field.setPlaceholderText("Saved. Leave blank to keep it" if status.get(known) else "")
 
     def _load_backup(self):
         run_task(self, lambda: api.get("/backup"), self._apply_backup,
@@ -337,30 +477,44 @@ class ReportsPage(QWidget):
             "cloud_url": self.url.text().strip(),
             "cloud_interval_hours": int(self.hours.text() or "24"),
             "cloud_enabled": self.enabled.currentIndex() == 1,
+            "copy_folder": self.copy_folder.text().strip(),
+            "copy_user": self.copy_user.text().strip(),
+            "copy_enabled": self.copy_enabled.currentIndex() == 1,
         }
+        if self.copy_password.text():
+            payload["copy_password"] = self.copy_password.text()
         if self.token.text():
             payload["cloud_token"] = self.token.text()
         def done(status):
             self._apply_backup(status)
             self.token.clear()
+            self.copy_password.clear()
             show_status(self, "Backup schedule saved.")
         run_task(self, lambda: api.patch("/backup", payload), done, buttons=self.save_btn, busy_text="Saving…", title="Backup")
 
     def download_backup(self):
-        def save(data):
-            path, _ = QFileDialog.getSaveFileName(self, "Save offline backup", "smartpark-backup.sql", "SQL (*.sql)")
-            if not path:
-                return
-            with open(path, "wb") as handle:
-                handle.write(data)
+        kind = self.backup_type
+        path, _ = QFileDialog.getSaveFileName(self, "Save offline backup", f"smartpark-backup.{kind}", f"Backup (*.{kind})")
+        if not path:
+            return
+        def saved(_path):
             self._load_backup()
             QMessageBox.information(self, "Backup", f"Saved {path}")
-        run_task(self, lambda: api.get_bytes("/backup/download", timeout=60), save,
+        # The server first makes the backup, then sends it: a big site takes minutes, not seconds.
+        run_task(self, lambda: api.download("/backup/download", path, timeout=BACKUP_TIMEOUT), saved,
                  buttons=self.offline_btn, busy_text="Preparing backup…", title="Backup")
 
     def run_cloud(self):
-        run_task(self, lambda: api.post("/backup/cloud", {}, timeout=60), self._apply_backup,
+        run_task(self, lambda: api.post("/backup/cloud", {}, timeout=BACKUP_TIMEOUT), self._apply_backup,
                  buttons=self.cloud_btn, busy_text="Uploading…", title="Backup")
+
+    def run_copy(self):
+        run_task(self, lambda: api.post("/backup/copy", {}, timeout=BACKUP_TIMEOUT), self._apply_backup,
+                 buttons=self.copy_btn, busy_text="Copying…", title="Backup", on_error=self._copy_failed)
+
+    def _copy_failed(self, message, _exc):
+        QMessageBox.warning(self, "Backup", message)
+        self._load_backup()
 
     def snooze(self):
         run_task(self, lambda: api.post("/backup/snooze", {}), self._apply_backup,

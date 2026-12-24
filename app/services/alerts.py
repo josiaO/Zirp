@@ -22,23 +22,21 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import MANUAL_SOURCE_UNCOMMANDED, AlertDelivery, ManualOpenEvent, SiteSetting
+from app.services.recipient_check import checked_address
 
 log = logging.getLogger("smartpark")
 
 SETTING_KEY = "alerts"
-CHANNELS = ("sms", "email", "webhook")
 PENDING, RETRY, SENDING, SENT, DEAD = "PENDING", "RETRY", "SENDING", "SENT", "DEAD"
 CLAIM_TIMEOUT = timedelta(minutes=5)
 
 DEFAULT_ALERT_SETTINGS: dict[str, Any] = {
     "enabled": True,
-    "recipients": [],             # [{"channel": "sms"|"email"|"webhook", "to": "...", "name": "..."}]
+    "recipients": [],             # [{"channel": "sms"|"email"|"webhook", "to": "...", "name": "...", "enabled": True}]
     "notify_zero_fee": True,      # also alert when nothing was owed
     "notify_failed_commands": False,
     "boom_inputs": {},            # {"<camera_id>": {"index": 5, "active": 1}}
 }
-
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _now() -> datetime:
@@ -61,23 +59,17 @@ def alert_settings(db: Session) -> dict[str, Any]:
     return merged
 
 
-def normalize_recipient(item: dict[str, Any]) -> dict[str, str]:
+def active_recipients(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Those who are switched on. One saved before the switch existed is on."""
+    return [row for row in cfg.get("recipients") or [] if row.get("enabled", True)]
+
+
+def normalize_recipient(item: dict[str, Any]) -> dict[str, Any]:
     channel = str(item.get("channel") or "").strip().lower()
     to = str(item.get("to") or "").strip()
     name = str(item.get("name") or "").strip()[:80]
-    if channel not in CHANNELS:
-        raise ValueError(f"Unknown alert channel {channel!r}; use one of {', '.join(CHANNELS)}")
-    if channel == "sms":
-        from app.infrastructure.payments.common import normalize_msisdn
-
-        to = normalize_msisdn(to)
-    elif channel == "email":
-        if not _EMAIL.match(to):
-            raise ValueError(f"Invalid e-mail address {to!r}")
-    else:
-        if not re.match(r"^https?://[^\s]+$", to):
-            raise ValueError("Webhook recipient must be an http(s) URL")
-    return {"channel": channel, "to": to[:300], "name": name}
+    to = checked_address(channel, to)
+    return {"channel": channel, "to": to[:300], "name": name, "enabled": bool(item.get("enabled", True))}
 
 
 def save_alert_settings(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
@@ -88,10 +80,18 @@ def save_alert_settings(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         if flag in payload:
             current[flag] = bool(payload[flag])
     if "recipients" in payload:
+        from app.services import outbound
+
+        known = {r.get("to") for r in current["recipients"] if r.get("channel") == "webhook"}
         seen: set[tuple[str, str]] = set()
         recipients = []
-        for item in payload.get("recipients") or []:
-            rec = normalize_recipient(item if isinstance(item, dict) else {})
+        for number, item in enumerate(payload.get("recipients") or [], 1):
+            try:
+                rec = normalize_recipient(item if isinstance(item, dict) else {})
+                if rec["channel"] == "webhook" and rec["to"] not in known:
+                    outbound.check_when_saving(rec["to"])
+            except ValueError as exc:
+                raise ValueError(f"Recipient {number}: {exc}") from exc
             if (rec["channel"], rec["to"]) not in seen:
                 seen.add((rec["channel"], rec["to"]))
                 recipients.append(rec)
@@ -222,7 +222,7 @@ def format_alert(event: ManualOpenEvent, db: Session | None = None) -> dict[str,
 # ----------------------------------------------------------------------- queueing
 
 def should_alert(event: ManualOpenEvent, cfg: dict[str, Any]) -> bool:
-    if not cfg.get("enabled") or not cfg.get("recipients"):
+    if not cfg.get("enabled") or not active_recipients(cfg):
         return False
     if event.source == MANUAL_SOURCE_UNCOMMANDED:
         return True
@@ -236,12 +236,12 @@ def should_alert(event: ManualOpenEvent, cfg: dict[str, Any]) -> bool:
 def queue_for_event(db: Session, event: ManualOpenEvent) -> list[AlertDelivery]:
     cfg = alert_settings(db)
     if not should_alert(event, cfg):
-        event.alert_status = "NOT_SENT" if cfg.get("recipients") else "NO_RECIPIENTS"
+        event.alert_status = "NOT_SENT" if active_recipients(cfg) else "NO_RECIPIENTS"
         db.commit()
         return []
     rows = []
     now = _now()
-    for recipient in cfg.get("recipients") or []:
+    for recipient in active_recipients(cfg):
         try:
             rec = normalize_recipient(recipient)
         except ValueError as exc:
@@ -312,72 +312,99 @@ def custom_sms_body(template: str, to: str, text: str, sender: str) -> Any:
     return fill(shape)
 
 
-def _send_custom_sms(to: str, text: str) -> str:
-    import httpx
+def _post(url: str, **request: Any):
+    """POST to an address from the settings; every failure in words for the screen."""
+    from app.services import outbound
 
+    try:
+        return outbound.post(url, timeout=float(settings.alerts_http_timeout_seconds or 8.0), **request)
+    except (outbound.OutboundRefused, outbound.OutboundFailed) as exc:
+        raise AlertSendError(str(exc)) from exc
+
+
+def _send_custom_sms(to: str, text: str) -> str:
     url = (settings.alerts_sms_custom_url or "").strip()
     if not url:
-        raise AlertSendError("SMS provider not configured (Settings, Integrations, SMS)")
+        raise AlertSendError(f"SMS is not set up: fill in the custom address under {SMS_SCREEN}.")
     headers = {"Accept": "application/json"}
     if (settings.alerts_sms_custom_token or "").strip():
         headers["Authorization"] = settings.alerts_sms_custom_token.strip()
     body = custom_sms_body(settings.alerts_sms_custom_body, to, text, settings.alerts_africastalking_sender_id or "")
-    response = httpx.post(url, json=body, headers=headers, timeout=float(settings.alerts_http_timeout_seconds or 8.0))
+    response = _post(url, json=body, headers=headers)
     if response.status_code >= 300:             # a redirect did not deliver anything either
         raise AlertSendError(f"SMS HTTP {response.status_code}: {response.text[:200]}")
     return f"accepted ({response.status_code})"
 
 
+SMS_SCREEN = "Settings → Integrations → SMS"
+_SMS_REFUSALS = {
+    "insufficientbalance": "The Africa's Talking account has no credit left. Top it up, then test again.",
+    "invalidsenderid": "Africa's Talking does not know the Sender name. Leave it empty, or register it with them first.",
+    "invalidphonenumber": "Africa's Talking says the phone number is not valid.",
+    "unsupportednumbertype": "Africa's Talking can't send SMS to this kind of phone number.",
+    "userinblacklist": "This phone number has blocked messages from the sender.",
+}
+
+
+def _sms_refusal(said: str) -> str:
+    known = _SMS_REFUSALS.get(re.sub(r"[^a-z]", "", said.lower()))
+    return known or f"Africa's Talking did not accept the message: {said[:160] or 'no reason given'}"
+
+
 def send_sms(to: str, text: str) -> str:
-    import httpx
+    from urllib.parse import urlencode
 
     if str(settings.alerts_sms_provider or "").lower() == "custom":
         return _send_custom_sms(to, text)
     username = (settings.alerts_africastalking_username or "").strip()
     api_key = (settings.alerts_africastalking_api_key or "").strip()
     if not username or not api_key:
-        raise AlertSendError("SMS provider not configured (SMARTPARK_ALERTS_AFRICASTALKING_USERNAME/_API_KEY)")
+        raise AlertSendError(f"SMS is not set up: fill in the Africa's Talking user name and API key under {SMS_SCREEN}.")
     data = {"username": username, "to": to, "message": text}
     if settings.alerts_africastalking_sender_id:
         data["from"] = settings.alerts_africastalking_sender_id
-    response = httpx.post(
+    response = _post(
         settings.alerts_africastalking_base_url,
-        data=data,
-        headers={"apiKey": api_key, "Accept": "application/json"},
-        timeout=float(settings.alerts_http_timeout_seconds or 8.0),
+        content=urlencode(data).encode("ascii"),
+        headers={"apiKey": api_key, "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
     )
-    if response.status_code >= 400:
-        raise AlertSendError(f"SMS HTTP {response.status_code}: {response.text[:200]}")
+    if response.status_code in {401, 403}:
+        raise AlertSendError(f"Africa's Talking refused the user name or API key. Check both under {SMS_SCREEN}. "
+                             "A new key can take a few minutes to work.")
+    if response.status_code >= 300:
+        raise AlertSendError(f"Africa's Talking did not accept the message (HTTP {response.status_code}): {response.text[:160]}")
     try:
-        recipients = (response.json().get("SMSMessageData") or {}).get("Recipients") or []
-    except ValueError as exc:
-        raise AlertSendError(f"SMS provider returned non-JSON: {response.text[:120]}") from exc
+        said = response.json().get("SMSMessageData") or {}
+        recipients = said.get("Recipients") or []
+    except (ValueError, AttributeError) as exc:
+        raise AlertSendError("Africa's Talking gave an answer Zirp does not understand. "
+                             f"Check the Africa's Talking address under {SMS_SCREEN}.") from exc
     if not recipients:
-        raise AlertSendError(f"SMS not accepted: {response.text[:200]}")
+        raise AlertSendError(_sms_refusal(str(said.get("Message") or "")))
     first = recipients[0]
     if int(first.get("statusCode") or 0) not in {100, 101, 102}:
-        raise AlertSendError(f"SMS rejected: {first.get('status')}")
+        raise AlertSendError(_sms_refusal(str(first.get("status") or "")))
     return str(first.get("messageId") or "sent")
 
 
-def send_email(to: str, subject: str, text: str, photo: bytes = b"", *, reference: str = "") -> str:
+def send_email(to: str, subject: str, text: str, photo: bytes = b"", *, reference: str = "", html: str = "") -> str:
     from app.services.email_sender import EmailError, send
 
     try:
-        return send(to, subject, text, photo, reference=reference)
+        return send(to, subject, text, photo, reference=reference, html=html)
     except EmailError as exc:
         raise AlertSendError(str(exc)) from exc
 
 
 def send_webhook(url: str, payload: dict[str, Any]) -> str:
-    import httpx
-
     body = json.dumps(payload, default=str, separators=(",", ":")).encode("utf-8")
     headers = {"Content-Type": "application/json", "User-Agent": "Zirp-Alerts/1"}
     secret = (settings.alerts_webhook_secret or "").strip()
     if secret:
         headers["X-Zirp-Signature"] = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    response = httpx.post(url, content=body, headers=headers, timeout=float(settings.alerts_http_timeout_seconds or 8.0))
+    response = _post(url, content=body, headers=headers)
+    if 300 <= response.status_code < 400:
+        raise AlertSendError(f"Webhook HTTP {response.status_code}: the address redirects. Enter the final address.")
     if response.status_code >= 400:
         raise AlertSendError(f"Webhook HTTP {response.status_code}")
     return str(response.status_code)
@@ -547,6 +574,14 @@ async def delivery_loop() -> None:
         except Exception as exc:
             log.warning("ALERT delivery pass failed: %s", exc)
         try:
+            from app.services import digest
+
+            await asyncio.to_thread(digest.queue_due_once)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("DIGEST could not be made: %s", type(exc).__name__)
+        try:
             # Staff notifications (applications, plan changes) and applicant SMS.
             from app.services import staff_notifications
 
@@ -564,6 +599,14 @@ async def delivery_loop() -> None:
             raise
         except Exception as exc:
             log.warning("AI review pass failed: %s", exc)
+        try:
+            from app.services import audit_chain
+
+            await asyncio.to_thread(audit_chain.seal_due)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("AUDIT sealing failed: %s", exc)
         await asyncio.sleep(max(1.0, float(settings.alerts_poll_seconds or 5.0)))
 
 

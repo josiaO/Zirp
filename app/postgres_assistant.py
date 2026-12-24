@@ -6,8 +6,9 @@ dedicated least-privilege Zirp login and database on a Site Server.
 
 Rules this module keeps:
 
-* It never installs PostgreSQL and never changes ``postgresql.conf`` or
-  ``pg_hba.conf``: it reads them where it can and says exactly what to change.
+* It never installs PostgreSQL (``app.postgres_bundle`` sets up the server that
+  comes with Zirp) and never changes ``postgresql.conf`` or ``pg_hba.conf``:
+  it reads them where it can and says exactly what to change.
 * It never drops, recreates or resets a database or a login. An existing
   login keeps its password; an existing database keeps its owner and grants.
 * The administrator password is used for one connection and never stored.
@@ -172,6 +173,7 @@ def detect_installations(
     registry: Callable[[], list[dict]] | None = None,
     services: Callable[[], dict[str, str]] | None = None,
     read_text: Callable[[Path], str] | None = None,
+    bundled: Callable[[], dict] | None = None,
 ) -> list[Installation]:
     """PostgreSQL installations on this computer (registry + Windows services)."""
     rows = (registry or _registry_installations)()
@@ -198,6 +200,16 @@ def detect_installations(
         )
         seen_services.add(service)
         found.append(item)
+    from app.postgres_bundle import managed
+
+    own = (bundled or managed)()
+    if own and own["service"] in states:
+        seen_services.add(own["service"])
+        found.append(Installation(
+            version=str(own.get("version") or ""), major=_major(own.get("version")), base_dir=str(Path(str(own.get("bin_dir") or "")).parent),
+            data_dir=str(own.get("data_dir") or ""), service=own["service"], service_status=states[own["service"]],
+            port=int(own["port"]), source="zirp",
+        ))
     for service, state in states.items():
         if service not in seen_services:
             found.append(Installation(service=service, service_status=state, major=_major(service.split("-")[-1]),
@@ -579,37 +591,16 @@ def remote_access_advice(listen_addresses: str, hba_rules: list, *, database: st
 
 # ---------------------------------------------------------------- backups
 
-def backup_before_migration(engine, out_dir: Path, *, label: str = "pre-setup", find_pg_dump=None) -> Path:
-    """A full SQL backup of the database ``engine`` points at, written atomically.
+def backup_before_migration(engine, out_dir: Path, *, label: str = "pre-setup") -> Path:
+    """A full backup of the database ``engine`` points at, written atomically.
 
     Uses the same dump code as the Backup page and installer upgrades. Raises
     if no complete backup could be written; the caller must then not migrate.
     """
     from sqlalchemy.orm import Session
 
-    from app.services.backup import dump_sql
+    from app.services.database_dump import dump_to_file
 
-    restore_env = None
-    if engine.dialect.name == "postgresql" and not os.environ.get("SMARTPARK_PG_DUMP"):
-        from app.release_tool import _postgres_tool
-
-        tool = (find_pg_dump or _postgres_tool)("pg_dump", "SMARTPARK_PG_DUMP")
-        if tool:
-            restore_env = True
-            os.environ["SMARTPARK_PG_DUMP"] = str(tool)
-    try:
-        with Session(engine) as db:
-            body = dump_sql(db)
-    finally:
-        if restore_env:
-            os.environ.pop("SMARTPARK_PG_DUMP", None)
-    if not body:
-        raise RuntimeError("The backup came back empty; nothing was changed.")
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    out = out_dir / f"{stamp}-{label}.sql"
-    partial = out.with_suffix(".sql.partial")
-    partial.write_bytes(body)
-    os.replace(partial, out)
-    return out
+    with Session(engine) as db:
+        return dump_to_file(db, Path(out_dir) / f"{stamp}-{label}")

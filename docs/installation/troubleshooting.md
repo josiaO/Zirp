@@ -146,8 +146,26 @@ removed them.
 | *No previous version is recorded* | First installation, or old versions were cleaned up | `zirpctl rollback -To <version>` with a version from `zirpctl status`. |
 | *No pre-upgrade backup for x was found* | `-RestoreDatabase` without a backup from that upgrade | Roll back without `-RestoreDatabase`, or restore a daily backup by hand. |
 | *Administrator accounts live on the Site Server* | `reset-admin` run on a node or workstation | Run it on the Site Server. |
+| *This server can't check phone codes for your account* | The database was moved to another server, whose secret store has no key for this phone | Use a recovery code, or `zirpctl reset-second-factor -User NAME` on the Site Server. |
 | *purge-data deletes every Zirp database ... Add -Force* | Safety check | Add `-Force` only for a deliberate factory reset. |
 | *The site database still references the photos on this PC* | `purge-data` on an Edge Node whose photos the site still uses | Reset the site from its Site Server first. |
+
+### Keys after a rollback
+
+The keys for ClickPesa, e-mail, SMS, webhooks and the AI are kept in the secret
+store (`%ProgramData%\SmartParkEdge\secrets`), not in `zirp.env`. A version from
+before that change looks only in `zirp.env`, so after rolling back to one it
+finds no keys: mobile money and alerts stop until the keys are typed in again
+under Settings. Parking, cash and the barriers are not affected. Upgrading again
+moves the re-typed keys back to the secret store.
+
+## Alerts to a system on your own network
+
+Webhook alerts and custom SMS go to the internet only. An address on this
+computer is always refused, and one on the local network is refused until its
+name or number is listed under **Settings → Integrations → Delivery → Devices on
+this network**. A site that already sent alerts to a LAN system must add it there
+after upgrading; until then those alerts fail with a message that says so.
 
 ## Recovering by hand
 

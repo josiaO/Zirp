@@ -87,9 +87,11 @@ def test_detect_width_rejects_odd_values():
         apply_detect_width({}, 1000)
 
 
-def test_worker_decoder_uses_the_camera_detect_width():
+def test_worker_decoder_uses_the_camera_detect_width(monkeypatch):
+    from app.services import recognition_decoder
     from app.services.recognition_decoder import decoder_command
 
+    monkeypatch.setattr(recognition_decoder, "ffmpeg_bin", lambda: "ffmpeg")      # only the command is checked
     command = decoder_command("rtsp://127.0.0.1:8554/cam1_detect", sample_fps=3, scale=1920)
     assert command[command.index("-vf") + 1] == "scale=1920:-2"
     source = open("app/recognition_worker/30_camera_worker.py", encoding="utf-8").read()

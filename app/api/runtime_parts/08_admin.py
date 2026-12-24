@@ -1,52 +1,3 @@
-@app.get("/reports/summary")
-def reports_summary(
-    start: datetime | None = None,
-    end: datetime | None = None,
-    db: Session = Depends(get_db),
-    _: User = Depends(require_any("dashboard.view", "fees.view", "payments.view")),
-):
-    from app.services.reports_desk import report_summary
-    return report_summary(db, start, end)
-
-
-@app.get("/reports/export.csv")
-def reports_export(
-    kind: str = "payments",
-    start: datetime | None = None,
-    end: datetime | None = None,
-    db: Session = Depends(get_db),
-    _: User = Depends(require_any("dashboard.view", "fees.view", "payments.view")),
-):
-    from app.services.reports_desk import report_by_id, report_summary, table_csv
-    summary = report_summary(db, start, end)
-    try:
-        sheet = report_by_id(summary, kind)
-    except KeyError:
-        raise HTTPException(404, "Unknown report")
-    filename = f"smartpark-{sheet['id']}.csv"
-    return Response(
-        content=table_csv(sheet),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-@app.get("/reports/payments.csv")
-def reports_csv(
-    start: datetime | None = None,
-    end: datetime | None = None,
-    db: Session = Depends(get_db),
-    _: User = Depends(require_any("dashboard.view", "fees.view", "payments.view")),
-):
-    from app.services.reports_desk import report_csv, report_summary
-    summary = report_summary(db, start, end)
-    return Response(
-        content=report_csv(summary),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="smartpark-payments.csv"'},
-    )
-
-
 @app.get("/backup")
 def backup_status(db: Session = Depends(get_db), _: User = Depends(require_any("dashboard.view", "settings.manage"))):
     from app.services.backup import public_backup_status
@@ -58,8 +9,12 @@ def backup_update(
     payload: BackupSettingsUpdate,
     db: Session = Depends(get_db),
     user: User = Depends(require("settings.manage")),
+    token: str | None = Depends(oauth2_scheme),
 ):
-    from app.services.backup import public_backup_status, save_backup_settings
+    from app.services import step_up
+    from app.services.backup import changes_a_destination, public_backup_status, save_backup_settings
+    if changes_a_destination(db, payload.model_dump(exclude_unset=True)):
+        step_up.demand(db, token, user)       # the whole database would go to a new place
     try:
         save_backup_settings(db, payload.model_dump(exclude_unset=True))
     except ValueError as exc:
@@ -86,19 +41,26 @@ def backup_snooze(db: Session = Depends(get_db), _: User = Depends(require_any("
 
 @app.get("/backup/download")
 def backup_download(db: Session = Depends(get_db), user: User = Depends(require("settings.manage"))):
-    from app.services.backup import backup_filename, dump_sql, mark_offline_saved
+    from starlette.background import BackgroundTask
+
+    from app.services.backup import content_type, mark_offline_saved, temporary_dump
+
+    # Sent from the disk, in pieces: a backup can be larger than this service may grow.
+    release_connection(db)      # pg_dump has its own; do not keep one of the pool's for as long as it runs
+    holder = temporary_dump(db)
     try:
-        body = dump_sql(db)
+        dump = holder.__enter__()
     except Exception as exc:
         raise HTTPException(409, str(exc)) from exc
-    mark_offline_saved(db)
-    write_audit(db, user, "backup.download", "site", "backup", backup_filename())
-    db.commit()
-    return Response(
-        content=body,
-        media_type="application/sql",
-        headers={"Content-Disposition": f'attachment; filename="{backup_filename()}"'},
-    )
+    done = BackgroundTask(holder.__exit__, None, None, None)
+    try:
+        mark_offline_saved(db)
+        write_audit(db, user, "backup.download", "site", "backup", dump.name)
+        db.commit()
+    except Exception:
+        holder.__exit__(None, None, None)
+        raise
+    return FileResponse(dump, media_type=content_type(dump), filename=dump.name, background=done)
 
 
 @app.post("/backup/cloud")
@@ -115,12 +77,28 @@ def backup_cloud(db: Session = Depends(get_db), user: User = Depends(require("se
     return status
 
 
+@app.post("/backup/copy")
+def backup_copy_now(db: Session = Depends(get_db), user: User = Depends(require("settings.manage"))):
+    from app.services.backup import copy_newest
+    from app.services.backup_copy import CopyFailed
+    try:
+        status = copy_newest(db)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except CopyFailed as exc:
+        raise HTTPException(502, str(exc)) from exc
+    write_audit(db, user, "backup.copy", "site", "backup", "ok")
+    db.commit()
+    return status
+
+
 @app.get("/dashboard")
 def dashboard_stats(db: Session = Depends(get_db), _: User = Depends(require_any("dashboard.view", "cameras.view"))):
     from app.services.cache import dashboard_cache
     from app.services.runtime import startup_state
-    from app.services.simulation import OPEN_STATUSES
-    from app.services.site_policy import as_site_local, site_policy, format_money
+    from app.services import figures
+    from app.services.dashboard_summary import period_bounds
+    from app.services.site_policy import site_policy, format_money
     from app.services.lane_status import lane_operator_status
 
     cached = dashboard_cache.get("overview")
@@ -131,37 +109,11 @@ def dashboard_stats(db: Session = Depends(get_db), _: User = Depends(require_any
     cams = list(db.scalars(select(Camera)).all())
     connected = sum(1 for c in cams if c.status in ("SDK_CONNECTED", "VIDEO_CONNECTED"))
     offline = sum(1 for c in cams if c.enabled and c.status in ("OFFLINE", "SDK_FAILED", "UNKNOWN"))
-    inside = db.scalar(
-        select(func.count(ParkingSession.id)).where(ParkingSession.status.in_(tuple(OPEN_STATUSES)))
-    ) or 0
     registered = db.scalar(select(func.count(RegisteredVehicle.id)).where(RegisteredVehicle.enabled.is_(True))) or 0
-    # Compute local midnight, then convert it to UTC for indexed DB queries.
-    local_now = as_site_local(datetime.now(timezone.utc), policy)
-    start = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-    entries_today = db.scalar(
-        select(func.count(ParkingSession.id)).where(ParkingSession.entry_time >= start)
-    ) or 0
-    exits_today = db.scalar(
-        select(func.count(ParkingSession.id)).where(ParkingSession.exit_time >= start)
-    ) or 0
-    revenue_today = db.scalar(
-        select(func.coalesce(func.sum(PaymentTransaction.amount), 0)).where(
-            PaymentTransaction.status == "SUCCEEDED",
-            PaymentTransaction.confirmed_at >= start,
-        )
-    ) or 0
-    unpaid_active = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.status.in_(("ACTIVE", "OPEN", "WAITING_RECEIPT")),
-            ParkingSession.parker_kind == "CASUAL",
-        )
-    ) or 0
-    subscribers_inside = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.status.in_(tuple(OPEN_STATUSES)),
-            ParkingSession.parker_kind != "CASUAL",
-        )
-    ) or 0
+    today = period_bounds("today", datetime.now(timezone.utc), policy)
+    start, end = today["start"], today["end"]
+    inside = figures.inside_now(db)
+    revenue_today = figures.collected(db, start, end).amount
     review = db.scalar(
         select(func.count(AccessDecision.id)).where(AccessDecision.outcome.in_(("WAITING_RECEIPT", "DENIED_PAYMENT")))
     ) or 0
@@ -170,18 +122,21 @@ def dashboard_stats(db: Session = Depends(get_db), _: User = Depends(require_any
         alerts.append(f"{offline} camera(s) not live")
     if review:
         alerts.append(f"{int(review)} recent hold/unpaid decisions")
+    from app.services.retention import disk_state
+    disk = disk_state()
     body = {
         "cameras": len(cams),
         "sdk_connected": connected,
-        "vehicles_inside": int(inside),
+        "vehicles_inside": inside.count,
         "registered_plates": int(registered),
-        "entries_today": int(entries_today),
-        "exits_today": int(exits_today),
+        "entries_today": figures.entries(db, start, end),
+        "exits_today": figures.exits(db, start, end).count,
         "revenue_today": float(revenue_today),
         "revenue_today_label": format_money(revenue_today, policy),
-        "unpaid_active": int(unpaid_active),
-        "subscribers_inside": int(subscribers_inside),
+        "unpaid_active": inside.unpaid,
+        "subscribers_inside": inside.count - inside.casual,
         "alerts": alerts,
+        "disk": disk,
         "receipt_policies": list(RECEIPT_POLICIES),
         "runtime": {"state": startup_state(), "version": settings.app_version},
         "currency": policy.get("currency"),
@@ -208,6 +163,25 @@ def dashboard_summary_route(
         return cached
     # Today moves every few seconds; a finished or long period can wait 30 s.
     return dashboard_cache.set(f"summary:{period}", dashboard_summary(db, period), ttl=3.0 if period == "today" else 30.0)
+
+
+@app.get("/dashboard/breakdown")
+def dashboard_breakdown_route(
+    period: str = "today",
+    db: Session = Depends(get_db),
+    user: User = Depends(require_any("dashboard.view", "cameras.view")),
+):
+    """The period by gate, by reason and by hour, as in the back office; by person only for who may approve cash or see the Manager view."""
+    from app.security import user_permissions
+    from app.services.cache import dashboard_cache
+    from app.services.dashboard_summary import PERIODS
+    from app.services.manager_view import breakdown
+
+    if period not in PERIODS:
+        raise HTTPException(422, f"period must be one of {', '.join(PERIODS)}")
+    people = bool(user_permissions(user) & {"*", "cash.approve", "manager.view"})
+    key = f"breakdown:{period}:{people}"
+    return dashboard_cache.get(key) or dashboard_cache.set(key, breakdown(db, period, people=people), ttl=20.0 if period == "today" else 60.0)
 
 
 @app.get("/printers/status")
@@ -462,6 +436,9 @@ def list_roles(db: Session = Depends(get_db), _: User = Depends(require("users.v
             for r in db.scalars(select(Role).order_by(Role.id)).all()]
 
 
+from app.services.owner_alerts import user_changed
+
+
 @app.get("/users")
 def list_users(db: Session = Depends(get_db), _: User = Depends(require("users.view"))):
     return [user_dict(u) for u in load_users(db)]
@@ -476,7 +453,7 @@ def get_user(user_id: int, db: Session = Depends(get_db), _: User = Depends(requ
 
 
 @app.post("/users")
-def add_user(payload: UserCreate, db: Session = Depends(get_db), actor: User = Depends(require("users.manage"))):
+def add_user(payload: UserCreate, db: Session = Depends(get_db), actor: User = Depends(require_confirmed("users.manage"))):
     user = create_user(
         db,
         username=payload.username.strip(),
@@ -486,14 +463,17 @@ def add_user(payload: UserCreate, db: Session = Depends(get_db), actor: User = D
         roles=payload.roles,
     )
     write_audit(db, actor, "user.create", "user", str(user.id), f"Created {user.username}")
-    return user_dict(user)
+    created = user_dict(user)
+    user_changed(db, actor, None, created)
+    return created
 
 
 @app.patch("/users/{user_id}")
-def patch_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db), actor: User = Depends(require("users.manage"))):
+def patch_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db), actor: User = Depends(require_confirmed("users.manage"))):
     user = load_user(db, user_id)
     if not user:
         raise HTTPException(404, "User not found")
+    before = user_dict(user)
     user = update_user(
         db,
         user,
@@ -501,19 +481,26 @@ def patch_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
         password=payload.password,
         status=payload.status,
         roles=payload.roles,
+        must_change=user_id != actor.id,
     )
-    write_audit(db, actor, "user.update", "user", str(user.id), f"Updated {user.username}")
-    return user_dict(user)
+    after = user_dict(user)
+    fields = [name for name in ("full_name", "status") if before[name] != after[name]] + (["password"] if payload.password else [])
+    if set(before["roles"]) != set(after["roles"]):
+        fields.append(f"roles {'+'.join(sorted(before['roles'])) or 'none'} -> {'+'.join(sorted(after['roles'])) or 'none'}")
+    write_audit(db, actor, "user.update", "user", str(user.id), f"Updated {user.username}: {', '.join(fields) or 'nothing'}")
+    user_changed(db, actor, before, after, password=bool(payload.password))
+    return after
 
 
 @app.delete("/users/{user_id}")
-def remove_user(user_id: int, db: Session = Depends(get_db), actor: User = Depends(require("users.manage"))):
+def remove_user(user_id: int, db: Session = Depends(get_db), actor: User = Depends(require_confirmed("users.manage"))):
     user = load_user(db, user_id)
     if not user:
         raise HTTPException(404, "User not found")
-    username = user.username
+    username, before = user.username, user_dict(user)
     delete_user(db, user, actor.id)
     write_audit(db, actor, "user.delete", "user", str(user_id), f"Deleted {username}")
+    user_changed(db, actor, before, None)
     return {"ok": True}
 
 
@@ -521,7 +508,15 @@ def remove_user(user_id: int, db: Session = Depends(get_db), actor: User = Depen
 def audits(db: Session = Depends(get_db), _: User = Depends(require("audit.view"))):
     from app.models import AuditLog
     rows=db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(200)).all()
-    return [{"id":x.id,"user_id":x.user_id,"action":x.action,"target_type":x.target_type,"target_id":x.target_id,"detail":x.detail,"created_at":x.created_at} for x in rows]
+    return [{"id":x.id,"user_id":x.user_id,"action":x.action,"target_type":x.target_type,"target_id":x.target_id,"detail":x.detail,"created_at":x.created_at,
+             "actor":x.actor or "","client_ip":x.client_ip or "","machine":x.machine or "","sealed":x.seal_seq is not None} for x in rows]
+
+
+@app.get("/audit/verify")
+def verify_audit(db: Session = Depends(get_db), _: User = Depends(require("audit.view"))):
+    """Whether any sealed audit row was changed or removed outside Zirp."""
+    from app.services.audit_chain import verify
+    return verify(db)
 
 
 # Subsystem route registration lives beside the subsystem, while this module

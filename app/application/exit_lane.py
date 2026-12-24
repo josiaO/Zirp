@@ -52,6 +52,9 @@ from app.domain.tariff_engine import quote_stay
 
 log = logging.getLogger("smartpark")
 _display_tasks: set[asyncio.Task] = set()
+# Commands whose barrier certainly did not open, but whose claim could not be
+# given back because the database was away. The next read gives it back.
+NOT_OPENED: set[str] = set()
 
 
 GateOpener = Callable[..., Awaitable[Any]]
@@ -380,6 +383,8 @@ class ExitLaneController:
         source: str,
     ) -> dict[str, Any]:
         policy = policy or LanePolicy()
+        if row.exit_open_command_uuid and row.exit_open_command_uuid in NOT_OPENED:
+            self._release_exit_claim(db, row, row.exit_open_command_uuid)
         at = _aware(at) or datetime.now(timezone.utc)
         site_id = int(row.site_id or DEFAULT_SITE_ID)
         entitlement = lookup_entitlement(db, row.plate, at=at, site_id=site_id, strict=True)
@@ -528,12 +533,15 @@ class ExitLaneController:
             db, gate=gate, session=row, reason=f"exit {row.plate}", automatic=True,
             command_uuid=command_uuid, side="EXIT",
         )
-        db.commit()
-        db.refresh(row)
-        cameras = _cameras(gate, camera)
         from app.services.lane_timing import mark
-        mark("gate_requested", command_uuid=command_uuid)
         try:
+            # Inside the try: a break right after the commit, or one that hides
+            # whether it was done, must give the claim back too. Nothing has
+            # been sent to the barrier yet.
+            db.commit()
+            db.refresh(row)
+            cameras = _cameras(gate, camera)
+            mark("gate_requested", command_uuid=command_uuid)
             if self.opener is None:
                 from app.services.simulation import _pulse_gate
                 release_connection(db)
@@ -625,14 +633,15 @@ class ExitLaneController:
     def _release_exit_claim(db: Session, row: ParkingSession, command_uuid: str) -> None:
         try:
             db.execute(update(ParkingSession).where(
-                ParkingSession.id == row.id,
                 ParkingSession.exit_open_command_uuid == command_uuid,
             ).values(exit_open_command_uuid=""))
             db.commit()
+            NOT_OPENED.discard(command_uuid)
             db.refresh(row)
         except Exception:
             db.rollback()
-            log.exception("could not release exit command claim session_id=%s", row.id)
+            NOT_OPENED.add(command_uuid)
+            log.exception("could not release exit command claim command_uuid=%s", command_uuid)
 
     @runs_on_decision_loop
     async def vehicle_passed(

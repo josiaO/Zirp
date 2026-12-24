@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from unittest.mock import PropertyMock, patch
 
+import cv2
 import httpx
+import numpy as np
+
+from PySide6.QtGui import QImage
 
 from app.config import Settings
 from app.desktop.api import ApiClient
@@ -182,6 +186,18 @@ def test_admin_approves_a_waiting_kiosk_after_checking_its_number():
         box.refresh()
         assert "192.0.2.10" in box.pair_hint.text()
         assert box.pair_table.rowCount() == 1 and box.pair_table.item(0, 1).text() == "4821"
+        # The setup code: shown as a QR that a scanner really reads back, or an explanation.
+        told, shown = [], []
+        with patch.object(desktop.QMessageBox, "information", new=lambda _p, _t, text, *_a: told.append(text)), \
+             patch.object(desktop.SetupCodeDialog, "exec", new=lambda self: shown.append(self)):
+            box.show_setup_code()
+            assert told == [desktop.NO_CODE] and not shown
+            waiting["setup_code"] = '{"zirp_kiosk":1,"servers":["https://192.0.2.10:8761"],"server_pin":"sha256/' + "A" * 43 + '="}'
+            box.refresh_pairing(); box.show_setup_code()
+        assert len(shown) == 1 and len(told) == 1
+        image = shown[0].picture.toImage().convertToFormat(QImage.Format.Format_Grayscale8)
+        pixels = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.bytesPerLine())[:, :image.width()]
+        assert cv2.QRCodeDetector().detectAndDecode(cv2.cvtColor(pixels.copy(), cv2.COLOR_GRAY2BGR))[0] == waiting["setup_code"]
         box.approve_pairing()
         waiting["requests"] = []            # the kiosk collected its key
         box.refresh_pairing()

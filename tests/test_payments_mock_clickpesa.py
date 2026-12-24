@@ -326,7 +326,8 @@ class MockClickPesaFlowTests(unittest.TestCase):
         self.assertEqual((len(txns), paid, intent.status), (1, 1500.0, "SUCCEEDED"))   # never silently re-written
         self.assertEqual(intent.extra.get("reversal_status"), "REVERSED")
         self.assertEqual(mobile_payments.stats()["reversals"], 1)
-
+        self.assertIsNotNone(txns[0].reversed_at)
+        self.assertTrue(txns[0].is_test)                       # the provider ran in its test mode: no takings
 
     # -- a second "Pay" press --------------------------------------------
     def test_second_press_after_approval_does_not_prompt_again(self):

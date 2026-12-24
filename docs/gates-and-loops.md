@@ -86,7 +86,7 @@ report it and records an **uncommanded opening**.
 ### Alerts for manual openings
 
 Manual openings can send an SMS, email or webhook to the site owner. Set the
-recipients in **Settings → Alerts**:
+recipients in **Settings → Integrations → Alert recipients**:
 
 - Unidentified cars and openings where money was owed always alert.
 - Openings with nothing owed alert too, unless you turn that off.

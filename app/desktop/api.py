@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import os
+import platform
+from pathlib import Path
+
 import httpx
 from app.deployment import central_server_base_url, desktop_base_url, local_node_runtime_url
 
 BASE = central_server_base_url()
+_MACHINE = platform.node().encode("ascii", "ignore").decode()[:64]
 LOCAL_BASE = local_node_runtime_url()
 
 
@@ -54,12 +59,23 @@ def stream_http_error(response: httpx.Response) -> str:
     return f"HTTP {code}: {text[:240]}"
 
 
+def _coded(response: httpx.Response) -> dict:
+    """``{"code": ..., "message": ...}`` when the server gave a reason a program can act on."""
+    try:
+        detail = response.json().get("detail")
+    except Exception:
+        return {}
+    return detail if isinstance(detail, dict) and detail.get("code") else {}
+
+
 def _detail(response: httpx.Response) -> str:
     try:
         body = response.json()
     except Exception:
         body = None
     detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict):
+        detail = detail.get("message")
     if isinstance(detail, list):
         detail = "; ".join(str(item.get("msg") or item) for item in detail)
     if isinstance(detail, str) and detail.strip():
@@ -77,13 +93,23 @@ class ApiError(RuntimeError):
     """The Site Server answered and refused (``status_code`` >= 400).
 
     ``detail`` is the server's own reason; ``str(error)`` is the plain
-    sentence an operator sees.
+    sentence an operator sees. ``info`` holds the server's coded answer, if
+    any, and ``client`` the connection that was refused.
     """
 
-    def __init__(self, status_code: int, detail: str):
+    info: dict = {}
+    client: "ApiClient | None" = None
+
+    @property
+    def code(self) -> str:
+        return str(self.info.get("code") or "")
+
+    def __init__(self, status_code: int, detail: str, info: dict | None = None):
+        self.info = dict(info or {})
         self.status_code = int(status_code or 0)
         self.detail = str(detail or "")
-        super().__init__(refusal_message(self.status_code, self.detail))
+        # A coded answer is already a sentence for the person at the screen.
+        super().__init__(self.detail if self.code else refusal_message(self.status_code, self.detail))
 
 
 class SiteServerUnreachable(ApiError):
@@ -150,7 +176,7 @@ def friendly_error(exc: BaseException) -> str:
 def _check(response: httpx.Response) -> httpx.Response:
     if response.is_success:
         return response
-    raise ApiError(response.status_code, _detail(response)) from None
+    raise ApiError(response.status_code, _detail(response), _coded(response)) from None
 
 
 class ApiClient:
@@ -165,6 +191,7 @@ class ApiClient:
         self.token=""
         self.permissions:set[str]=set()
         self.username=""
+        self.must_change_password=False
         self.navigation:list[dict]=[]
         self.modules:dict={}
         self._base_override = str(base_url).rstrip("/") if base_url else None
@@ -241,7 +268,11 @@ class ApiClient:
         return self._local().delete(path)
 
     def _headers(self):
-        return {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        # The computer's name goes into the audit log beside its address.
+        headers = {"X-Zirp-Machine": _MACHINE} if _MACHINE else {}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
 
     def nav_page(self, page: str) -> bool:
         if self.navigation:
@@ -274,6 +305,8 @@ class ApiClient:
             return self.can("payments.view") or self.can("fees.view")
         if page == "health":
             return self.can("hardware.view")
+        if page == "reports":
+            return self.can("dashboard.view") or self.can("reports.view")
         return bool(perm and self.can(perm))
 
     def nav_label(self, page: str, default: str) -> str:
@@ -299,18 +332,19 @@ class ApiClient:
             raise SiteServerUnreachable(self.base_url, str(exc)) from exc
         if response.status_code == 401:
             # At sign-in a 401 is a wrong name/password, not an ended session.
-            error = ApiError(401, _detail(response))
+            error = ApiError(401, _detail(response), _coded(response))
             error.args = (_detail(response) or "Wrong user name or password.",)
             raise error
         return _check(response)
 
-    def login(self, username, password):
+    def login(self, username, password, code=""):
         # Argon2 verification and the first database connection can be slower
         # on a Windows field PC. Five seconds made a healthy node look like a
         # network failure during startup. Keep this bounded and do not retry
         # the POST, because retrying could create duplicate auth sessions.
-        r=self._login_post("/auth/login", {"username":username,"password":password})
+        r=self._login_post("/auth/login", {"username":username,"password":password, **({"code":code} if code else {})})
         data=r.json()
+        self.must_change_password=bool(data.get("must_change_password"))
         self.token=data["token"]; self.username=data["username"]; self.permissions=set(data["permissions"])
         self.navigation=list(data.get("navigation") or [])
         self.modules=dict(data.get("modules") or {})
@@ -388,13 +422,42 @@ class ApiClient:
         # A 401 is returned before the server acts, so one retry is safe.
         if response.status_code == 401 and self._device_owner()._device and self._reauthenticate_device():
             response = self._request(method, path, **kwargs)
-        return _check(response)
+        try:
+            return _check(response)
+        except ApiError as exc:
+            exc.client = self
+            raise
+
+    def confirm_password(self, password: str) -> None:
+        """Type the password again: protected changes then work for a few minutes."""
+        self.post("/auth/confirm", {"password": password})
 
     def get(self, path, timeout=8):
         return self._send("get", path, timeout=timeout).json()
 
     def get_bytes(self, path, timeout=8):
         return self._send("get", path, timeout=timeout).content
+
+    def download(self, path, target, timeout=60):
+        """GET a file of any size straight to the disk. ``target`` appears only when it is complete."""
+        target = Path(target)
+        partial = target.with_name(target.name + ".partial")
+        try:
+            with httpx.stream("get", self.base_url+path, headers=self._headers(), trust_env=False, timeout=timeout) as response:
+                if response.status_code >= 400:
+                    response.read()
+                _check(response)
+                with open(partial, "wb") as out:
+                    for piece in response.iter_bytes():
+                        out.write(piece)
+            os.replace(partial, target)
+        except httpx.TimeoutException as exc:
+            raise SiteServerUnreachable(self.base_url, str(exc), timed_out=True) from exc
+        except httpx.TransportError as exc:
+            raise SiteServerUnreachable(self.base_url, str(exc)) from exc
+        finally:
+            partial.unlink(missing_ok=True)
+        return target
 
     def post(self, path, payload=None, timeout=15):
         return self._send("post", path, json=payload or {}, timeout=timeout).json()

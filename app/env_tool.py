@@ -12,7 +12,9 @@
 Names may be written with or without ``SMARTPARK_`` and in any case.
 Values are validated against the setting's type before anything is written;
 the file keeps its comments and order, and the previous copy is saved as
-``.env.bak``. Secrets (keys, passwords, tokens) are never printed in full.
+``.env.bak`` with its secrets blanked. Secrets are never printed in full, and
+keys of outside services (ClickPesa, e-mail, SMS, AI) go to the secret store,
+not into the file: see ``app/services/integration_secrets.py``.
 Services read ``.env`` at start: restart them afterwards (``--restart`` on
 Windows does it for you, without admin rights).
 """
@@ -34,7 +36,7 @@ _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$"
 
 # Settings that belong together, for ``env list --filter <group>``.
 GROUPS = {
-    "payment": ("payments_", "clickpesa_", "flutterwave_", "mobile_money", "kiosk_cash", "public_base_url"),
+    "payment": ("payments_", "clickpesa_", "mobile_money", "kiosk_cash", "public_base_url"),
     "alerts": ("alerts_",),
     "camera": ("hvx_", "camera", "coil_", "gpio_", "detect_", "alpr_", "recognition_", "native_"),
     "database": ("database_", "db_", "postgres"),
@@ -144,8 +146,24 @@ def read_env(path: Path) -> dict[str, str]:
     return values
 
 
-def write_env(path: Path, updates: dict[str, str | None]) -> None:
-    """Set (str) or remove (None) keys, keeping comments and order. Atomic."""
+def write_env(path: Path, updates: dict[str, str | None], *, drop: list[str] | tuple[str, ...] = ()) -> None:
+    """Set (str) or remove (None) keys, keeping comments and order. Atomic.
+
+    Integration secrets are stored in the SecretStore and their line is removed.
+    ``drop`` removes lines without touching a stored secret.
+    """
+    from app.services import integration_secrets
+
+    for value in updates.values():
+        if value is not None:
+            _quote(value)                 # refuse a bad value before anything is stored
+    updates = {key.upper(): value for key, value in updates.items()}
+    for key, value in list(updates.items()):
+        name = key[len(PREFIX):].lower() if key.startswith(PREFIX) else ""
+        if name in integration_secrets.KINDS:
+            integration_secrets.save(name, value)
+            updates[key] = None
+    updates.update({key.upper(): None for key in drop})
     lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
     pending = {key.upper(): value for key, value in updates.items()}
     out: list[str] = []
@@ -165,7 +183,9 @@ def write_env(path: Path, updates: dict[str, str | None]) -> None:
         out.extend(f"{key}={_quote(value)}" for key, value in added)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copy2(path, path.with_name(path.name + ".bak"))
+        backup = path.with_name(path.name + ".bak")
+        shutil.copy2(path, backup)        # keeps the file's permissions
+        backup.write_text(integration_secrets.without_secrets(path.read_text(encoding="utf-8-sig")), encoding="utf-8")
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
     os.replace(tmp, path)
@@ -174,7 +194,9 @@ def write_env(path: Path, updates: dict[str, str | None]) -> None:
 
 
 def current_values(path: Path) -> dict[str, tuple[Any, str]]:
-    """field -> (value, source) where source is env | file | default."""
+    """field -> (value, source) where source is env | file | secret store | default."""
+    from app.services import integration_secrets
+
     file_values = read_env(path)
     result: dict[str, tuple[Any, str]] = {}
     for field, info in field_names().items():
@@ -183,6 +205,8 @@ def current_values(path: Path) -> dict[str, tuple[Any, str]]:
             result[field] = (os.environ[key], "process env")
         elif key in file_values:
             result[field] = (file_values[key], "file")
+        elif field in integration_secrets.KINDS and (stored := integration_secrets.read(field)) is not None:
+            result[field] = (stored, "secret store")
         else:
             default = info.default if info.default is not None else ""
             result[field] = (default if not callable(default) else "", "default")
@@ -263,6 +287,9 @@ def cmd_check(path: Path) -> int:
         problems.append(f"settings do not load: {exc}")
         effective = None
     if effective is not None:
+        from app.services import integration_secrets
+
+        integration_secrets.load(effective)
         summary = payment_summary(effective)
         print(f"payments: provider={summary['provider']} mode={summary['mode']} real_money={summary['real_money']}")
         warnings.extend(summary["warnings"])
@@ -293,8 +320,8 @@ def payment_summary(cfg) -> dict[str, Any]:
             warnings.append("ClickPesa points at a real host but the live flags are off: no collection")
         if not cfg.clickpesa_checksum_key:
             warnings.append("ClickPesa: CHECKSUM_KEY not set, so webhooks will be rejected")
-    elif provider == "flutterwave":
-        mode = "LIVE" if str(cfg.flutterwave_secret_key or "").startswith("FLWSECK-") else "TEST"
+    elif provider != "simulated":
+        warnings.append(f"PAYMENTS_MOBILE_PROVIDER={provider} is not available, so mobile money is off. Use clickpesa")
     if not str(cfg.public_base_url or "").strip():
         warnings.append("PUBLIC_BASE_URL is empty: receipt QR codes fall back to the server address")
     return {"provider": provider, "mode": mode, "real_money": mode == "LIVE", "warnings": warnings}
@@ -302,6 +329,8 @@ def payment_summary(cfg) -> dict[str, Any]:
 
 def cmd_preset_mock_payments(path: Path, *, lan_ip: str = "", port: int = 9100) -> int:
     """ClickPesa MOCK mode with fresh test credentials. Never touches real money."""
+    from app.services import integration_secrets
+
     existing = read_env(path)
     host = lan_ip or "127.0.0.1"
     updates = {
@@ -312,7 +341,7 @@ def cmd_preset_mock_payments(path: Path, *, lan_ip: str = "", port: int = 9100) 
     }
     for field, prefix in (("clickpesa_client_id", "mock-client-"), ("clickpesa_api_key", "mock-key-"),
                           ("clickpesa_checksum_key", "mock-checksum-")):
-        current = existing.get(env_key(field), "")
+        current = (integration_secrets.read(field) if field in integration_secrets.KINDS else "") or existing.get(env_key(field), "")
         updates[env_key(field)] = current if current.startswith("mock-") else prefix + secrets.token_hex(12)
     write_env(path, updates)
     print(f"Mock payments configured in {path}")
@@ -364,6 +393,18 @@ def _wait_service(name: str, wanted: str, timeout: float = 60.0) -> str:
     return state
 
 
+def _keep_secrets_on_this_install(args, path: Path) -> None:
+    """The secret store belongs to this computer, whatever ``--env-file`` says."""
+    from app.services import integration_secrets
+
+    if not args.env_file or path == env_file_path():
+        return
+    names = [a.split("=", 1)[0] for a in getattr(args, "assignments", [])] + list(getattr(args, "names", []))
+    if args.action == "preset" or any(canonical(n) in integration_secrets.KINDS for n in names):
+        raise ValueError("Keys are kept in this computer's secret store, so they can't be changed with --env-file. "
+                         "Run the command without it.")
+
+
 def main(argv: list[str]) -> int:
     import argparse
 
@@ -387,6 +428,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     path = env_file_path(args.env_file)
     try:
+        _keep_secrets_on_this_install(args, path)
         if args.action == "list":
             code = cmd_list(path, filter_text=args.filter, changed=args.changed)
         elif args.action == "get":

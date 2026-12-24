@@ -332,7 +332,7 @@ def _activate(db: Session, sub: Subscription, *, transaction: PaymentTransaction
 
 def _record_ledger(db: Session, sub: Subscription, *, amount: Decimal, method: str, provider_id: str,
                    idempotency_key: str, provider_transaction_id: str, intent: PaymentIntent | None,
-                   operator_id: int | None, extra: dict) -> tuple[PaymentTransaction, bool]:
+                   operator_id: int | None, extra: dict, test: bool = False) -> tuple[PaymentTransaction, bool]:
     """Immutable SUCCEEDED ledger row for a subscription (no parking visit). Returns (row, duplicate)."""
     existing = db.scalar(select(PaymentTransaction).where(
         (PaymentTransaction.idempotency_key == idempotency_key)
@@ -351,7 +351,7 @@ def _record_ledger(db: Session, sub: Subscription, *, amount: Decimal, method: s
     txn = PaymentTransaction(
         intent_id=intent.id, session_id=None, provider_id=provider_id, method=method, amount=float(amount),
         currency=sub.currency, status="SUCCEEDED", provider_transaction_id=provider_transaction_id,
-        idempotency_key=idempotency_key, operator_id=operator_id, confirmed_at=utcnow(),
+        idempotency_key=idempotency_key, operator_id=operator_id, confirmed_at=utcnow(), is_test=test,
         extra={"kind": "SUBSCRIPTION", "subscription_id": sub.id, "group_id": sub.group_id, **extra},
     )
     db.add(txn)
@@ -360,7 +360,7 @@ def _record_ledger(db: Session, sub: Subscription, *, amount: Decimal, method: s
 
 
 def fulfil_verified_payment(db: Session, intent: PaymentIntent, *, amount: Decimal, provider_txn: str,
-                            extra: dict) -> dict[str, Any]:
+                            extra: dict, test: bool = False) -> dict[str, Any]:
     """Called by mobile_payments.settle_intent after the provider confirmed the money. Idempotent."""
     sub_id = int((intent.extra or {}).get("subscription_id") or 0)
     sub = db.get(Subscription, sub_id) if sub_id else None
@@ -370,7 +370,7 @@ def fulfil_verified_payment(db: Session, intent: PaymentIntent, *, amount: Decim
         txn, duplicate = _record_ledger(
             db, sub, amount=amount, method=intent.method, provider_id=intent.provider_id,
             idempotency_key=f"mobile:{intent.idempotency_key}", provider_transaction_id=f"{intent.provider_id}:{provider_txn}",
-            intent=intent, operator_id=None, extra=extra,
+            intent=intent, operator_id=None, extra=extra, test=test,
         )
     except IntegrityError:
         db.rollback()

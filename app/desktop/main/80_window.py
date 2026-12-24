@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+SHOW_CHECKLIST="showChecklistAfterSetup"      # set by the setup wizard on a new Site Server (99_entrypoint.py)
 _OPEN_WINDOWS=[]   # keeps the current main window alive after a user switch
 
 
@@ -25,8 +26,9 @@ def present_main_window(w, kiosk=False):
     else:
         w.showMaximized()
     if w.nav.count():
-        w.nav.setCurrentRow(0)
-        w._show_page(0)
+        first=w.checklist_after_setup()
+        w.nav.setCurrentRow(first)
+        w._show_page(first)
     _OPEN_WINDOWS[:]=[w]
     return w
 
@@ -47,10 +49,14 @@ class MainWindow(DesktopShell):
             self.add_page(api.nav_label("sessions", "Sessions"), Sessions)
         if api.nav_page("payments"):
             self.add_page(api.nav_label("payments", "Payments"), Payments)
+            if api.can("payments.create") or api.can("cash.approve"):
+                self.add_page("Daily close", DailyClose)
         if api.nav_page("vehicles"):
             self.add_page(api.nav_label("vehicles", "Vehicles"), Vehicles)
         if api.nav_page("dashboard"):
             self.add_page(api.nav_label("dashboard", "Dashboard"), Dashboard)
+        if api.can("manager.view") and api.nav_page("reports"):      # one module holds both
+            self.add_page("Manager", ManagerPage)
         if api.nav_page("plates"):
             self.add_page(api.nav_label("plates", "Detections"), PlateEnginePage)
         if api.nav_page("reports"):
@@ -71,12 +77,17 @@ class MainWindow(DesktopShell):
             # Edge Node (Processing Node account): no site settings, but its
             # cameras are calibrated here, where their live picture is.
             self.add_page("Camera calibration", lambda: CalibrationPage(self))
+        if api.can("settings.manage"):
+            self.add_page("Setup checklist", lambda: ChecklistPage(self.open_page))
         if api.nav_page("health"):
             self.add_page(api.nav_label("health", "System Health"), SystemHealth)
         if api.nav_page("hardware"):
             self.add_page(api.nav_label("hardware", "Hardware Lab"), Hardware)
         if api.nav_page("sim"):
             self.add_page(api.nav_label("sim", "Testing & Simulation"), SimPage)
+        # A Manager or Owner looks: nothing here to add, edit, open or set up.
+        self.only_looks=api.can("manager.view") and all(
+            self.nav.item(i).data(Qt.ItemDataRole.UserRole) in ("Manager", api.nav_label("reports", "Reports")) for i in range(self.nav.count()))
         self.nav.currentRowChanged.connect(self._show_page)
         self._filter_navigation("")
         self.statusBar().showMessage("Choose a workspace page")
@@ -314,6 +325,38 @@ class MainWindow(DesktopShell):
             self.pages[index]=page
         self.stack.setCurrentIndex(index)
         self.show_page_context(index)
+    def page_row(self, name):
+        """The row of a page by its English name, or -1."""
+        for i in range(self.nav.count()):
+            if self.nav.item(i).data(Qt.ItemDataRole.UserRole)==name:
+                return i
+        return -1
+    def checklist_after_setup(self):
+        """The first page to show: the checklist, once, right after this computer was set up."""
+        if not self.display_settings.value(SHOW_CHECKLIST, False, type=bool):
+            return 0
+        row=self.page_row("Setup checklist")
+        if row<0:
+            return 0      # somebody else signed in first: the administrator still gets it
+        self.display_settings.remove(SHOW_CHECKLIST)
+        return row
+    def open_page(self, page, tab="", section=""):
+        """Go to a page (its id in the navigation), a tab of Settings and a section of Integrations. False when this account has none."""
+        default={"cameras": "Live Gates", "gates": "Gates", "reports": "Reports", "settings": "Settings"}[page]
+        row=self.page_row(api.nav_label(page, default))
+        if row<0:
+            return False
+        self.nav.setCurrentRow(row); self._show_page(row)
+        if not tab:
+            return True
+        tabs=self.pages[row].tabs
+        for i in range(tabs.count()):
+            if tabs.tabText(i) in (tab, screen_language.tr(tab)):
+                tabs.setCurrentIndex(i)
+                if section:
+                    self.pages[row].integrations.open_section(section)
+                return True
+        return False
     def _current_page(self):
         idx=self.stack.currentIndex()
         if 0<=idx<len(self.pages):
@@ -334,28 +377,31 @@ class MainWindow(DesktopShell):
             self.addAction(act)
             return act
         menu=self.menuBar().addMenu("&Actions")
-        menu.addAction(add_act("Add", "Ctrl+N", self._shortcut_add, "Add camera, gate, vehicle, or user"))
-        menu.addAction(add_act("Edit", "Ctrl+E", self._shortcut_edit, "Edit the selected row"))
-        menu.addAction(add_act("Delete", ["Delete", "Ctrl+Backspace"], self._shortcut_delete, "Delete the selected row"))
-        menu.addSeparator()
-        menu.addAction(add_act("Open gate", "F8", lambda: self._shortcut_barrier("open"), "Open the selected barrier"))
-        menu.addAction(add_act("Close gate", "F9", lambda: self._shortcut_barrier("close"), "Close the selected barrier"))
-        menu.addAction(add_act("Read plate and print ticket", "F6", lambda: self._shortcut_fallback("entry_fallback"),
-                               "The entry camera missed a car: read now and print its ticket"))
-        menu.addAction(add_act("Scan ticket to exit", "F7", lambda: self._shortcut_fallback("exit_scan"),
-                               "Let a car out by scanning its ticket QR code"))
+        if not self.only_looks:
+            menu.addAction(add_act("Add", "Ctrl+N", self._shortcut_add, "Add camera, gate, vehicle, or user"))
+            menu.addAction(add_act("Edit", "Ctrl+E", self._shortcut_edit, "Edit the selected row"))
+            menu.addAction(add_act("Delete", ["Delete", "Ctrl+Backspace"], self._shortcut_delete, "Delete the selected row"))
+            menu.addSeparator()
+            menu.addAction(add_act("Open gate", "F8", lambda: self._shortcut_barrier("open"), "Open the selected barrier"))
+            menu.addAction(add_act("Close gate", "F9", lambda: self._shortcut_barrier("close"), "Close the selected barrier"))
+            menu.addAction(add_act("Read plate and print ticket", "F6", lambda: self._shortcut_fallback("entry_fallback"),
+                                   "The entry camera missed a car: read now and print its ticket"))
+            menu.addAction(add_act("Scan ticket to exit", "F7", lambda: self._shortcut_fallback("exit_scan"),
+                                   "Let a car out by scanning its ticket QR code"))
         refresh_action=add_act("Refresh", ["F5", "Ctrl+R"], self._shortcut_refresh, "Reload this page")
         menu.addAction(refresh_action)
         menu.addSeparator()
-        menu.addAction(add_act(
-            "Repair / reconfigure deployment",
-            "Ctrl+Shift+D",
-            self._reconfigure_deployment,
-            "Correct the saved Site Server, node, or database settings",
-        ))
-        menu.addSeparator()
+        if not self.only_looks:
+            menu.addAction(add_act(
+                "Repair / reconfigure deployment",
+                "Ctrl+Shift+D",
+                self._reconfigure_deployment,
+                "Correct the saved Site Server, node, or database settings",
+            ))
+            menu.addSeparator()
         if not getattr(api, "signed_in_as_device", False):
             # An enrolled kiosk signs itself in again; only people switch accounts.
+            menu.addAction(add_act("My sign-in…", [], self.my_sign_in, "Change your password, or turn on two-step sign-in"))
             menu.addAction(add_act("Sign out / Switch user", "Ctrl+L", self.sign_out,
                                    "Sign out and let someone else sign in. The lanes keep running."))
             self.user_button=QToolButton()
@@ -402,6 +448,9 @@ class MainWindow(DesktopShell):
             return replacement
         finally:
             app.setQuitOnLastWindowClosed(quit_on_close)
+    def my_sign_in(self):
+        from app.desktop.sign_in import MySignInDialog
+        MySignInDialog(self).exec()
     def sign_out(self):
         """End this account's session and show the sign-in dialog again.
 
@@ -525,6 +574,18 @@ class MainWindow(DesktopShell):
             return
         QMessageBox.information(self, "Barrier", "Open Live Gates or Gates, then select one side.")
     def _shortcut_help(self):
+        if self.only_looks:
+            QMessageBox.information(
+                self, "Keyboard shortcuts",
+                "Ctrl+K    Find a workspace page\n"
+                "Ctrl++ / Ctrl+-    Resize text (Ctrl+0 to reset)\n"
+                "F5        Refresh this page\n"
+                "F11       Focus workspace / restore navigation\n"
+                "Ctrl+M    Hide / restore menu bar\n"
+                "Ctrl+L    Sign out or switch user\n"
+                "F1        This help",
+            )
+            return
         QMessageBox.information(
             self,
             "Keyboard shortcuts",

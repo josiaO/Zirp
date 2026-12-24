@@ -114,25 +114,32 @@ mark and `branding/` by `tools/make_icons.py` (from `app/assets/zirp-logo.png`).
 
 Step by step, for whoever installs it: [`docs/kiosk-install.md`](../docs/kiosk-install.md).
 
-In short: on the kiosk, setup → type the Zirp PC's address and a name →
-*Connect*; on the PC, desktop app → Users → Kiosk devices → the kiosk is
+In short: on the PC, desktop app → Users → Kiosk devices → *Show setup code…*;
+on the kiosk, setup → *Scan the code on the Zirp PC* (or type its address), a
+name, *Connect*; on the PC, desktop app → Users → Kiosk devices → the kiosk is
 under *Kiosks waiting for approval* → check the 4-digit number matches →
 *Approve*. The kiosk collects its device id and credential by itself
-(`/kiosk/v1/pairing`, `app/services/kiosk_pairing.py`). Nothing is copied.
+(`/kiosk/v1/pairing`, `app/services/kiosk_pairing.py`). The code
+(`setup_code` in `app/services/kiosk_enrolment.py`, read by `SetupCode.kt`)
+holds addresses and the certificate pin, no secret.
 *Enrol kiosk…* on the PC still gives a device id and credential for the
 kiosk's *Advanced* fields, for when pairing is not possible.
 
-### Kiosk TLS (recommended)
+### Kiosk TLS
 
-Set the kiosk TLS port (for example 8761) in Settings → Integrations
-and restart the Site Service.
-It keeps its plain port for the desktop app and gates and adds a TLS port for
-kiosks, with a self-signed certificate created once under
-`%ProgramData%\SmartParkEdge\kiosk-tls` (or your own pair via
-`SMARTPARK_KIOSK_TLS_CERT` / `SMARTPARK_KIOSK_TLS_KEY`). Kiosks trust only that
-certificate's key (the pin, which the kiosk receives when it is approved), so keep the key file: a new
-key means re-enrolling the kiosks. Open the port in the Windows firewall for
-the kiosk subnet.
+On by default, on port 8761 of the Site Server; 0 in Settings → Integrations
+switches it off. The plain port stays for the desktop app and gates. The
+self-signed certificate is made once under `%ProgramData%\SmartParkEdge\kiosk-tls`
+(or your own pair via `SMARTPARK_KIOSK_TLS_CERT` / `SMARTPARK_KIOSK_TLS_KEY`).
+Kiosks trust only that certificate's key (the pin, from the setup code or from
+pairing), so keep that folder when the server moves to another PC: with a new
+key every kiosk must be connected again. The installer opens the port; after
+changing it, use Kiosk devices → *Allow another network…* → *Open the secure
+kiosk port*, or `zirpctl kiosk-network apply -TlsPort <port>` as administrator.
+Kiosks on other networks reach only this port.
+
+Where it is off, setup shows *Not encrypted* and the app talks only to private
+addresses.
 
 ## Bring up the kiosk board
 
@@ -190,14 +197,19 @@ adb shell getevent -l                                           # scan a QR: key
 adb pull /sdcard/Android/data/com.zirp.kiosk/files/hardware-check.txt
 ```
 
-**Kiosk lock.** On a freshly reset board with no accounts, make the app device
-owner once; it then pins itself with lock task and starts on boot:
+**Kiosk lock.** `packaging/installer/bin/Zirp-KioskLock.cmd` (Start menu →
+Zirp → Lock a payment kiosk) makes the app device owner step by step; the app
+then locks itself with lock task and starts on boot. It refuses a debug build,
+because a device owner cannot be uninstalled and a debug build cannot update to
+the release one. On an emulator, for a debug build:
 
 ```sh
 adb shell dpm set-device-owner com.zirp.kiosk/.system.KioskAdminReceiver
 ```
 
-Setup has *Leave kiosk lock until restart* for bench work.
+While the app is not device owner it says so on the start screen and in setup
+(`KioskLock.kt`). Setup has *Leave kiosk lock until restart* for bench work and
+*Remove the kiosk lock for good…*.
 
 ## Release signing
 
@@ -205,13 +217,26 @@ Create the one release key once, back it up offline, and never lose it (a
 kiosk only accepts updates signed with the same key):
 
 ```powershell
-powershell -File tools\make-release-key.ps1 -KeyStore C:\keys\zirp-kiosk.jks
-.\gradlew.bat :app:assembleRelease
+powershell -ExecutionPolicy Bypass -File tools\make-release-key.ps1 -KeyStore C:\keys\zirp-kiosk.jks
 ```
 
 (`sh tools/make-release-key.sh ~/keys/zirp-kiosk.jks` on Ubuntu.) The script
-writes the git-ignored `keystore.properties`; without it release builds are
-unsigned.
+asks for a password and writes the git-ignored `keystore.properties`, which
+says where the key is. The password is in no file: keep it in a password
+manager, and a copy of the key and the password offline in two places.
+
+For every release, raise `versionCode` and `versionName` in
+`app/build.gradle.kts`, set `JAVA_HOME` to the JDK 17 folder, and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build-release.ps1
+```
+
+It runs the tests, builds, and refuses anything unsigned, signed with a debug
+key or built for debugging. The result is `release/Zirp-Kiosk-<version>.apk`
+with its `.sha256`: the files to put on the release page. It prints the key's
+fingerprint, which must be the same every time. Without the key,
+`gradlew :app:assembleRelease` stops and says so.
 
 ## What only the bench can confirm
 

@@ -85,7 +85,16 @@ def _run_setup_wizard(config, role_locked=None) -> bool:
             QMessageBox.warning(None, f"{PRODUCT_NAME} setup", f"{exc}\n\n{ELEVATION_REFUSED_TEXT}")
             return False
     from app.desktop.setup import SetupWizard
-    return SetupWizard(config, role_locked=role_locked).exec() == QDialog.DialogCode.Accepted
+    return _run_wizard(SetupWizard(config, role_locked=role_locked))
+
+
+def _run_wizard(wizard) -> bool:
+    if wizard.exec() != QDialog.DialogCode.Accepted:
+        return False
+    if getattr(wizard.saved, "role", "") == "SITE_SERVER":
+        from PySide6.QtCore import QSettings
+        QSettings("SmartPark", "OperatorDesktop").setValue(SHOW_CHECKLIST, True)
+    return True
 
 
 def _new_application():
@@ -114,7 +123,7 @@ def setup_main(role_lock: str = "") -> int:
     from app.desktop.setup import SetupWizard
     _new_application()
     wizard = SetupWizard(load_deployment_config(), role_locked=role_lock or None)
-    return 0 if wizard.exec() == QDialog.DialogCode.Accepted else 1
+    return 0 if _run_wizard(wizard) else 1
 
 
 def main():

@@ -123,6 +123,7 @@ class StaffNotification(Base):
     """Something the mall should know (new application, plan changed, ...). Shown to staff and sent to alert recipients."""
 
     __tablename__ = "staff_notifications"
+    __table_args__ = (Index("uq_staff_notifications_dedupe_key", "dedupe_key", unique=True),)
     id: Mapped[int] = mapped_column(primary_key=True)
     site_id: Mapped[int] = mapped_column(Integer, nullable=False, default=DEFAULT_SITE_ID, server_default=str(DEFAULT_SITE_ID), index=True)
     kind: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
@@ -133,6 +134,7 @@ class StaffNotification(Base):
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow, index=True)
     read_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True, index=True)
     read_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(80), nullable=True)      # one row for each key; empty: no limit
 
 
 class NotificationDelivery(Base):
