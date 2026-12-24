@@ -55,6 +55,8 @@ class MainWindow(DesktopShell):
             self.add_page(api.nav_label("vehicles", "Vehicles"), Vehicles)
         if api.nav_page("dashboard"):
             self.add_page(api.nav_label("dashboard", "Dashboard"), Dashboard)
+        if api.can("manager.view") and api.nav_page("reports"):      # one module holds both
+            self.add_page("Manager", ManagerPage)
         if api.nav_page("plates"):
             self.add_page(api.nav_label("plates", "Detections"), PlateEnginePage)
         if api.nav_page("reports"):
@@ -83,6 +85,9 @@ class MainWindow(DesktopShell):
             self.add_page(api.nav_label("hardware", "Hardware Lab"), Hardware)
         if api.nav_page("sim"):
             self.add_page(api.nav_label("sim", "Testing & Simulation"), SimPage)
+        # A Manager or Owner looks: nothing here to add, edit, open or set up.
+        self.only_looks=api.can("manager.view") and all(
+            self.nav.item(i).data(Qt.ItemDataRole.UserRole) in ("Manager", api.nav_label("reports", "Reports")) for i in range(self.nav.count()))
         self.nav.currentRowChanged.connect(self._show_page)
         self._filter_navigation("")
         self.statusBar().showMessage("Choose a workspace page")
@@ -372,26 +377,28 @@ class MainWindow(DesktopShell):
             self.addAction(act)
             return act
         menu=self.menuBar().addMenu("&Actions")
-        menu.addAction(add_act("Add", "Ctrl+N", self._shortcut_add, "Add camera, gate, vehicle, or user"))
-        menu.addAction(add_act("Edit", "Ctrl+E", self._shortcut_edit, "Edit the selected row"))
-        menu.addAction(add_act("Delete", ["Delete", "Ctrl+Backspace"], self._shortcut_delete, "Delete the selected row"))
-        menu.addSeparator()
-        menu.addAction(add_act("Open gate", "F8", lambda: self._shortcut_barrier("open"), "Open the selected barrier"))
-        menu.addAction(add_act("Close gate", "F9", lambda: self._shortcut_barrier("close"), "Close the selected barrier"))
-        menu.addAction(add_act("Read plate and print ticket", "F6", lambda: self._shortcut_fallback("entry_fallback"),
-                               "The entry camera missed a car: read now and print its ticket"))
-        menu.addAction(add_act("Scan ticket to exit", "F7", lambda: self._shortcut_fallback("exit_scan"),
-                               "Let a car out by scanning its ticket QR code"))
+        if not self.only_looks:
+            menu.addAction(add_act("Add", "Ctrl+N", self._shortcut_add, "Add camera, gate, vehicle, or user"))
+            menu.addAction(add_act("Edit", "Ctrl+E", self._shortcut_edit, "Edit the selected row"))
+            menu.addAction(add_act("Delete", ["Delete", "Ctrl+Backspace"], self._shortcut_delete, "Delete the selected row"))
+            menu.addSeparator()
+            menu.addAction(add_act("Open gate", "F8", lambda: self._shortcut_barrier("open"), "Open the selected barrier"))
+            menu.addAction(add_act("Close gate", "F9", lambda: self._shortcut_barrier("close"), "Close the selected barrier"))
+            menu.addAction(add_act("Read plate and print ticket", "F6", lambda: self._shortcut_fallback("entry_fallback"),
+                                   "The entry camera missed a car: read now and print its ticket"))
+            menu.addAction(add_act("Scan ticket to exit", "F7", lambda: self._shortcut_fallback("exit_scan"),
+                                   "Let a car out by scanning its ticket QR code"))
         refresh_action=add_act("Refresh", ["F5", "Ctrl+R"], self._shortcut_refresh, "Reload this page")
         menu.addAction(refresh_action)
         menu.addSeparator()
-        menu.addAction(add_act(
-            "Repair / reconfigure deployment",
-            "Ctrl+Shift+D",
-            self._reconfigure_deployment,
-            "Correct the saved Site Server, node, or database settings",
-        ))
-        menu.addSeparator()
+        if not self.only_looks:
+            menu.addAction(add_act(
+                "Repair / reconfigure deployment",
+                "Ctrl+Shift+D",
+                self._reconfigure_deployment,
+                "Correct the saved Site Server, node, or database settings",
+            ))
+            menu.addSeparator()
         if not getattr(api, "signed_in_as_device", False):
             # An enrolled kiosk signs itself in again; only people switch accounts.
             menu.addAction(add_act("My sign-in…", [], self.my_sign_in, "Change your password, or turn on two-step sign-in"))
@@ -567,6 +574,18 @@ class MainWindow(DesktopShell):
             return
         QMessageBox.information(self, "Barrier", "Open Live Gates or Gates, then select one side.")
     def _shortcut_help(self):
+        if self.only_looks:
+            QMessageBox.information(
+                self, "Keyboard shortcuts",
+                "Ctrl+K    Find a workspace page\n"
+                "Ctrl++ / Ctrl+-    Resize text (Ctrl+0 to reset)\n"
+                "F5        Refresh this page\n"
+                "F11       Focus workspace / restore navigation\n"
+                "Ctrl+M    Hide / restore menu bar\n"
+                "Ctrl+L    Sign out or switch user\n"
+                "F1        This help",
+            )
+            return
         QMessageBox.information(
             self,
             "Keyboard shortcuts",

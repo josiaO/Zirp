@@ -310,17 +310,31 @@ def test_navigation_filter_preserves_lazy_page_indexes(application, fixture_ui):
     assert sorted(fixture_api.requests) == ["/backup", "/reports/options"]
 
 
-def test_a_manager_sees_the_reports_and_no_page_of_the_operators(application, fixture_ui, monkeypatch):
+def test_a_manager_sees_two_pages_and_no_command_of_the_operators(application, fixture_ui, monkeypatch):
     fixture_api, _settings = fixture_ui
     held = {"manager.view", "manager.plates", "reports.view"}
     monkeypatch.setattr(fixture_api, "can", lambda permission: permission in held)
     monkeypatch.setattr(fixture_api, "nav_page", lambda page: page == "reports")
     window = main.MainWindow()
-    assert [window.nav.item(index).text() for index in range(window.nav.count())] == ["Reports"]
-    window._show_page(0)
-    page = window.pages[0]
+    names = [window.nav.item(index).text() for index in range(window.nav.count())]
+    assert sorted(names) == ["Manager", "Reports"] and window.nav.item(0).text() == "Manager"
+    commands = {action.text() for action in window.actions()}
+    assert not commands & {"Add", "Edit", "Delete", "Open gate", "Close gate", "Read plate and print ticket", "Scan ticket to exit",
+                           "Repair / reconfigure deployment"}
+    assert {"Refresh", "My sign-in…", "Sign out / Switch user"} <= commands
+    window._show_page(1)
+    page = window.pages[1]
     assert isinstance(page, desk.ReportsPage) and page.backup_status.parentWidget().isHidden()
     assert "/backup" not in fixture_api.requests            # not asked for what the server would refuse
+
+
+def test_an_admin_keeps_every_command_and_has_the_manager_page(application, fixture_ui, monkeypatch):
+    fixture_api, _settings = fixture_ui
+    monkeypatch.setattr(fixture_api, "can", lambda permission: True)
+    window = main.MainWindow()
+    names = [window.nav.item(index).text() for index in range(window.nav.count())]
+    assert "Manager" in names and names[0] != "Manager" and "Dashboard" in names
+    assert {"Add", "Open gate", "Repair / reconfigure deployment"} <= {action.text() for action in window.actions()}
 
 
 def test_shared_toolbar_action_uses_existing_refresh_dispatch(application, fixture_ui, monkeypatch):

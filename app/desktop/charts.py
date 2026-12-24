@@ -92,6 +92,9 @@ class Series:
 class ChartData:
     labels: list[str] = field(default_factory=list)
     series: list[Series] = field(default_factory=list)
+    names: list[str] = field(default_factory=list)      # the label in full, for the hover text
+    marks: list[bool] = field(default_factory=list)     # points of a line to ring, and what the ring means
+    mark_text: str = ""
 
 
 class _PlotBase(QWidget):
@@ -183,10 +186,12 @@ class _PlotBase(QWidget):
             self.hover = index
             self.update()
         if index >= 0:
-            lines = [f"<b>{self.data.labels[index]}</b>"]
+            lines = [f"<b>{(self.data.names or self.data.labels)[index]}</b>"]
             for s in self.data.series:
                 value = s.values[index] if index < len(s.values) else None
                 lines.append(f"{i18n.tr(s.name)}: {s.text(value)}")
+            if index < len(self.data.marks) and self.data.marks[index]:
+                lines.append(i18n.tr(self.data.mark_text))
             QToolTip.showText(event.globalPosition().toPoint(), "<br>".join(lines), self)
         else:
             QToolTip.hideText()
@@ -276,6 +281,10 @@ class LineChart(_PlotBase):
             painter.fillPath(fill, area)
             painter.setPen(QPen(colour, 2)); painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(path)
+        painter.setPen(QPen(text_colour(self), 1.5)); painter.setBrush(self.palette().base())
+        for i, point in points:
+            if i < len(self.data.marks) and self.data.marks[i]:
+                painter.drawEllipse(point, 4, 4)
         if 0 <= self.hover < count:
             x = rect.left() + slot * (self.hover + 0.5)
             painter.setPen(QPen(grid_colour(self), 1, Qt.PenStyle.DashLine))

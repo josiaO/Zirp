@@ -19,9 +19,6 @@ LANE_STATE_COLOURS = {"online": "good", "ready": "good", "degraded": "warning", 
 DASHBOARD_PERIODS = (("today", "Today"), ("yesterday", "Yesterday"), ("7d", "Last 7 days"), ("30d", "Last 30 days"))
 COMPARED_WITH = {"today": "vs yesterday so far", "yesterday": "vs the day before",
                  "7d": "vs the 7 days before", "30d": "vs the 30 days before"}
-VISITOR_KINDS = {"CASUAL": "Pay per visit", "SUBSCRIBER": "Subscribers", "REGISTERED": "Registered",
-                 "VIP": "VIP", "VVIP": "VVIP", "SEASON": "Season", "VISITOR": "Visitor pass",
-                 "GROUP": "Linked cars"}
 TWO_COLUMNS_FROM = 980   # narrower than this, the charts stack in one column
 
 

@@ -15,6 +15,7 @@ from .theme import APPEARANCES, apply_appearance, saved_appearance
 
 PAGE_DESCRIPTIONS = {
     "Dashboard": "Site overview, lane condition, and items needing attention.",
+    "Manager": "Is the money right, what needs you, and how the business is doing.",
     "Live Gates": "Monitor cameras and inspect a vehicle. Manual commands apply to one selected side only.",
     "Sessions": "Find a visit, review its evidence, and manage the operator workflow.",
     "Parking Sessions": "Find a visit, review its evidence, and manage the operator workflow.",

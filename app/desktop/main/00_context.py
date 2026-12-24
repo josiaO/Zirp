@@ -35,13 +35,14 @@ from app.desktop.kiosk_setup import NO_CODE, SetupCodeDialog, open_kiosk_network
 from app.desktop.control_center import ControlCenter, provider_test_text
 from app.desktop.checklist import ChecklistPage
 from app.desktop.daily_close import DailyClose
+from app.desktop.manager import ManagerPage
 from app.desktop.integrations import CopyLine, InternetAccess, MoneyBadge, Overview, OwnerDigest, RecipientTable
 from app.desktop.fold_help import add_help, all_help_button, with_help
 from app.desktop.settings_help import HELP as SETTINGS_HELP
 from app.desktop.cyber import ACCENTS, NAME as CYBER
 from app.desktop.theme import APPEARANCES, apply_appearance, state_colour
 
-from app.desktop.presentation import configure_table, label_for, page_viewport, prepare_page
+from app.desktop.presentation import VISITOR_KINDS, configure_table, label_for, page_viewport, prepare_page
 
 from app.desktop.shell import DesktopShell
 from app.desktop import i18n as screen_language
