@@ -37,12 +37,48 @@ $z = "C:\Program Files\Zirp\bin\zirpctl.ps1"
 & $z services start
 & $z backup -Label manual        # database dump now
 & $z report                      # deployment report: logs\install\deployment-report-latest.md
+& $z service-accounts status     # which Windows accounts the services use (below)
+& $z lane-login list             # which database login each lane PC uses (below)
 & $z rollback                    # back to the previous version
 & $z rollback -RestoreDatabase   # ...and the database from before the update
 ```
 
 Start menu shortcuts: **Zirp status and versions**, **Zirp logs** and **Zirp
 startup check**.
+
+## Fewer rights for services and lane PCs
+
+Two settings, both off until you switch them on. Try each on one computer first
+and take a car in and out before you do the next.
+
+**Service accounts.** As installed, the services run as LocalSystem, and anyone
+signed in to Windows can start and stop them. With
+
+```powershell
+& $z service-accounts restricted
+```
+
+each service runs under its own Windows account (`NT SERVICE\SmartParkSiteService`
+and so on). It has no password and no administrator rights, and can write only
+the folders under `C:\ProgramData\SmartParkEdge` it needs. Only administrators and
+members of the local group **Zirp technicians** can start and stop Zirp;
+everyone else can still see whether it runs. Add someone with:
+
+```powershell
+Add-LocalGroupMember -Group "Zirp technicians" -Member NAME
+```
+
+They sign out and in again. If a service doesn't run under its new account, the
+command goes back to the old accounts by itself. The choice stays through
+updates; uninstalling Zirp forgets it. Test afterwards: a car in and out,
+barriers, photos, printing, live video and a backup copy to another computer.
+To go back: `& $z service-accounts standard`. The nightly backup still runs as
+SYSTEM, and a camera SDK host that starts at sign-in still runs as that user.
+
+**A database login for each lane PC.** As installed, an Edge Node uses the
+site's own database login, which may change everything. To give it one that can
+only do a lane's work, see
+[A login for each lane PC](database.md#a-login-for-each-lane-pc).
 
 ## Is it healthy?
 

@@ -15,7 +15,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
     full_name: Mapped[str] = mapped_column(String(160), default="")
-    password_hash: Mapped[str] = mapped_column(String(300))
+    # Read only where a password is checked: a lane PC's own database login may not read it (app/lane_login.py).
+    password_hash: Mapped[str] = mapped_column(String(300), deferred=True)
     status: Mapped[str] = mapped_column(String(30), default=UserStatus.ACTIVE.value)
     # The password came from somebody else (first run, a reset): it only lets its owner choose a new one.
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sql_false())

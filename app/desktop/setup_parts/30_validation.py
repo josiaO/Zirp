@@ -90,7 +90,8 @@ class _SetupValidationMixin:
 
         from app.database_config import database_url
         from app.models import Node, Role, Site, User, UserRole
-        from app.services.node_authorization import hash_node_credential
+        from app.lane_login import is_lane_login
+        from app.services.node_authorization import hash_node_credential, verify_node_credential
 
         engine = _wizard_engine(database_url(db_config, password=self.pg_password.text() or None))
         try:
@@ -100,6 +101,12 @@ class _SetupValidationMixin:
                     raise RuntimeError("The Site Server has no site to pair this node with.")
                 identity = str(settings.node_id).strip()
                 node = db.scalar(select(Node).where(Node.node_id == identity))
+                if is_lane_login(db):
+                    # This computer's own login cannot change accounts, and does not have to: it was paired before.
+                    if node is None or not verify_node_credential(node.credential_hash, self.node_password.text()):
+                        raise RuntimeError("Pairing needs the site's own database login. With this computer's own login, "
+                                           "enter the node name and password it was paired with.")
+                    return
                 if node is None:
                     node = Node(node_id=identity, site_id=site.id, node_type="EDGE_NODE")
                     db.add(node)

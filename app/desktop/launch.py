@@ -375,7 +375,8 @@ def _stop_windows_service(name: str) -> None:
 
 def _service_failure(name: str) -> RuntimeError:
     return RuntimeError(
-        f"Windows service '{name}' could not be started. Open services.msc to see its status, and check "
+        f"Windows service '{name}' could not be started. If this account may not start Zirp, ask an administrator "
+        f"or a member of 'Zirp technicians'. Open services.msc to see its status, and check "
         f"{_log_dir() / 'services' / (name + '.log')}. The desktop will not start a second copy."
     )
 
@@ -407,7 +408,8 @@ def _needed(module: str, needs: dict) -> bool:
 def _ensure_windows_services(root: Path, local_url: str) -> None:
     """Services own the runtime: start what is stopped, never spawn duplicates."""
     if _windows_service_state(_SERVICE_HVX) is not None:
-        if not _start_windows_service(_SERVICE_HVX):
+        # Someone who may not start services can still open the desktop while they run.
+        if _windows_service_state(_SERVICE_HVX) != "RUNNING" and not _start_windows_service(_SERVICE_HVX):
             raise _service_failure(_SERVICE_HVX)
     elif _scheduled_task_exists("SmartPark HVX Host"):
         # The vendor SDK host stays a logon task until proven in Session 0.

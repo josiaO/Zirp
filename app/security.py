@@ -140,6 +140,11 @@ def authenticate_processing_node(db: Session, username: str, password: str) -> U
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node username or password")
     canonical_username = load_deployment_config().node_username.strip()
 
+    from .lane_login import is_lane_login
+
+    # With its own database login this computer cannot read or repair accounts;
+    # the node credential, which the setup wizard sets to the same password, decides.
+    restricted = is_lane_login(db)
     user = db.scalar(
         select(User)
         .options(selectinload(User.roles).selectinload(UserRole.role))
@@ -156,7 +161,7 @@ def authenticate_processing_node(db: Session, username: str, password: str) -> U
     # Prefer the existing scoped UI account.  If setup was interrupted or an
     # older installer created only the node registry row, verify the source
     # credential and repair that account atomically.
-    if user is not None and verify_password(user.password_hash, password):
+    if user is not None and not restricted and verify_password(user.password_hash, password):
         return user
 
     node = db.scalar(select(Node).where(Node.node_id == str(settings.node_id).strip()))
@@ -164,6 +169,12 @@ def authenticate_processing_node(db: Session, username: str, password: str) -> U
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node username or password")
     if not verify_node_credential(node.credential_hash, password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node username or password")
+
+    if restricted:
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                detail="This lane computer has no account yet. Pair it again with the site login.")
+        return user
 
     role = db.scalar(select(Role).where(Role.name == "Processing Node"))
     if role is None:

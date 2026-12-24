@@ -414,6 +414,13 @@ def _prepare_site_database(engine, processing_node: bool) -> None:
             )
     else:
         ensure_schema()
+        from app.lane_login import refresh as refresh_lane_logins
+
+        try:
+            if refresh_lane_logins(engine):
+                log.info("Lane computers' database logins have their rights")
+        except Exception as exc:  # the lanes keep the rights they had
+            log.warning("rights of the lane computers' database logins could not be set: %s", redact_text(repr(exc)))
     from app.services.control_center import load_at_start
 
     load_at_start("site-service")
@@ -651,6 +658,21 @@ from sqlalchemy.exc import OperationalError as _DbOperationalError, TimeoutError
 
 app.add_exception_handler(_DbOperationalError, _database_link_down)
 app.add_exception_handler(_DbPoolTimeout, _database_link_down)
+
+
+async def _database_refused(request: Request, exc: Exception):
+    """A lane PC with its own database login was asked for something only the Site Server may do."""
+    if type(getattr(exc, "orig", None)).__name__ != "InsufficientPrivilege":
+        return await _redacted_unhandled_exception(request, exc)
+    from app.lane_login import FAILED
+
+    log.warning("the database login may not do %s %s", request.method, request.url.path)
+    return JSONResponse({"detail": FAILED}, status_code=403)
+
+
+from sqlalchemy.exc import ProgrammingError as _DbProgrammingError  # noqa: E402
+
+app.add_exception_handler(_DbProgrammingError, _database_refused)
 from app.api.module_routes import ModuleRoute
 from app.services.public_ingress import PublicIngressGuard
 app.router.route_class = ModuleRoute

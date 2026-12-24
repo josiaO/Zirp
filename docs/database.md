@@ -113,6 +113,48 @@ settings and says what is missing. By hand:
   then reload (`SELECT pg_reload_conf();`).
 - Windows Firewall: allow inbound TCP 5432 from the site subnet only.
 
+### A login for each lane PC
+
+As installed, an Edge Node uses the site's own database login, which owns every
+table: whoever breaks into one lane PC can change every visit, payment and user.
+A lane PC can have its own login instead. It reads what a lane needs, writes
+visits, photos, decisions and barrier commands, and changes only the cameras of
+its own gates. It can't change users, prices or payments, delete visits or audit
+rows, change tables, or read passwords. Do one lane first:
+
+1. Update the Site Server and the lane PC to this version. Pair the lane PC with
+   the setup wizard as usual, and give it its gates.
+2. On the Site Server, as administrator (a PostgreSQL that Zirp didn't install asks
+   for its administrator's password):
+
+   ```powershell
+   & "C:\Program Files\Zirp\bin\zirpctl.ps1" lane-login list
+   & "C:\Program Files\Zirp\bin\zirpctl.ps1" lane-login add -Node LANE-NAME
+   ```
+
+   It shows the login and its password once, and adds a line for lane logins to
+   `pg_hba.conf`. PostgreSQL doesn't restart.
+3. On the lane PC, as administrator, with that login:
+
+   ```powershell
+   & "C:\Program Files\Zirp\bin\zirpctl.ps1" lane-login use -User LOGIN
+   ```
+
+   It tries the login first, restarts Zirp, and goes back by itself if Zirp doesn't run.
+4. Take a car in and out. If something doesn't work, run `lane-login undo` on the
+   lane PC. If all is well, run `lane-login keep`: it removes the site login's
+   password from that computer.
+
+When every lane PC has its own login, change the site login's password, because
+the lane PCs knew it, and delete its `samenet` line from `pg_hba.conf`. If a lane PC is lost or
+stolen, `lane-login remove -Node LANE-NAME` on the Site Server ends its access at
+once; `lane-login add` again gives a new password. The Site Service gives the
+logins their rights again at every start, so also after an update or a restore.
+
+Lane PCs still share some things: any of them can write visits and photos for
+the whole site, and end or prolong a sign-in. Setting up a new lane PC still needs
+the site login once.
+
 When an Edge Node can't connect, its wizard tells you which of these it is:
 
 | What the wizard says | Cause |
