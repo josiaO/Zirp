@@ -1,93 +1,100 @@
 name: ci
 
+# Zirp is a Windows product, so everything that runs its code runs on Windows.
+# The Linux jobs only run tools that read the files.
+
 on:
   push:
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   # A clean checkout must import. This job exists because app/models/ was once
   # swallowed by a bare `models/` line in .gitignore, so every fresh clone
   # failed with ImportError while the developer's machine kept working.
   import-check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install dependencies
-        run: python -m pip install -r requirements.txt
-      - name: Required source is tracked
-        run: |
-          test -f app/models/__init__.py
-          test -n "$(git ls-files app/models)"
-      - name: Import the application from a clean checkout
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          export XDG_DATA_HOME="$RUNNER_TEMP/xdg"
-          python -c "import app.api_main, app.models; assert hasattr(app.models, 'ParkingSession')"
-          python -c "import app.site_service, app.media_service, app.recognition_worker"
-
-  test:
-    needs: import-check
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install dependencies
-        run: python -m pip install -r requirements.txt
-      - name: Compile
-        run: python -m compileall app tools
-      - name: Test
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          export XDG_DATA_HOME="$RUNNER_TEMP/xdg"
-          pytest -q -o faulthandler_timeout=300
-
-  windows:
-    needs: import-check
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           architecture: x64
+          cache: pip
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
+      - name: Required source is tracked
+        shell: pwsh
+        run: |
+          if (-not (Test-Path app/models/__init__.py) -or -not (git ls-files app/models)) { throw "app/models is not in the repository" }
       - name: Compile
         run: python -m compileall app tools
-      - name: Import the application
+      - name: Import the application from a clean checkout
         env:
           QT_QPA_PLATFORM: offscreen
         shell: pwsh
         run: |
           $env:PROGRAMDATA = Join-Path $env:RUNNER_TEMP "programdata"
           python -c "import app.api_main, app.models; assert hasattr(app.models, 'ParkingSession')"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -c "import app.site_service, app.media_service, app.recognition_worker"
-      - name: Fast test subset
+          exit $LASTEXITCODE
+
+  # The whole suite, in four parts that run side by side. tests/conftest.py
+  # gives each run its own data folder and database.
+  test:
+    needs: import-check
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Test (part ${{ matrix.part }} of 0-3)
         env:
           QT_QPA_PLATFORM: offscreen
+          PART: ${{ matrix.part }}
         shell: pwsh
         run: |
-          $env:PROGRAMDATA = Join-Path $env:RUNNER_TEMP "programdata"
-          pytest -q -o faulthandler_timeout=300 `
-            tests/test_parking_engine.py `
-            tests/test_parking_entry.py `
-            tests/test_parking_exit.py `
-            tests/test_parking_tariff.py `
-            tests/test_windows_ready.py `
-            tests/test_windows_installer.py `
-            tests/test_compiled_release.py `
-            tests/test_platform_migrations_secrets.py `
-            tests/test_windows_service_recovery.py
+          $all = @(Get-ChildItem tests -Filter test_*.py | Sort-Object Name | ForEach-Object { "tests/$($_.Name)" })
+          $mine = @(0..($all.Count - 1) | Where-Object { $_ % 4 -eq [int]$env:PART } | ForEach-Object { $all[$_] })
+          Write-Host "$($mine.Count) of $($all.Count) test files"
+          python -X faulthandler -m pytest -q -o faulthandler_timeout=300 --durations=15 @mine
+          exit $LASTEXITCODE
+
+  # Every commit, not only the last one: a key that was removed again is still
+  # public. Found values are masked in the log.
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Get gitleaks
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/gitleaks" && tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+      - name: Look for committed secrets
+        run: |
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --redact --no-banner --verbose .
 
   lint:
     # Non-blocking until the existing findings are triaged (Phase 6.6).
@@ -105,4 +112,3 @@ jobs:
         run: ruff check app tools tests --output-format=github
       - name: Mypy (domain and application layers)
         run: mypy app/domain app/application
-

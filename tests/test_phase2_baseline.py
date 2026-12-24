@@ -263,3 +263,17 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn("python -m compileall app tools", text)
         self.assertIn("pytest -q", text)
         self.assertIn("pull_request", text)
+
+    def test_the_whole_suite_runs_on_windows_and_commits_are_checked_for_secrets(self):
+        import yaml
+
+        jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            if any("pytest" in step.get("run", "") for step in job["steps"]):
+                self.assertEqual(job["runs-on"], "windows-latest", name)
+        steps = "\n".join(step.get("run", "") for step in jobs["test"]["steps"])
+        self.assertIn("Get-ChildItem tests -Filter test_*.py", steps)      # every file, not a chosen list
+        self.assertIn("-eq [int]$env:PART", steps)
+        self.assertEqual(jobs["test"]["strategy"]["matrix"]["part"], [0, 1, 2, 3])
+        self.assertIn("% 4 ", steps)
+        self.assertIn("--redact", "\n".join(step.get("run", "") for step in jobs["secrets"]["steps"]))

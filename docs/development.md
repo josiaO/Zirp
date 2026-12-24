@@ -34,7 +34,11 @@ npm run dev                         # http://localhost:3000
 pytest -q
 ```
 
-That's around 1,400 tests and takes a few minutes. Some tests only run when
+That's around 2,400 tests and takes about half an hour in one go. GitHub runs
+all of them on Windows in four parts side by side (`.github/workflows/ci.yml`),
+and checks every commit for secrets with gitleaks. The tests make their own
+data folder and database, and to them this PC has no Zirp services, so they
+don't touch a site that runs on the same PC. Some tests only run when
 you give them a **throwaway** PostgreSQL database. They drop and recreate every
 table, so never point them at a real site:
 
@@ -64,8 +68,6 @@ Two things to watch:
   the repo to `sys.path`.
 - Guard `pytest.main()` with `if __name__ == "__main__":`, or the
   multiprocessing tests will start the whole suite again in every child.
-- Set `SMARTPARK_ENV_FILE` to an empty file, or the tests read the PC's real
-  `zirp.env`.
 
 ## Conventions
 
