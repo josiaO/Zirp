@@ -163,6 +163,43 @@ Each step is usable alone and gets its own commits and tests.
 7. **Digest.**
 8. **Desktop** Manager page.
 
+**Step 3 is done:** `app/services/manager_view.py` (summary and trends),
+`manager_items.py` (lists and single items), `site_health.py` (status in plain
+words) and `app/api/manager.py` (the four routes). What the building settled:
+
+- **Two new site settings**, on the desktop under Settings, Site: *Parking
+  spaces* and *Long stay after* (24 hours unless changed). They belong to the
+  site of that page; another site in the same database shows only its count.
+- **Amounts that did not match** wait for 30 days and then leave the list,
+  because nothing in Zirp closes them. They still count as failed payments.
+- **Cash at risk** for a person who was never counted looks back 30 days. Until
+  the daily close exists (step 5) that is every person; a kiosk already starts
+  at its last cash-box count.
+- **Free minutes** for the estimate are the longer of the day's and the night's,
+  so that no stay is suspected by mistake.
+- **Typed reasons** are shown only when the same words were used three times or
+  more and hold no digit, since a reason may name a car. The rest is "Other".
+- **A lane PC that was never connected** is "Needs attention", not "Down".
+- **One item** can be opened only while it is on its list, and is written in the
+  audit log as `manager.item_view`, without the plate.
+- The plate accuracy in the reports is now counted by the database too.
+
+Measured like step 1, with 400,000 plate reads added (6 months), first call.
+The site status checks are part of it. An answer is then kept for 20 seconds,
+the trends for 5 minutes.
+
+| | First call |
+|---|---|
+| Summary, today | 1.3 s |
+| Summary, 30 days | 1.9 s |
+| Trends, 30 days | 1.1 s |
+| Trends, 90 days | 2.2 s |
+| A list, 50 rows of 30 days | 0.5 s or less |
+| One item | 0.2 s |
+| Report, 30 days, plate reads included | 2.1 s |
+
+Migration `0030_manager_view` adds the two indexes this needs.
+
 **Step 2 is done:** `tests/test_view_only_roles.py` tries every route with both
 roles. If a site already made its own role called Manager or Owner, that role
 stays as the site made it.
@@ -196,7 +233,7 @@ without the cache. "Before" is the old code without the new indexes.
 | Report, 30 days | 9.9 s | 1.0 s |
 
 These reports had no plate reads in the test data; the plate accuracy part is
-still counted one read at a time and is moved to the database in step 3.
+counted one read at a time then, and moved to the database in step 3.
 
 ## Not included
 
