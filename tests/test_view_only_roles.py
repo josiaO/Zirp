@@ -24,7 +24,9 @@ OWN_SIGN_IN = {
 MAY_READ = {
     "/auth/me", "/auth/second-factor", "/modules/navigation",
     "/reports/summary", "/reports/export.csv", "/reports/payments.csv",
+    "/manager/summary", "/manager/trends", "/manager/items",
 }
+ONLY_MANAGER = {"/manager/items/{kind}/{number}"}       # one item with its plate and photo
 # Called without a person's sign-in. A route that shows up here by accident is open to everybody.
 NO_PERSON = {
     # the sign-in itself; logout and the media token need the session's own token
@@ -124,7 +126,8 @@ def test_every_route_but_their_own_refuses_them(site):
                 allowed[role].add((method, route.path, answer.status_code))
     assert tried > 200
     for role in ROLES:
-        assert {(method, path) for method, path, _status in allowed[role]} == {("GET", path) for path in MAY_READ}, allowed[role]
+        expected = MAY_READ | (ONLY_MANAGER if role == "Manager" else set())
+        assert {(method, path) for method, path, _status in allowed[role]} == {("GET", path) for path in expected}, allowed[role]
 
 
 def test_routes_without_a_sign_in_are_all_known(site):

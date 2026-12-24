@@ -50,7 +50,7 @@ def modules_for_route(path: str) -> tuple[str, ...]:
                  "subscription-plans": "parking.subscribers", "subscription-applications": "parking.subscribers",
                  "staff-notifications": "parking.subscribers",
                  "alpr": "recognition.alpr", "recognition": "recognition.alpr",
-                 "captures": "recognition.alpr", "reports": "reports", "ai": "recognition.alpr",
+                 "captures": "recognition.alpr", "reports": "reports", "manager": "reports", "ai": "recognition.alpr",
                  "media": "media.streaming", "printers": "parking.sessions",
                  "manual-opens": "access.gates"}
     if path == "/settings/parking":

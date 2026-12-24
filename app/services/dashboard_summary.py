@@ -28,18 +28,24 @@ from app.services.kiosk_lookup import format_stay
 from app.services.site_policy import as_site_local, format_money, site_policy
 
 PERIODS = ("today", "yesterday", "7d", "30d")
+MANAGER_PERIODS = ("today", "7d", "30d", "week", "month")      # this week from Monday, this month from the 1st
 CONNECTED_CAMERA_STATES = ("SDK_CONNECTED", "VIDEO_CONNECTED")
 
 
 def period_bounds(period: str, now: datetime, policy: dict) -> dict[str, Any]:
     """Start, end and bucket size of ``period`` in UTC, with the period before it."""
-    period = period if period in PERIODS else "today"
+    period = period if period in (*PERIODS, *MANAGER_PERIODS) else "today"
     local_now = as_site_local(now, policy)
     midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
     if period == "today":
         start, step, buckets = midnight, timedelta(hours=1), 24
     elif period == "yesterday":
         start, step, buckets = midnight - timedelta(days=1), timedelta(hours=1), 24
+    elif period == "week":
+        start, step, buckets = midnight - timedelta(days=midnight.weekday()), timedelta(days=1), 7
+    elif period == "month":
+        start = midnight.replace(day=1)
+        step, buckets = timedelta(days=1), ((start + timedelta(days=32)).replace(day=1) - start).days
     else:
         days = 7 if period == "7d" else 30
         start, step, buckets = midnight - timedelta(days=days - 1), timedelta(days=1), days
@@ -47,7 +53,7 @@ def period_bounds(period: str, now: datetime, policy: dict) -> dict[str, Any]:
     # Compare like with like: a period still running is compared with the
     # period before up to the same point.
     elapsed = min(local_now, end) - start
-    previous_start = start - (end - start)
+    previous_start = (start - timedelta(days=1)).replace(day=1) if period == "month" else start - (end - start)
     return {
         "period": period,
         "start": start.astimezone(timezone.utc),
@@ -56,7 +62,8 @@ def period_bounds(period: str, now: datetime, policy: dict) -> dict[str, Any]:
         "step": step,
         "buckets": buckets,
         "previous_start": previous_start.astimezone(timezone.utc),
-        "previous_until": (previous_start + elapsed).astimezone(timezone.utc),
+        # A shorter month ends before the same day of this one.
+        "previous_until": min(previous_start + elapsed, start).astimezone(timezone.utc),
         "local_start": start,
     }
 
