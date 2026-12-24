@@ -22,12 +22,14 @@ someone can look at what the camera saw.
 from __future__ import annotations
 
 import collections
+import itertools
 import logging
 import threading
 import time
 from pathlib import Path
 
 log = logging.getLogger("smartpark")
+_image_number = itertools.count()
 
 KEEP_MISSES = 300
 KEEP_IMAGE_FOR = {"no_plate_box", "unread", "not_run", "calibration_refused"}
@@ -88,8 +90,11 @@ def misses_dir() -> Path:
 def _keep_image(camera_id: int, outcome: str, jpeg: bytes) -> None:
     folder = misses_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    (folder / f"cam{camera_id}-{stamp}-{int(time.time() * 1000) % 1000:03d}-{outcome}.jpg").write_bytes(jpeg)
+    now = time.time()
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+    # Numbered too: two events in the same millisecond must not overwrite each other's image.
+    name = f"cam{camera_id}-{stamp}-{int(now * 1000) % 1000:03d}-{next(_image_number) % 10000:04d}-{outcome}.jpg"
+    (folder / name).write_bytes(jpeg)
     files = sorted(folder.glob("*.jpg"), key=lambda p: p.stat().st_mtime)
     for old in files[:-KEEP_MISSES]:
         old.unlink(missing_ok=True)
