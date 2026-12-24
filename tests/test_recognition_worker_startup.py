@@ -36,8 +36,9 @@ def test_worker_refuses_to_start_unconfigured_installation():
 
 def test_worker_module_entrypoint_is_executable_without_starting_a_configured_worker(tmp_path):
     env = os.environ.copy()
-    env["XDG_DATA_HOME"] = str(tmp_path / "data")
+    env["XDG_DATA_HOME"] = env["PROGRAMDATA"] = str(tmp_path / "data")
     env["SMARTPARK_HOME"] = str(Path(__file__).resolve().parents[1])
+    env["SMARTPARK_SKIP_INSTANCE_LOCK"] = "1"      # a site PC already runs a worker, and the lock is for the whole PC
     result = subprocess.run(
         [sys.executable, "-m", "app.recognition_worker"],
         cwd=Path(__file__).resolve().parents[1],

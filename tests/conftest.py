@@ -1,8 +1,21 @@
 """Shared test setup."""
 
+import atexit
 import os
+import shutil
+import tempfile
 
 import pytest
+
+# Everything the app writes (database, photos, secrets, logs) goes to a folder
+# made for this run. A development PC can also be a site PC: a plain `pytest`
+# must not open its database or read its deployment.json. Set before any app
+# module is imported, and inherited by the processes that tests start.
+_DATA = tempfile.mkdtemp(prefix="zirp-tests-")
+atexit.register(shutil.rmtree, _DATA, ignore_errors=True)
+for _name in ("PROGRAMDATA", "LOCALAPPDATA", "XDG_DATA_HOME"):
+    os.environ[_name] = _DATA
+os.environ.pop("SMARTPARK_DATABASE_URL", None)
 
 # The latency trace is on by default in the product. Tests that check it build
 # their own TraceWriter in a temporary folder; everything else must not write
@@ -17,11 +30,30 @@ os.environ.setdefault("SMARTPARK_KIOSK_TLS_PORT", "0")
 # zirp.env): on a site PC it sets things like SMARTPARK_ALPR_COUNTRY and the
 # live database, and tests then behave differently from a clean checkout.
 if not os.environ.get("SMARTPARK_ENV_FILE"):
-    import tempfile
-
-    _empty_env = os.path.join(tempfile.mkdtemp(prefix="zirp-tests-"), "zirp.env")
+    _empty_env = os.path.join(_DATA, "zirp.env")
     open(_empty_env, "w").close()
     os.environ["SMARTPARK_ENV_FILE"] = _empty_env
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _this_runs_own_database():
+    """The app's own database file has its tables before the first test.
+
+    Some requests look into it; those tests passed only when an earlier test,
+    or an earlier run in the same folder, had started the whole app.
+    """
+    from app.db import ensure_schema
+
+    ensure_schema()
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _not_set_up_yet():
+    """Starting the app saves its deployment.json; the next module begins on a PC without one."""
+    from app.deployment import config_path
+
+    yield
+    config_path().unlink(missing_ok=True)
 
 
 @pytest.fixture(autouse=True)
@@ -60,24 +92,31 @@ def _reset_public_rate_limits():
 
 
 @pytest.fixture(autouse=True, scope="module")
-def _collect_qt_garbage_on_main_thread():
-    """Free Qt wrappers on the thread that created them.
+def _collect_qt_garbage_on_main_thread(request):
+    """Free Qt objects on the thread that created them, and in a safe order.
 
-    Desktop tests leave PySide6 objects behind. If Python's cyclic GC happens
-    to run on a TestClient worker thread, Shiboken queues their deletion for
-    the main thread, and running that queue later crashed the interpreter
-    (SIGSEGV in BindingManager::runDeletionInMainThread, seen intermittently
-    in test_simulation). Collecting on the main thread after each module
-    keeps Qt garbage from reaching a later module's worker threads (per test
-    tripled the suite's run time).
+    Desktop tests leave PySide6 objects behind. Two things crashed the
+    interpreter: Python's automatic collection starting on a TestClient worker
+    thread (Shiboken then queues the deletion, and running that queue ended in
+    a SIGSEGV), and collecting a page while its worker thread still ran. So no
+    automatic collection during a module, and tests/qt_cleanup.py after it
+    (per test tripled the suite's run time).
     """
-    yield
+    import gc
     import sys
 
     if "PySide6" in sys.modules:
-        import gc
+        gc.disable()
+    try:
+        yield
+        if "PySide6" in sys.modules:
+            from tests import qt_cleanup
 
-        gc.collect()
+            stuck = qt_cleanup.release()
+            if stuck:
+                pytest.fail(f"{request.node.name} left desktop threads running: {', '.join(stuck)}")
+    finally:
+        gc.enable()
 
 
 _LIVE_PORTS = {8760, 8765}      # the Site Service and the camera host, which can move barriers
@@ -119,6 +158,27 @@ def _never_the_live_services(monkeypatch):
             return await _original(self, sock, address)
 
         monkeypatch.setattr(loop, "sock_connect", sock_connect)
+
+
+@pytest.fixture(autouse=True)
+def _no_windows_services_here(monkeypatch):
+    """To every test, this PC has no Zirp service and no scheduled task.
+
+    On a site PC the launcher tests found the real ones and went on to start
+    them. ``sc.exe`` and ``schtasks.exe`` answer "not installed" instead; a
+    test that needs a service replaces the function or ``subprocess.run``.
+    """
+    import subprocess
+
+    class GuardedPopen(subprocess.Popen):
+        def __init__(self, args, *more, **kwargs):
+            program = args if isinstance(args, str) else (args[0] if args else "")
+            name = os.path.basename(str(program).split(" ")[0]).lower()
+            if name in {"sc", "sc.exe", "schtasks", "schtasks.exe"} and "showsid" not in args:   # showsid only calculates
+                args = ["cmd.exe", "/d", "/c", "exit 1060"]
+            super().__init__(args, *more, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", GuardedPopen)
 
 
 @pytest.fixture(autouse=True)

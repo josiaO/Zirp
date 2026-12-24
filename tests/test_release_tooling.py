@@ -63,7 +63,7 @@ class HealthAndCheckTests(unittest.TestCase):
 
     def test_check_passes_on_a_pc_that_is_not_set_up_yet(self):
         folder = Path(tempfile.mkdtemp())
-        env = dict(os.environ, PROGRAMDATA=str(folder), SMARTPARK_LATENCY_TRACE="0")
+        env = dict(os.environ, PROGRAMDATA=str(folder), XDG_DATA_HOME=str(folder), SMARTPARK_LATENCY_TRACE="0")
         env.pop("SMARTPARK_DATABASE_URL", None)   # a database URL alone counts as an existing site
         code = "import sys; sys.path.insert(0, %r); from app.release_tool import main; raise SystemExit(main(['check']))" % str(ROOT)
         out = subprocess.run([sys.executable, "-c", code], env=env, cwd=str(ROOT), capture_output=True, text=True, timeout=120)
