@@ -428,6 +428,16 @@ def server_base_url(config: DeploymentConfig | None = None) -> str:
     return central_server_base_url(config)
 
 
+def installed_release() -> str:
+    """The installed release (its VERSION file); empty in a source checkout."""
+    from app.config import install_directory
+
+    try:
+        return (install_directory() / "VERSION").read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return ""
+
+
 def public_server_identity(config: DeploymentConfig | None = None) -> dict:
     from app.branding import PRODUCT_NAME
 
@@ -436,6 +446,7 @@ def public_server_identity(config: DeploymentConfig | None = None) -> dict:
         "application": PRODUCT_NAME,
         "legacy_application": "SmartPark",
         "version": settings.app_version,
+        "release": installed_release(),
         "installation_id": config.installation_id,
         "server_installation_id": config.installation_id,
         "server_id": config.server_id,

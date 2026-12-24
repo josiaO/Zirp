@@ -1262,6 +1262,7 @@ def logout(token: str | None = Depends(oauth2_scheme), db: Session = Depends(get
 def me(user: User = Depends(current_user_password_due), db: Session = Depends(get_db)):
     from app.services.modules import ensure_modules_initialized, load_config, navigation_items
     from app.security import processing_node_permissions, user_permissions
+    from app.services.site_policy import site_policy
     ensure_modules_initialized(db)
     perms = processing_node_permissions(user_permissions(user))
     cfg = load_config(db)
@@ -1277,6 +1278,8 @@ def me(user: User = Depends(current_user_password_due), db: Session = Depends(ge
             "onboarding_completed": cfg.get("onboarding_completed"),
         },
         "navigation": navigation_items(db, perms),
+        # So that every screen writes times and amounts the site's way.
+        "site": {key: site_policy(db).get(key) for key in ("name", "timezone", "currency", "date_format", "time_format")},
     }
 
 

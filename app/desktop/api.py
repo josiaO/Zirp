@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import platform
 from pathlib import Path
@@ -8,6 +9,10 @@ import httpx
 from app.deployment import central_server_base_url, desktop_base_url, local_node_runtime_url
 
 BASE = central_server_base_url()
+# Who wants to hear how requests end (the window's watch, app.desktop.connection): objects with
+# ``request_missed()`` and ``session_refused(token)``, called from the request's own thread.
+watchers: list = []
+log = logging.getLogger("smartpark.desktop")
 _MACHINE = platform.node().encode("ascii", "ignore").decode()[:64]
 LOCAL_BASE = local_node_runtime_url()
 
@@ -194,6 +199,7 @@ class ApiClient:
         self.must_change_password=False
         self.navigation:list[dict]=[]
         self.modules:dict={}
+        self.site:dict={}            # name, time zone, formats and currency
         self._base_override = str(base_url).rstrip("/") if base_url else None
         self._token_owner = token_owner
         # Set when this desktop is an enrolled kiosk: (device_id, credential).
@@ -355,8 +361,10 @@ class ApiClient:
                 self.navigation=list(me.get("navigation") or [])
             if me.get("modules"):
                 self.modules=dict(me.get("modules") or {})
+            self.site=dict(me.get("site") or {})
             return me
         except Exception:
+            log.info("Signed in, but the account's details could not be read again; what sign-in gave is used.")
             return data
 
     def login_device(self, device_id: str, credential: str):
@@ -413,15 +421,28 @@ class ApiClient:
         try:
             return getattr(httpx, method)(self.base_url+path, headers=self._headers(), trust_env=False, **kwargs)
         except httpx.TimeoutException as exc:
+            self._tell("request_missed")
             raise SiteServerUnreachable(self.base_url, str(exc), timed_out=True) from exc
         except httpx.TransportError as exc:
+            self._tell("request_missed")
             raise SiteServerUnreachable(self.base_url, str(exc)) from exc
 
+    def _tell(self, what: str, *details) -> None:
+        """Only about the Site Server: a lane PC's own service coming and going is not an outage of the site."""
+        if self._token_owner is None or self.base_url == self._token_owner.base_url:
+            for watcher in list(watchers):
+                getattr(watcher, what)(*details)
+
     def _send(self, method: str, path: str, **kwargs) -> httpx.Response:
+        token = self.token
         response = self._request(method, path, **kwargs)
         # A 401 is returned before the server acts, so one retry is safe.
         if response.status_code == 401 and self._device_owner()._device and self._reauthenticate_device():
             response = self._request(method, path, **kwargs)
+        # A coded 401 is a wrong password typed again, and a kiosk signs itself in: neither ends a person's session.
+        if (response.status_code == 401 and token and token == self.token
+                and not self._device_owner()._device and not _coded(response)):
+            self._tell("session_refused", token)
         try:
             return _check(response)
         except ApiError as exc:
