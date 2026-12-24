@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import Chart from "@/components/admin/Charts";
 import { Fresh } from "@/components/admin/Fresh";
-import { Bars, Compared, Figure, Panel, SiteTabs } from "@/components/admin/ManagerParts";
+import { Bars, Compared, Counts, Figure, Panel, SiteTabs } from "@/components/admin/ManagerParts";
 import { money } from "@/lib/format";
 import { asNumber, day, hour, listOf, longDay, query, stay, type Trends, visitor } from "@/lib/manager";
 import { ApiError, api } from "@/lib/zirp";
@@ -80,6 +80,10 @@ export default async function TrendsPage({ searchParams }: { searchParams: Promi
         <Figure label="Ending in 14 days" value={number(subscriptions.ending)} href={listOf("subscriptions_ending", undefined, all.site)} />
         <Figure label="Ended, not renewed" value={number(subscriptions.ended)} href={listOf("subscriptions_ended", undefined, all.site)}><span className="text-muted">In the last 30 days</span></Figure>
       </div>
+      <Counts rows={([["Money per day", "line"], ["Entries per day", "entries_per_day"], ["Average stay", "average_stay"], ["Money per entry", "money_per_entry"],
+        ["Busiest hours", "busy_hours"], ["Busiest days", "busy_days"], ["Cars inside by hour", "inside_by_hour"], ["Visitors", "visitors"],
+        ["Subscription income", "subscription_income"], ["New subscriptions", "subscriptions_new"], ["Active now", "subscriptions_active"],
+        ["Ending in 14 days", "subscriptions_ending"], ["Ended, not renewed", "subscriptions_ended"]] as const).map(([name, key]) => [name, all.help[key]])} />
     </div>
   );
 }

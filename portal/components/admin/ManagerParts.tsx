@@ -103,3 +103,17 @@ export function Figure({ label, value, href, children }: { label: string; value:
   const look = "block min-w-0 rounded-xl border border-line bg-white px-3 py-2.5";
   return href ? <Link href={href} prefetch={false} className={`${look} transition hover:bg-brand-50`}>{body}</Link> : <div className={look}>{body}</div>;
 }
+
+/** What the numbers on this page count, in the server's words. Folded: a phone has no hover text. */
+export function Counts({ rows }: { rows: [string, string | undefined][] }) {
+  return (
+    <details className="card">
+      <summary className="cursor-pointer px-4 py-3 font-bold">What each number counts</summary>
+      <dl className="divide-y divide-line border-t border-line text-sm">
+        {rows.filter(([, words]) => words).map(([name, words]) => (
+          <div key={name} className="gap-4 px-4 py-2.5 sm:flex"><dt className="font-semibold sm:w-56 sm:shrink-0">{name}</dt><dd className="text-muted">{words}</dd></div>
+        ))}
+      </dl>
+    </details>
+  );
+}

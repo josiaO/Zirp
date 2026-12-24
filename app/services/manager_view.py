@@ -153,7 +153,8 @@ def _money(db: Session, words: Words, bounds: dict[str, Any], site: int | None, 
         },
         "at_risk": {
             **words.money(sum((row.amount for row in held), Decimal(0))),
-            "held": [{"name": row.name, "count": row.count, "since": _iso(row.since), "counted_before": row.counted,
+            "held": [{"name": row.name, "count": row.count, "since": _iso(row.since),
+                      "since_label": format_when(row.since, policy) if row.since else None, "counted_before": row.counted,
                       "waiting": words.money(row.waiting) if row.waiting else None, **words.money(row.amount)}
                      for row in held],
         },

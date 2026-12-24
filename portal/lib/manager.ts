@@ -55,6 +55,7 @@ export type Summary = {
     ticket_exits: Named[];
   };
   subscriptions: Record<"active" | "new" | "ending" | "ended", number>;
+  help: Record<string, string>;
 };
 
 export type Trends = {
@@ -69,6 +70,7 @@ export type Trends = {
   };
   visitors: { kind: string; count: number }[];
   subscriptions: { income: Money } & Record<"active" | "new" | "ending" | "ended", number>;
+  help: Record<string, string>;
 };
 
 export type ItemRow = {

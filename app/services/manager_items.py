@@ -113,6 +113,40 @@ AS_OF_NOW = {"waiting", "inside", "unpaid_inside", "no_exit", "often_by_hand", "
              "subscriptions_ended"}
 
 
+# What each number of the Manager view counts: shown as help beside it, in the back office and on the desktop.
+HELP: dict[str, str] = {
+    **{name: kind.explain for name, kind in KINDS.items()},
+    "today": "All money confirmed today until now: every method, subscriptions and tax included. It is compared with yesterday until the same "
+             "time, and with the average of the last four same weekdays until the same time.",
+    "week": "Money confirmed since Monday, compared with last week until the same day and time.",
+    "month": "Money confirmed since the first of the month, compared with last month until the same day and time.",
+    "at_risk": "Cash taken since the last approved count of that person or kiosk.",
+    "last_close": "The newest approved count: counted minus expected.",
+    "line": "Money confirmed on each day: every method, subscriptions and tax included. The last day is today, so far. A marked day is more than "
+            "30% away from the usual for that weekday.",
+    "average_stay": "Exit minus entry, for cars that left in the period. Visits closed by a supervisor are left out.",
+    "subscription_income": "Subscription payments confirmed in the period. They are part of the money collected.",
+    "gates": "Visits by the gate they came in at, and by the gate they left from.",
+    "visitors": "Entries in the period by kind of visitor.",
+    "decisions": "How the barrier opened, how often a car was held, and how many commands to the barrier failed.",
+    "methods": "Money collected in the period by payment method.",
+    "taken_by": "Money collected in the period by who took it: the kiosk, the person who was signed in, or nobody for phone payments.",
+    "money_gates": "Money collected in the period by the gate where the car came in. Subscriptions have no gate.",
+    "by_person": "Openings by hand in the period, by who was signed in.",
+    "by_reason": "Openings by hand in the period, by the reason given. Words used fewer than three times are counted together.",
+    "leaks_by_hour": "Free exits, openings by hand and unpaid exits together, by hour of the day.",
+    "leaks_by_gate": "Free exits, openings by hand and unpaid exits at each gate.",
+    "plate_reading": "Plate reads that a person corrected, as a part of all reads at that gate.",
+    "status": "Down: no contact with a lane PC, or no entry or no exit camera works. Needs attention: a camera, printer, backup, disk or payment "
+              "problem. Good: neither.",
+    "money_per_entry": "Money without subscriptions, divided by the casual entries of that day.",
+    "entries_per_day": "Visits by entry time on each day, without cancelled entries. The last day is today, so far.",
+    "busy_hours": "Entries by hour of the day, all days added up, without today.",
+    "busy_days": "Average entries for each weekday, without today.",
+    "inside_by_hour": "Average number of cars inside at each hour, without today.",
+}
+
+
 class _Rows:
     """How each table's row is written. ``open_``: one item, with the plate, the photo and the words."""
 

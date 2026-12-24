@@ -4,7 +4,7 @@ import { hour, listOf, longDay, day, query, type Attention, type Period, type Si
 import { api } from "@/lib/zirp";
 import Chart from "./Charts";
 import { Fresh } from "./Fresh";
-import { Bars, Compared, Figure, LevelPill, LevelSign, Panel, PeriodTabs, SiteTabs } from "./ManagerParts";
+import { Bars, Compared, Counts, Figure, LevelPill, LevelSign, Panel, PeriodTabs, SiteTabs } from "./ManagerParts";
 
 const FIRST_LINES = 5;
 const number = (value: number) => value.toLocaleString("en-US");
@@ -166,9 +166,22 @@ export default async function ManagerHome({ period, site, mayAnswerApplications 
           <Bars rows={leaks.plate_reading.map((row) => ({ name: `${row.name}, ${number(row.corrected)} of ${number(row.reads)} reads`, value: row.percent, text: `${row.percent}%` }))} empty="No plates were read." />
         </Panel>
       </div>
+      <Counts rows={COUNTED.map(([name, key]) => [name, all.help[key]])} />
     </div>
   );
 }
+
+/** The names on this page, and the server's word for each. */
+const COUNTED: [string, string][] = [
+  ["Money today", "today"], ["This week", "week"], ["This month", "month"], ["Cash at risk", "at_risk"], ["Last daily close", "last_close"],
+  ["Money, last 30 days", "line"], ["Good, Needs attention, Down", "status"], ["Cars inside", "inside"], ["Unpaid inside", "unpaid_inside"],
+  ["Collected", "payments"], ["Entries", "entries"], ["Exits", "exits"], ["Average stay", "average_stay"], ["Failed payments", "failed"],
+  ["Money taken back", "reversed"], ["Subscription income", "subscription_income"], ["Active subscriptions", "subscriptions_active"],
+  ["New subscriptions", "subscriptions_new"], ["Ending in 14 days", "subscriptions_ending"], ["Ended without renewal", "subscriptions_ended"],
+  ["Exits by ticket", "ticket_exits"], ["Entries and exits by gate", "gates"], ["Who parked", "visitors"], ["Gate decisions", "decisions"],
+  ["By method", "methods"], ["By who took it", "taken_by"], ["By entry gate", "money_gates"], ["Free exits", "free"], ["Opened by hand", "manual"],
+  ["Unpaid exits", "unpaid"], ["Opened by hand, by reason", "by_reason"], ["Plates corrected by a person", "plate_reading"],
+];
 
 const estimate = (value: { value: number; label: string } | null | undefined) => (value?.value ? `, estimate ${value.label}` : "");
 const counted = (rows: { name: string; count: number }[]) => rows.map((row) => ({ name: row.name, value: row.count, text: number(row.count) }));

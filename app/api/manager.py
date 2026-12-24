@@ -35,12 +35,12 @@ def register() -> APIRouter:
     @router.get("/manager/summary")
     def summary(period: Period = "today", site: int | None = Query(None, ge=1, le=LARGEST_ID), db: Session = Depends(get_db),
                 _: User = Depends(require("manager.view"))):
-        return answer(f"summary:{period}:{site}", lambda: manager_view.summary(db, period, site))
+        return answer(f"summary:{period}:{site}", lambda: {**manager_view.summary(db, period, site), "help": manager_items.HELP})
 
     @router.get("/manager/trends")
     def trends(days: Literal["30", "90"] = "30", site: int | None = Query(None, ge=1, le=LARGEST_ID), db: Session = Depends(get_db),
                _: User = Depends(require("manager.view"))):
-        return answer(f"trends:{days}:{site}", lambda: manager_view.trends(db, int(days), site), TRENDS_SECONDS)
+        return answer(f"trends:{days}:{site}", lambda: {**manager_view.trends(db, int(days), site), "help": manager_items.HELP}, TRENDS_SECONDS)
 
     @router.get("/manager/items")
     def items(kind: Kind, period: Period = "today", site: int | None = Query(None, ge=1, le=LARGEST_ID),

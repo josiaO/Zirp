@@ -24,6 +24,13 @@ def test_every_list_a_page_links_to_exists():
     assert not set(re.findall(r'\blist\("([a-z_]+)"', pages)) & manager_items.AS_OF_NOW
 
 
+def test_every_help_text_a_page_names_exists():
+    """What each number counts: the back office lists it, the desktop shows it on the number."""
+    home, trends = read(PORTAL / "components/admin/ManagerHome.tsx"), read(CONSOLE / "trends/page.tsx")
+    asked = set(re.findall(r'\["[^"]+", "([a-z_]+)"\]', home.split("const COUNTED")[1].split("];")[0] + trends.split("<Counts")[1]))
+    assert len(asked) > 35 and asked <= set(manager_items.HELP), asked - set(manager_items.HELP)
+
+
 def test_the_periods_are_the_same():
     block = re.search(r"export const PERIODS = \{(.+?)\}", read(PORTAL / "lib/manager.ts")).group(1)
     assert set(re.findall(r'"?(\w+)"?: "', block)) == set(MANAGER_PERIODS)
