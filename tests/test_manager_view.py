@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool, StaticPool
 
 from app.db import Base, get_db
-from app.models import (AuditLog, Camera, CashBoxCollection, Gate, KioskDevice, ManualOpenEvent, Node, NodeGateAssignment, ParkingSession,
+from app.models import (AuditLog, Camera, CashClose, Gate, KioskDevice, ManualOpenEvent, Node, NodeGateAssignment, ParkingSession,
                         PaymentIntent, PaymentTransaction, Receipt, Role, Site, Subscription, SubscriptionApplication, SubscriptionPlan, User,
                         UserRole, VehicleCapture, VehicleGroup)
 from app.services import backup_check, database_dump, figures, manager_items, manager_view, site_health
@@ -69,7 +69,8 @@ def more(db):
     db.add(AuditLog(action="exit.qr_scan", target_type="parking_session", target_id=str(first.id), detail="gate=2 result=waiting_passage opened=yes",
                     created_at=at(9), user_id=asha.id))
     db.add(AuditLog(action="exit.qr_scan", target_id="", detail="gate=2 result=invalid_qr opened=no", created_at=at(9)))
-    db.add(CashBoxCollection(kiosk_device_id=db.scalar(select(KioskDevice.id)), counted_at=at(9.1), counted_amount=900, ledger_amount=1000))
+    db.add(CashClose(kiosk_device_id=db.scalar(select(KioskDevice.id)), period_start=at(0), closed_at=at(9.1), counted_amount=900, expected_amount=1000,
+                     state="APPROVED"))
     # Kiosk cash to check, a prompt that nobody answered for an hour, and one that is only a minute old.
     db.add(PaymentIntent(provider_id="kiosk_cash", status="RECOVERY_REQUIRED", idempotency_key="case", created_at=at(9),
                          extra={"kind": "seq_gap", "detail": "note text", "device_id": "K-1"}))

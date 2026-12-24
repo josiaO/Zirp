@@ -355,12 +355,12 @@ def register() -> APIRouter:
                              _: User = Depends(require("payments.cash_exceptions"))) -> list[dict[str, Any]]:
         from sqlalchemy import select
 
-        from app.models import CashBoxCollection
+        from app.models import CashClose
 
-        query = select(CashBoxCollection)
+        query = select(CashClose).where(CashClose.kiosk_device_id.is_not(None))
         if kiosk_device_id is not None:
-            query = query.where(CashBoxCollection.kiosk_device_id == kiosk_device_id)
-        rows = db.scalars(query.order_by(CashBoxCollection.id.desc()).limit(limit)).all()
+            query = query.where(CashClose.kiosk_device_id == kiosk_device_id)
+        rows = db.scalars(query.order_by(CashClose.id.desc()).limit(limit)).all()
         return [svc.collection_view(r) for r in rows]
 
     return router

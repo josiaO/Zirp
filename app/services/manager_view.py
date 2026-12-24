@@ -17,8 +17,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.domain.site import DEFAULT_SITE_ID
-from app.models import (CashBoxCollection, Gate, KioskDevice, ParkingSession, PaymentIntent, Site, Subscription,
-                        SubscriptionApplication)
+from app.models import (CashClose, Gate, KioskDevice, ParkingSession, PaymentIntent, Site, Subscription,
+                        SubscriptionApplication, User)
+from app.models.cash import APPROVED
 from app.models.alerts import MANUAL_SOURCE_ADMIT, MANUAL_SOURCE_CAMERA, MANUAL_SOURCE_GATE, MANUAL_SOURCE_UNCOMMANDED
 from app.services import figures, site_health
 from app.services.dashboard_summary import _change, period_bounds
@@ -136,8 +137,9 @@ def _money(db: Session, words: _Words, bounds: dict[str, Any], site: int | None,
     back = figures.reversed_payments(db, bounds["start"], bounds["end"], site)
 
     close = db.execute(
-        select(CashBoxCollection, KioskDevice.name).join(KioskDevice, KioskDevice.id == CashBoxCollection.kiosk_device_id)
-        .where(*(() if site is None else (KioskDevice.site_id == site,))).order_by(CashBoxCollection.counted_at.desc()).limit(1)).first()
+        select(CashClose, func.coalesce(KioskDevice.name, User.username)).outerjoin(KioskDevice, KioskDevice.id == CashClose.kiosk_device_id)
+        .outerjoin(User, User.id == CashClose.user_id).where(CashClose.state == APPROVED, *(() if site is None else (CashClose.site_id == site,)))
+        .order_by(CashClose.closed_at.desc(), CashClose.id.desc()).limit(1)).first()
     return {
         "today": {**words.money(today), "yesterday": words.against(today, yesterday), "usual": words.against(today, figures.usual(before))},
         "week": {**words.money(week[0]), "before": words.against(*week)},
@@ -151,13 +153,14 @@ def _money(db: Session, words: _Words, bounds: dict[str, Any], site: int | None,
         },
         "at_risk": {
             **words.money(sum((row.amount for row in held), Decimal(0))),
-            "held": [{"name": row.name, "count": row.count, "since": _iso(row.since), "counted_before": row.counted, **words.money(row.amount)}
+            "held": [{"name": row.name, "count": row.count, "since": _iso(row.since), "counted_before": row.counted,
+                      "waiting": words.money(row.waiting) if row.waiting else None, **words.money(row.amount)}
                      for row in held],
         },
         "last_close": None if close is None else {
-            "when": _iso(close[0].counted_at), "when_label": format_when(close[0].counted_at, policy), "name": close[1] or "Kiosk",
-            "counted": words.money(close[0].counted_amount), "expected": words.money(close[0].ledger_amount),
-            "difference": words.money(Decimal(str(close[0].counted_amount or 0)) - Decimal(str(close[0].ledger_amount or 0)))},
+            "when": _iso(close[0].closed_at), "when_label": format_when(close[0].closed_at, policy), "name": close[1] or figures.NO_OPERATOR,
+            "counted": words.money(close[0].counted_amount), "expected": words.money(close[0].expected_amount),
+            "difference": words.money(close[0].counted_amount - close[0].expected_amount)},
     }
 
 

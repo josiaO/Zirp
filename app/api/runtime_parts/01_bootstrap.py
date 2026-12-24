@@ -230,12 +230,14 @@ DEFAULT_ROLES = {
         "settings.view", "exits.confirm", "visitors.manage",
     ]),
     # Shift supervisor: everything an operator does, plus closing visits and
-    # deciding uncertain exits of linked vehicles (exits.reconcile).
+    # deciding uncertain exits of linked vehicles (exits.reconcile) and
+    # approving what others counted at the daily close (cash.approve).
     "Supervisor": ",".join([
         "dashboard.view", "cameras.view", "cameras.connect", "gates.view",
         "gates.open", "gates.open_simulated", "fees.view",
         "subscribers.view", "subscribers.manage", "sessions.view", "sessions.create", "sessions.close",
-        "payments.view", "payments.create", "payments.cash_exceptions", "settings.view", "alerts.view",
+        "payments.view", "payments.create", "payments.cash_exceptions", "cash.approve",
+        "settings.view", "alerts.view",
         "exits.confirm", "exits.reconcile", "visitors.manage",
     ]),
     # They look and change nothing. Permissions of their own, because the older

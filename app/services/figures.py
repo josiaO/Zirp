@@ -31,8 +31,9 @@ from sqlalchemy.sql.functions import FunctionElement
 from app.domain.parking_engine import ENTRY_CANCELLED
 from app.domain.site import DEFAULT_SITE_ID
 from app.domain.subscriptions import ACTIVE as SUBSCRIBED
-from app.models import (AccessDecision, AuditLog, CashBoxCollection, Gate, GateCommandRecord, KioskDevice, ManualOpenEvent, ParkingSession, PaymentIntent, PaymentTransaction,
+from app.models import (AccessDecision, AuditLog, CashClose, CashClosePayment, Gate, GateCommandRecord, KioskDevice, ManualOpenEvent, ParkingSession, PaymentIntent, PaymentTransaction,
                         Subscription, User, VehicleCapture)
+from app.models.cash import APPROVED as CLOSE_APPROVED
 from app.services.simulation import OPEN_STATUSES
 
 SLOT_SECONDS = 900
@@ -265,39 +266,114 @@ def unusual_days(days: list[Any], finished: int) -> list[bool]:
 
 @dataclass(frozen=True)
 class Held:
-    """Cash one person or kiosk took and nobody has counted yet."""
+    """Cash one person or kiosk took and no approved close covers yet."""
     name: str
     amount: Decimal
-    count: int
+    count: int                  # payments nobody has counted yet
     since: datetime             # the last count, or the oldest day looked at
     counted: bool               # there was a count before
+    waiting: Decimal = Decimal("0.00")      # part of ``amount``: counted, and not approved yet
+    user_id: int | None = None
+    kiosk_id: int | None = None
+
+    @property
+    def uncounted(self) -> Decimal:
+        return self.amount - self.waiting
+
+
+@dataclass(frozen=True)
+class Uncounted:
+    """The payments the next close of one person or kiosk will cover."""
+    payments: list[int]
+    amount: Decimal
+    change: Decimal
+    since: datetime
+
+
+_IS_CASH = func.upper(func.trim(PaymentTransaction.method)).in_(_CASH_CODES)
+_IN_KIOSK = PaymentTransaction.provider_id == "kiosk_cash"
+_NOT_COUNTED = ~select(CashClosePayment.close_id).where(CashClosePayment.transaction_id == PaymentTransaction.id).exists()
+# A kiosk keeps the whole note, and the attendant gives the change out of their own float.
+_NOTE = func.coalesce(cast(PaymentTransaction.extra["note_value"].as_string(), Numeric(14, 2)), PaymentTransaction.amount)
+_CHANGE = func.coalesce(cast(PaymentTransaction.extra["change_due"].as_string(), Numeric(14, 2)), 0)
+
+
+def _aware(when: datetime) -> datetime:
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def _last_counts(db: Session, site: int | None) -> dict[tuple[int | None, int | None], tuple[datetime, datetime]]:
+    """For everyone who was counted before: the last count, and from when to look for payments it did not have.
+
+    A day further back than the count, for a payment that was stored while the
+    count ran; what is in a close already is left out by its row there.
+    """
+    found = {}
+    for person, kiosk, last, first, rows, starts in db.execute(
+            select(CashClose.user_id, CashClose.kiosk_device_id, func.max(CashClose.closed_at), func.min(CashClose.period_start),
+                   func.count(CashClose.id), func.count(CashClose.period_start))
+            .where(CashClose.root_id.is_(None), *(() if site is None else (CashClose.site_id == site,)))
+            .group_by(CashClose.user_id, CashClose.kiosk_device_id)).all():
+        look = _aware(last) - timedelta(days=1)
+        found[person, kiosk] = _aware(last), max(look, _aware(first)) if starts == rows else look
+    return found
+
+
+def _taken_by(person: int | None, device: str | None) -> tuple:
+    if device is not None:
+        return _IN_KIOSK, PaymentTransaction.extra["device_id"].as_string() == device
+    return _IS_CASH, ~_IN_KIOSK, PaymentTransaction.operator_id.is_(None) if person is None else PaymentTransaction.operator_id == person
+
+
+def uncounted(db: Session, now: datetime, *, person: int | None = None, kiosk: int | None = None, site: int | None = None) -> Uncounted:
+    device = None if kiosk is None else db.scalar(select(KioskDevice.device_id).where(KioskDevice.id == kiosk)) or ""
+    never = now - CASH_WITHOUT_A_CLOSE
+    last, look = _last_counts(db, site).get((person, kiosk), (never, never))
+    rows = db.execute(select(PaymentTransaction.id, _NOTE if kiosk else PaymentTransaction.amount, _CHANGE).where(
+        *counted_payments(look, now, site), *_taken_by(person, device), _NOT_COUNTED).order_by(PaymentTransaction.id)).all()
+    return Uncounted([number for number, _a, _c in rows], _money(sum((_money(amount) for _n, amount, _c in rows), Decimal(0))),
+                     _money(sum((_money(change) for _n, _a, change in rows), Decimal(0))) if kiosk else Decimal("0.00"), last)
 
 
 def cash_held(db: Session, now: datetime, site: int | None = None) -> list[Held]:
-    """Cash at risk: taken since that person's or kiosk's last close, the most first.
+    """Cash at risk: taken since that person's or kiosk's last approved close, the most first.
 
-    A kiosk holds the whole note, so its part is the face value of the notes.
     Whoever was never counted is shown with the last 30 days.
     """
-    never = now - CASH_WITHOUT_A_CLOSE
-    cash = func.upper(func.trim(PaymentTransaction.method)).in_(_CASH_CODES)
-    held = [
-        Held(name or NO_OPERATOR, _money(amount), int(count), never, False)
-        for name, count, amount in db.execute(
-            select(User.username, func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount))
-            .outerjoin(User, User.id == PaymentTransaction.operator_id)
-            .where(*counted_payments(never, now, site), cash, PaymentTransaction.provider_id != "kiosk_cash").group_by(User.username)).all()]
-    counted = dict(db.execute(select(CashBoxCollection.kiosk_device_id, func.max(CashBoxCollection.counted_at))
-                              .group_by(CashBoxCollection.kiosk_device_id)).all())
-    note = func.coalesce(cast(PaymentTransaction.extra["note_value"].as_string(), Numeric(14, 2)), PaymentTransaction.amount)
-    for kiosk in db.scalars(select(KioskDevice)).all():
-        last = counted.get(kiosk.id)
-        since = (last if last.tzinfo else last.replace(tzinfo=timezone.utc)) if last else never
-        count, amount = db.execute(select(func.count(PaymentTransaction.id), func.sum(note)).where(
-            *counted_payments(since, now, site), PaymentTransaction.provider_id == "kiosk_cash",
-            PaymentTransaction.extra["device_id"].as_string() == kiosk.device_id)).one()
-        held.append(Held(kiosk.name or kiosk.device_id, _money(amount), int(count or 0), since, last is not None))
-    return sorted((row for row in held if row.count), key=lambda row: (-row.amount, row.name))
+    never, last = now - CASH_WITHOUT_A_CLOSE, _last_counts(db, site)
+    approved = aliased(CashClose)
+    waiting = {(person, kiosk): _money(amount) for person, kiosk, amount in db.execute(
+        select(CashClose.user_id, CashClose.kiosk_device_id, func.sum(CashClose.expected_amount))
+        .where(CashClose.root_id.is_(None), CashClose.state != CLOSE_APPROVED, *(() if site is None else (CashClose.site_id == site,)),
+               ~select(approved.id).where(approved.root_id == CashClose.id, approved.state == CLOSE_APPROVED).exists())
+        .group_by(CashClose.user_id, CashClose.kiosk_device_id)).all()}
+    total = lambda note: select(func.count(PaymentTransaction.id), func.sum(note))  # noqa: E731
+    found: dict[tuple[int | None, int | None], tuple[int, Decimal]] = {}
+    people = [person for person, kiosk in last if kiosk is None]
+    # Those who were never counted, in one go.
+    counted_one = PaymentTransaction.operator_id.in_([person for person in people if person is not None])
+    others = [or_(~counted_one, PaymentTransaction.operator_id.is_(None))] + ([PaymentTransaction.operator_id.is_not(None)] if None in people else [])
+    for person, count, amount in db.execute(
+            select(PaymentTransaction.operator_id, func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount))
+            .where(*counted_payments(never, now, site), _IS_CASH, ~_IN_KIOSK, *others).group_by(PaymentTransaction.operator_id)).all():
+        found[person, None] = int(count), _money(amount)
+    for person in people:
+        count, amount = db.execute(total(PaymentTransaction.amount).where(
+            *counted_payments(last[person, None][1], now, site), *_taken_by(person, None), _NOT_COUNTED)).one()
+        found[person, None] = int(count or 0), _money(amount)
+    kiosks = {row.id: row for row in db.scalars(select(KioskDevice))}
+    for number, row in kiosks.items():
+        count, amount = db.execute(total(_NOTE).where(
+            *counted_payments(last.get((None, number), (never, never))[1], now, site), *_taken_by(None, row.device_id), _NOT_COUNTED)).one()
+        found[None, number] = int(count or 0), _money(amount)
+    names = dict(db.execute(select(User.id, User.username)).all())
+    held = []
+    for (person, kiosk), (count, amount) in found.items():
+        open_count = waiting.get((person, kiosk), Decimal("0.00"))
+        name = (kiosks[kiosk].name or kiosks[kiosk].device_id) if kiosk else names.get(person) or NO_OPERATOR
+        since = last.get((person, kiosk))
+        held.append(Held(name, amount + open_count, count, since[0] if since else never, since is not None, open_count, person, kiosk))
+    return sorted((row for row in held if row.count or row.waiting), key=lambda row: (-row.amount, row.name))
 
 
 # ------------------------------------------------------------------ visits

@@ -42,7 +42,7 @@ def modules_for_route(path: str) -> tuple[str, ...]:
         if "live" in parts or "live.mjpeg" in parts or "snapshot.jpg" in parts:
             return ("camera.management", "media.streaming")
         return ("camera.management",)
-    ownership = {"payments": "payments.core", "gates": "access.gates",
+    ownership = {"payments": "payments.core", "cash-closes": "payments.core", "gates": "access.gates",
                  "fees": "parking.tariffs", "tariffs": "parking.tariffs",
                  "vehicles": "parking.subscribers", "access-plans": "parking.subscribers",
                  "vehicle-groups": "parking.subscribers", "visitor-passes": "parking.subscribers",

@@ -122,7 +122,7 @@ class PaymentTransaction(Base):
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
 
 class CashBoxCollection(Base):
-    """One count of a kiosk's cash box, compared with what the ledger says went in.
+    """The kiosk cash-box counts of before the daily close. Migration 0031 copied them to ``cash_closes``; nothing writes here now.
 
     ``ledger_amount`` is the face value of every note the device reported since
     the previous count; ``change_due`` is what the attendant should have paid
