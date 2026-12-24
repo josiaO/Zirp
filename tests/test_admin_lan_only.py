@@ -174,5 +174,5 @@ def test_the_portal_can_only_make_the_calls_of_its_integrations_page():
     source = (REPO / "portal" / "app" / "admin" / "integration-actions.ts").read_text(encoding="utf-8")
     assert set(re.findall(r'\["([A-Z]+)", "([^"]+)"\]', source)) == {
         ("PATCH", "/settings/payments"), ("POST", "/settings/payments/test"), ("PATCH", "/settings/control"), ("POST", "/settings/control/test"),
-        ("PUT", "/settings/alerts"), ("POST", "/settings/alerts/test"), ("PATCH", "/settings/site"),
+        ("PUT", "/settings/alerts"), ("POST", "/settings/alerts/test"), ("PATCH", "/settings/digest"), ("POST", "/settings/digest/sample"), ("PATCH", "/settings/site"),
         ("POST", "/settings/public-access/lock"), ("POST", "/settings/public-access/check")}

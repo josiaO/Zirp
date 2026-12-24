@@ -387,11 +387,11 @@ def send_sms(to: str, text: str) -> str:
     return str(first.get("messageId") or "sent")
 
 
-def send_email(to: str, subject: str, text: str, photo: bytes = b"", *, reference: str = "") -> str:
+def send_email(to: str, subject: str, text: str, photo: bytes = b"", *, reference: str = "", html: str = "") -> str:
     from app.services.email_sender import EmailError, send
 
     try:
-        return send(to, subject, text, photo, reference=reference)
+        return send(to, subject, text, photo, reference=reference, html=html)
     except EmailError as exc:
         raise AlertSendError(str(exc)) from exc
 
@@ -573,6 +573,14 @@ async def delivery_loop() -> None:
             raise
         except Exception as exc:
             log.warning("ALERT delivery pass failed: %s", exc)
+        try:
+            from app.services import digest
+
+            await asyncio.to_thread(digest.queue_due_once)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("DIGEST could not be made: %s", type(exc).__name__)
         try:
             # Staff notifications (applications, plan changes) and applicant SMS.
             from app.services import staff_notifications

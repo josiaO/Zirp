@@ -75,7 +75,7 @@ def _split(title: str, first: str, rows: list[list[Any]], *more: str, note: str 
 
 
 @contextmanager
-def _one_moment(db: Session) -> Iterator[Session]:
+def one_moment(db: Session) -> Iterator[Session]:
     """All questions of one report see the database as it was at one moment.
 
     A payment stored while the report is made is then in every table or in none.
@@ -105,7 +105,7 @@ def _midnight(day: date, now: datetime, policy: dict[str, Any]) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=as_site_local(now, policy).tzinfo)
 
 
-def _period(first: date, following: date, before: date, before_end: date, now: datetime, policy: dict[str, Any]) -> _Period:
+def period_of(first: date, following: date, before: date, before_end: date, now: datetime, policy: dict[str, Any]) -> _Period:
     start, end, earlier, until = (_midnight(day, now, policy) for day in (first, following, before, before_end))
     local_now = as_site_local(now, policy)
     if start > local_now:
@@ -120,7 +120,7 @@ def _of_day(day: date | None, now: datetime, policy: dict[str, Any]) -> _Period:
     day = day or as_site_local(now, policy).date()
     try:
         week, one = day - timedelta(days=7), timedelta(days=1)
-        return _period(day, day + one, week, week + one, now, policy)
+        return period_of(day, day + one, week, week + one, now, policy)
     except OverflowError as exc:
         raise BadPeriod("There is no such day.") from exc
 
@@ -128,7 +128,7 @@ def _of_day(day: date | None, now: datetime, policy: dict[str, Any]) -> _Period:
 def _of_month(month: str | None, now: datetime, policy: dict[str, Any]) -> _Period:
     try:
         first = datetime.strptime(month or as_site_local(now, policy).strftime("%Y-%m"), "%Y-%m").date()
-        return _period(first, (first + timedelta(days=32)).replace(day=1), (first - timedelta(days=1)).replace(day=1), first, now, policy)
+        return period_of(first, (first + timedelta(days=32)).replace(day=1), (first - timedelta(days=1)).replace(day=1), first, now, policy)
     except BadPeriod:
         raise
     except (ValueError, OverflowError) as exc:
@@ -137,7 +137,7 @@ def _of_month(month: str | None, now: datetime, policy: dict[str, Any]) -> _Peri
 
 # ------------------------------------------------------------------- tables
 
-class _Maker:
+class Maker:
     def __init__(self, db: Session, period: _Period, site: int | None, now: datetime, policy: dict[str, Any]) -> None:
         self.db, self.period, self.now, self.policy = db, period, now, policy
         self.places = manager_view.sites(db)
@@ -200,7 +200,7 @@ class _Maker:
         return cash_close.between(self.db, self.period.start, self.period.end, self.only)
 
 
-def _close_rows(maker: _Maker) -> Section:
+def _close_rows(maker: Maker) -> Section:
     rows, valid, newest = maker.closes()
     name, people = cash_close.namer(maker.db)
     listed, counted = [], []
@@ -217,7 +217,7 @@ def _close_rows(maker: _Maker) -> Section:
                    note="A count covers all cash since the count before it, also of earlier days. The total leaves out counts that were corrected.")
 
 
-def _close_sums(maker: _Maker) -> Section:
+def _close_sums(maker: Maker) -> Section:
     rows, valid, _newest = maker.closes()
     name, _people = cash_close.namer(maker.db)
     sums: dict[str, list[Any]] = {}
@@ -231,7 +231,7 @@ def _close_sums(maker: _Maker) -> Section:
                   "Closes", "Expected", "Counted", "Difference", "Not approved yet")
 
 
-def _day_rows(maker: _Maker) -> Section:
+def _day_rows(maker: Maker) -> Section:
     db, p, site = maker.db, maker.period, maker.only
     edges = figures.edges(p.local_start, timedelta(days=1), p.days)
     find = figures.bucket_of(edges)
@@ -257,7 +257,7 @@ def _day_rows(maker: _Maker) -> Section:
     return _split("Day by day", "Day", rows, "Entries", "Exits", "Average stay", "Payments", "Collected")
 
 
-def _subscriptions(maker: _Maker) -> Section:
+def _subscriptions(maker: Maker) -> Section:
     p, sold = maker.period, maker.takings.by_kind()[figures.SUBSCRIPTIONS]
     count = lambda kind: figures.count(maker.db, Subscription, figures.subscriptions(kind, p.start, p.end, maker.now, maker.only))  # noqa: E731
     return Section("Subscriptions", ["", "Number", "Amount"], [
@@ -268,16 +268,16 @@ def _subscriptions(maker: _Maker) -> Section:
 
 # ------------------------------------------------------------------ reports
 
-def _report(maker: _Maker, kind: str, title: str, period: str, file: str, sections: list[Section]) -> Report:
+def _report(maker: Maker, kind: str, title: str, period: str, file: str, sections: list[Section]) -> Report:
     until = f", so far (until {format_when(maker.now, maker.policy)})" if maker.period.running else ""
     return Report(kind, title, maker.site_name(), period + until, file, format_when(maker.now, maker.policy, zone=True),
                   str(maker.policy.get("currency") or "TZS"), sections)
 
 
 def daily_close(db: Session, day: date | None = None, site: int | None = None, now: datetime | None = None) -> Report:
-    with _one_moment(db) as db:
+    with one_moment(db) as db:
         now, policy = now or datetime.now(timezone.utc), site_policy(db)
-        maker = _Maker(db, _of_day(day, now, policy), site, now, policy)
+        maker = Maker(db, _of_day(day, now, policy), site, now, policy)
         shown = maker.period.local_start.date()
         week = (shown - timedelta(days=7)).isoformat()
         return _report(maker, "daily-close", "Daily close", f"{manager_view.WEEKDAYS[shown.weekday()]} {shown.isoformat()}", f"daily-close-{shown.isoformat()}",
@@ -285,9 +285,9 @@ def daily_close(db: Session, day: date | None = None, site: int | None = None, n
 
 
 def monthly(db: Session, month: str | None = None, site: int | None = None, now: datetime | None = None) -> Report:
-    with _one_moment(db) as db:
+    with one_moment(db) as db:
         now, policy = now or datetime.now(timezone.utc), site_policy(db)
-        maker = _Maker(db, _of_month(month, now, policy), site, now, policy)
+        maker = Maker(db, _of_month(month, now, policy), site, now, policy)
         shown = maker.period.local_start
         return _report(maker, "monthly", "Monthly report", shown.strftime("%B %Y"), f"monthly-{shown:%Y-%m}",
                        [maker.glance("This month", "The month before"), _day_rows(maker), *maker.money(), maker.cash_taken(), _close_sums(maker), *maker.cars(),

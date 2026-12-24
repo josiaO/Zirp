@@ -11,6 +11,7 @@ Delivery never blocks the request that caused it.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -36,6 +37,8 @@ NEW_APPLICATION = "SUBSCRIPTION_APPLICATION"
 PLAN_CHANGED = "SUBSCRIPTION_PLAN_CHANGED"
 SUBSCRIPTION_PAID = "SUBSCRIPTION_PAID"
 APPLICANT_MESSAGE = "APPLICANT_MESSAGE"
+OWNER_DIGEST = "OWNER_DIGEST"            # app/services/digest.py; holds the site's money, so staff never see it in their list
+DIGEST_KEEPS_TRYING = timedelta(hours=16)  # an internet connection that is down in the morning must not cost the owner the day
 
 
 def _now() -> datetime:
@@ -104,7 +107,7 @@ def notification_dict(row: StaffNotification) -> dict[str, Any]:
 
 
 def list_notifications(db: Session, *, unread_only: bool = False, limit: int = 100) -> list[dict[str, Any]]:
-    stmt = select(StaffNotification).order_by(StaffNotification.id.desc()).limit(limit)
+    stmt = select(StaffNotification).where(StaffNotification.kind != OWNER_DIGEST).order_by(StaffNotification.id.desc()).limit(limit)
     if unread_only:
         stmt = stmt.where(StaffNotification.read_at.is_(None))
     return [notification_dict(row) for row in db.scalars(stmt).all()]
@@ -132,6 +135,11 @@ def _send(delivery: NotificationDelivery, note: StaffNotification) -> str:
     if delivery.channel == "sms":
         return alerts.send_sms(delivery.recipient, delivery.text or note.title)
     if delivery.channel == "email":
+        if note.kind == OWNER_DIGEST:
+            from app.services import digest
+
+            return alerts.send_email(delivery.recipient, note.title, delivery.text, reference=f"notice-{delivery.id}",
+                                     html=digest.as_html(json.loads(note.body)))
         subject = note.title if note.title.startswith("Zirp") else f"Zirp: {note.title}"
         return alerts.send_email(delivery.recipient, subject, delivery.text or note.body,
                                  reference=f"notice-{delivery.id}")
@@ -177,7 +185,8 @@ def deliver_due(db: Session, *, now: datetime | None = None, sender: Callable | 
             delivery = db.get(NotificationDelivery, delivery_id)
             delivery.attempts = int(delivery.attempts or 0) + 1
             delivery.last_error = f"{type(exc).__name__}: {exc}"[:500]
-            if delivery.attempts >= int(settings.alerts_max_attempts or 8):
+            waits = note.kind == OWNER_DIGEST and now - as_utc(note.created_at) < DIGEST_KEEPS_TRYING
+            if delivery.attempts >= int(settings.alerts_max_attempts or 8) and not waits:
                 delivery.status = DEAD
                 counts["dead"] += 1
                 log.error("NOTIFY dead id=%s channel=%s: %s", delivery.id, delivery.channel, delivery.last_error)

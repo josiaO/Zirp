@@ -76,22 +76,27 @@ def missing() -> str:
     return "" if _sender() else "From address"
 
 
-def send(to: str, subject: str, text: str, photo: bytes = b"", *, reference: str = "") -> str:
-    """Send one message; returns the provider's id or "sent". Raises EmailError."""
+def send(to: str, subject: str, text: str, photo: bytes = b"", *, reference: str = "", html: str = "") -> str:
+    """Send one message; returns the provider's id or "sent". Raises EmailError.
+
+    ``html``: the same words with tables, for mail programs that show them.
+    """
     empty = missing()
     if empty:
         raise EmailError(f"E-mail is not set up: fill in \"{empty}\" under {WHERE}.")
     subject = " ".join(str(subject).split())       # a header is one line
     if provider() == RESEND:
-        return _send_resend(to, subject, text, photo, reference)
-    return _send_smtp(to, subject, text, photo)
+        return _send_resend(to, subject, text, photo, reference, html)
+    return _send_smtp(to, subject, text, photo, html)
 
 
 # ------------------------------------------------------------------ Resend --
-def _send_resend(to: str, subject: str, text: str, photo: bytes, reference: str) -> str:
+def _send_resend(to: str, subject: str, text: str, photo: bytes, reference: str, html: str = "") -> str:
     import httpx
 
     body: dict[str, Any] = {"from": _sender(), "to": [to], "subject": subject, "text": text}
+    if html:
+        body["html"] = html
     if photo:
         body["attachments"] = [{"filename": "photo.jpg", "content": base64.b64encode(photo).decode("ascii")}]
     headers = {"Authorization": f"Bearer {settings.alerts_resend_api_key.strip()}", "User-Agent": "Zirp/1"}
@@ -146,10 +151,12 @@ def tls_context() -> ssl.SSLContext:
     return context
 
 
-def _send_smtp(to: str, subject: str, text: str, photo: bytes) -> str:
+def _send_smtp(to: str, subject: str, text: str, photo: bytes, html: str = "") -> str:
     message = EmailMessage()
     message["Subject"], message["From"], message["To"] = subject, _sender(), to
     message.set_content(text)
+    if html:
+        message.add_alternative(html, subtype="html")
     if photo:
         message.add_attachment(photo, maintype="image", subtype="jpeg", filename="photo.jpg")
     host = settings.alerts_smtp_host.strip()
