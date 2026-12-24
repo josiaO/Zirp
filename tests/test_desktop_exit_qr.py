@@ -72,7 +72,7 @@ def test_exit_with_receipt_reports_payment_needed():
     page = _page({"token": "tok-2", "plate": "T1", "still_inside": True})
     with patch.object(desktop, "api", fake), \
          patch.object(desktop.QInputDialog, "getItem", return_value=("Gate B — B exit", True)), \
-         patch.object(desktop.QMessageBox, "information") as info:
+         patch.object(desktop, "warn") as info:
         page.exit_with_receipt()
     assert "Payment needed" in info.call_args.args[2]
 
@@ -98,7 +98,7 @@ def test_find_visit_offers_did_you_mean_for_a_near_plate():
     page._offer_near_match = MethodType(desktop.Sessions._offer_near_match, page)
     page._choose_near_match = MethodType(desktop.Sessions._choose_near_match, page)
     with patch.object(desktop, "api", Api()), \
-         patch.object(desktop.QInputDialog, "getItem", new=lambda *_a, **_k: ("T123ABC  (entered 2026-11-15 08:00)", True)):
+         patch.object(desktop.QInputDialog, "getItem", new=lambda _p, _t, _text, labels, *_a, **_k: (labels[0], True)):
         desktop.Sessions.lookup(page)
     assert shown == [{"plate": "T123ABC", "token": "tok-9"}]
     assert "T123A8C" in page.kiosk_note.text()

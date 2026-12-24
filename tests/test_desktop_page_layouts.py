@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -205,7 +206,7 @@ def test_the_site_reports_and_the_filters_ask_for_what_is_chosen(page_api, monke
     asked = "?start=2026-11-20&end=2026-12-01&site=2&gate=7&taker=kiosk%3A2&method=Mobile+money"
     assert page._range() == asked
     wanted = []
-    api.get_bytes = lambda path, **_kw: wanted.append(path) or b"%PDF-1"
+    api.download = lambda path, target, **_kw: wanted.append(path) or Path(target).write_bytes(b"%PDF-1")
     monkeypatch.setattr(desk.QFileDialog, "getSaveFileName", lambda _parent, _title, name, _filter: (str(tmp_path / name), ""))
     page.pdf_btn.click(); page.download_btn.click()
     page.kind.setCurrentIndex(0); page.pdf_btn.click()

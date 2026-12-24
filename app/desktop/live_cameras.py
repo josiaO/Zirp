@@ -243,7 +243,7 @@ class Cameras(QWidget):
     def seed_site(self):
         if not api.can("cameras.manage"):
             return
-        if not confirm(self, "Load example cameras", "Add example gates and cameras as a setup shortcut? Review and edit their addresses and assignments before use. Existing cameras are preserved. This does not connect cameras or assign recognition to this PC.", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No):
+        if not confirm(self, "Load example cameras", "Add example gates and cameras as a setup shortcut? Review and edit their addresses and assignments before use. Existing cameras are preserved. This does not connect cameras or assign recognition to this PC."):
             return
         worker=Worker(runtime_api().seed_site)
         worker.done.connect(lambda result: (say(self, "Example cameras", f"Added {len(result.get('created', []))} cameras; kept {len(result.get('skipped', []))} existing cameras. Review the setup before connecting."), self.refresh()))

@@ -302,6 +302,12 @@ class Sessions(QWidget):
         can_pay=api.can("payments.create") or api.can("kiosk.use")
         self.pay_btn.setVisible(can_pay)
         self.mobile_btn.setVisible(can_pay)
+        # While a phone payment is open this stays on the card: money taken now would be taken twice.
+        self.waiting=QLabel(""); self.waiting.setWordWrap(True); self.waiting.setVisible(False)
+        self.waiting.setAccessibleName("Phone payment waiting for confirmation")
+        self.stop_waiting_btn=QPushButton("Stop waiting"); self.stop_waiting_btn.setObjectName("secondary")
+        self.stop_waiting_btn.clicked.connect(self._stop_mobile_wait); self.stop_waiting_btn.setVisible(False)
+        actions.addWidget(self.waiting); actions.addWidget(self.stop_waiting_btn)
         # QR fallback at the exit (OCR failed or the plate is unreadable): the
         # receipt identifies the visit and the normal exit decision applies.
         self.exit_btn=QPushButton("Let out at exit with this receipt…"); self.exit_btn.clicked.connect(self.exit_with_receipt)
@@ -332,7 +338,10 @@ class Sessions(QWidget):
         top.addWidget(label_for("Plate", self.plate_filter)); top.addWidget(self.plate_filter)
         top.addWidget(self.count, 1); top.addWidget(self.older_btn)
         list_l.addLayout(top)
-        list_l.addWidget(self.table, 1)
+        # An answer may be 24 s old on a long list; older than a minute is worth saying.
+        self.fresh=FreshnessLabel(amber=60, red=300); top.addWidget(self.fresh)
+        self.state=StatePanel(self.table, what="Visits", freshness=self.fresh)
+        list_l.addWidget(self.state, 1)
         split=QSplitter(Qt.Orientation.Horizontal); split.setChildrenCollapsible(False)
         if self.can_browse:
             # The visit card (photos, details, four actions) is taller than a
@@ -370,7 +379,7 @@ class Sessions(QWidget):
         self.rows=[]; self.visit=None; self._loaded=False; self._list_no=0; self._ticks=0
         # Payments arrive from phones, kiosks and other desks: while this page
         # is on screen it re-reads the list and the shown visit by itself.
-        self._auto=QTimer(self); self._auto.setInterval(AUTO_REFRESH_MS); self._auto.timeout.connect(self._auto_refresh)
+        self._auto=PageTimer(self, AUTO_REFRESH_MS, self._auto_refresh)
     def showEvent(self, event):
         super().showEvent(event)
         if not self._loaded:
@@ -459,6 +468,8 @@ class Sessions(QWidget):
                  on_error=lambda _m, _e: label.setText(empty or "Photo not available.") if getattr(label, "_photo_request", None) is token else None)
     def _show_visit(self, data, quiet=False):
         """``quiet``: a background re-read of the same visit; keep photos and typing."""
+        before=self.visit or {}
+        changed=bool(quiet and data and before) and any(before.get(key)!=data.get(key) for key in ("plate", "payable", "still_inside"))
         self.visit=data or None
         if not data:
             self.kiosk_plate.setText("—")
@@ -473,7 +484,7 @@ class Sessions(QWidget):
             return
         self.kiosk_plate.setText(data.get("plate") or "—")
         inside="Still inside." if data.get("still_inside") else "Has left."
-        entered=(data.get("entry_time") or "").replace("T", " ")[:16]
+        entered=site_when(data.get("entry_time"), empty="")
         self.kiosk_stay.setText(f"Time on site: {data.get('duration_label') or '—'} ({inside}) Entered {entered}.")
         remaining=int(float(data.get("amount_remaining") or 0))
         currency=data.get("currency") or "TZS"
@@ -482,16 +493,24 @@ class Sessions(QWidget):
         else:
             self.kiosk_due.setText(data.get("pay_blocked_reason") or "Nothing to pay.")
         self.kiosk_note.setText(data.get("image_note") or "")
+        if changed:
+            self.kiosk_note.setText("This visit changed while you were looking at it. The new details are shown.")
         if not quiet:
             self.correct.setText("" if data.get("image_matches_plate") is False else (data.get("plate") or ""))
-        payable=bool(data.get("payable"))
-        self.pay_btn.setEnabled(payable)
-        self.mobile_btn.setEnabled(payable and bool(data.get("token")))
+        self._sync_pay()
         self.exit_btn.setEnabled(bool(data.get("token")) and data.get("still_inside") is not False)
         if quiet:
             return
         self._pixmap(self.photo, data.get("snapshot_url"), "No entry photo stored.")
         self._pixmap(self.crop, data.get("crop_url"), "")
+    def _sync_pay(self):
+        """What can be paid now, after any answer. One payment at a time for one visit."""
+        visit=self.visit or {}
+        open_payment=bool(getattr(self, "_mobile_token", None)) and self._mobile_token==visit.get("token")
+        payable=bool(visit.get("payable")) and not open_payment
+        self.pay_btn.setEnabled(payable)
+        self.mobile_btn.setEnabled(payable and bool(visit.get("token")))
+        self.waiting.setVisible(open_payment); self.stop_waiting_btn.setVisible(open_payment)
     def _exit_lanes(self):
         lanes=[]
         for gate in api.get("/gates") or []:
@@ -529,7 +548,7 @@ class Sessions(QWidget):
                 f"{mismatch.get('session_plate')}.\n\nLook at the car before it leaves; the mismatch is recorded.\n\n{message}")
             return
         if result.get("pay_required"):
-            say(self,"Exit with receipt",f"Payment needed before this car can leave.\n\n{message}")
+            warn(self,"Exit with receipt",f"{screen_language.tr('Payment needed before this car can leave.')} {screen_language.tr(message)}")
             return
         say(self,"Exit with receipt",message)
     def lookup(self):
@@ -567,7 +586,7 @@ class Sessions(QWidget):
         from urllib.parse import quote
         if not matches:
             not_found(); return
-        labels=[f"{m.get('plate')}  (entered {(m.get('entry_time') or '').replace('T',' ')[:16]})" for m in matches]
+        labels=[f"{m.get('plate')}  (entered {site_when(m.get('entry_time'), empty='')})" for m in matches]
         choice,ok=QInputDialog.getItem(self,"Did you mean…",
             f"No visit for {typed.upper()}. Did you mean one of these? Check the car and the receipt before acting.",
             labels,0,False)
@@ -595,9 +614,10 @@ class Sessions(QWidget):
     def refresh(self):
         if not getattr(self, "can_browse", True):
             return
-        def failed(message, _exc):
-            self.statusBar_message(f"Visit list not refreshed: {message}")
+        def failed(message, exc):
+            self.state.show_error(exc or message, self.refresh)
         asked=self._list_no
+        self.state.show_loading()
         def done(rows):
             if asked==self._list_no:        # another list was chosen meanwhile
                 self._newest(rows)
@@ -610,6 +630,7 @@ class Sessions(QWidget):
         return (self.which.currentData()+(f"&q={quote(plate)}" if plate else "")+(f"&before_id={before}" if before else ""))
     def _list_changed(self, *_):
         self._typing.stop(); self._list_no+=1; self.rows=[]
+        self.state.has_data=False           # another question: the old answer does not belong under it
         self.refresh()
     def _newest(self, rows):
         """The newest part of the list. Older visits loaded by hand stay below it."""
@@ -635,7 +656,19 @@ class Sessions(QWidget):
             last=self.rows[-1]["id"] if self.rows else None
             self._fill_rows(self.rows+[row for row in rows if last is None or row["id"]<last])
         run_task(self, lambda: api.get(path, timeout=15), done, buttons=self.older_btn, busy_text="Loading…",
-                 on_error=lambda message, _e: self.statusBar_message(f"Visit list not refreshed: {message}"))
+                 title="Older visits")
+    def _clear_filter(self):
+        self.plate_filter.clear(); self._list_changed()
+    def _say_state(self):
+        if self.rows:
+            self.state.show_ready()
+        elif self.plate_filter.text().strip():
+            self.state.show_no_match(self._clear_filter)
+        elif self.which.currentData()==VISITS_INSIDE:
+            self.state.show_empty("No car is inside now. A car appears here when it comes in.",
+                                  ("Show all visits", lambda: self.which.setCurrentIndex(1)))
+        else:
+            self.state.show_empty("No visits yet. The first car that comes in appears here.")
     def _count_text(self):
         if self.which.currentData()==VISITS_INSIDE:
             owing=sum(1 for row in self.rows if float(row.get("due_now") or 0)>0)
@@ -644,10 +677,10 @@ class Sessions(QWidget):
     def _fill_rows(self, rows):
         rows=rows or []
         if rows==self.rows and self.table.rowCount()==len(rows):
-            self.count.setText(self._count_text()); return       # nothing changed: nothing to draw
+            self.count.setText(self._count_text()); self._say_state(); return       # nothing changed: nothing to draw
         keep=(self.selected() or {}).get("id"); found=False
         self.rows=rows
-        self.count.setText(self._count_text())
+        self.count.setText(self._count_text()); self._say_state()
         self._filling=True
         self.table.setRowCount(len(self.rows))
         for r,s in enumerate(self.rows):
@@ -656,7 +689,7 @@ class Sessions(QWidget):
                 s.get("parker_kind") or "CASUAL",
                 s.get("status") or "",
                 s.get("receipt_status") or "—",
-                (s.get("entry_time") or "")[:19].replace("T"," "),
+                site_when(s.get("entry_time"), empty=""),
                 money_label(s.get("amount_due"), s.get("currency")),
                 money_label(s.get("amount_paid"), s.get("currency")),
                 s.get("gate_id") or "—",
@@ -728,7 +761,9 @@ class Sessions(QWidget):
         token=visit.get("token")
         session_id=visit.get("session_id")
         plate=visit.get("plate") or ""
-        if not confirm(self, "Record payment", f"Take payment for {plate}?", enter_is_yes=True):
+        amount=money_label(visit.get("amount_remaining"), visit.get("currency"))
+        if not confirm(self, "Record payment", f"Take {amount} for {plate}?" if visit.get("amount_remaining") else f"Take payment for {plate}?",
+                       enter_is_yes=True):
             return
         def send():
             if method == "KIOSK_CASH" and token:
@@ -746,13 +781,18 @@ class Sessions(QWidget):
                 say(self, "Payment", "Payment recorded.")
             if "payable" in result:
                 self._show_visit(result)
+            else:
+                self._sync_pay()
             self.refresh()
         def failed(message, exc):
             # A timeout is not a refusal: the payment may have been recorded.
             # Say so, so nobody takes the money twice.
+            self._sync_pay()
             if isinstance(exc, SiteServerUnreachable) and exc.timed_out:
-                message += "\n\nLook this visit up again before taking money a second time."
-            problem(self, "Payment", message)
+                message = screen_language.tr("Not known if the payment was recorded: no answer in time. "
+                                             "Look this visit up again before taking money a second time.")
+            problem(self, "Payment", message, exc)
+        self.mobile_btn.setEnabled(False)           # one payment at a time
         run_task(self, send, done, buttons=getattr(self, "pay_btn", None), busy_text="Recording payment…", on_error=failed)
     def pay_visit(self):
         self._settle("KIOSK_CASH")
@@ -770,18 +810,36 @@ class Sessions(QWidget):
         if not ok or not phone.strip():
             return
         number=phone.strip()
+        def failed(message, exc):
+            if isinstance(exc, SiteServerUnreachable) and exc.timed_out:
+                self._start_mobile_wait(token)      # the prompt may have gone out: ask the provider, not the driver's purse
+                return
+            self._sync_pay()
+            problem(self, "Mobile money", message, exc)
+        self.pay_btn.setEnabled(False)
         run_task(self, lambda: api.post("/api/public/payment-intents", {"token": token, "phone": number}, timeout=30),
                  lambda _r: self._start_mobile_wait(token), buttons=getattr(self, "mobile_btn", None),
-                 busy_text="Sending prompt…", title="Mobile money")
+                 busy_text="Sending prompt…", on_error=failed)
     def _start_mobile_wait(self, token):
         self._mobile_token=token
         self._mobile_deadline=time.monotonic() + 180
-        self.statusBar_message("Payment prompt sent. Ask the driver to approve it on their phone…")
+        self.waiting.setStyleSheet(f"font-weight:700;color:{state_colour('warning')}")
+        self._show_waiting(); self._sync_pay()
         if getattr(self, "_mobile_timer", None) is None:
             self._mobile_timer=QTimer(self)
             self._mobile_timer.setInterval(3000)
             self._mobile_timer.timeout.connect(self._poll_mobile_payment)
         self._mobile_timer.start()
+    def _show_waiting(self):
+        left=max(0, int(self._mobile_deadline - time.monotonic()))
+        self.waiting.setText(screen_language.tr("Waiting for the provider to confirm the phone payment ({} s left). Ask the driver to approve it "
+                                                "on their phone. Do not take cash meanwhile.").format(left))
+    def _end_mobile_wait(self):
+        self._mobile_timer.stop(); self._mobile_token=None
+        self._sync_pay()
+    def _stop_mobile_wait(self):
+        self._end_mobile_wait()
+        QMessageBox.warning(self, "Mobile money", mobile_unconfirmed_message(""))
     def _poll_mobile_payment(self):
         token=getattr(self, "_mobile_token", None)
         if not token:
@@ -789,6 +847,7 @@ class Sessions(QWidget):
         if getattr(self, "_mobile_polling", False):
             return
         self._mobile_polling=True
+        self._show_waiting()
         def done(status):
             self._mobile_polling=False
             if getattr(self, "_mobile_token", None) == token:
@@ -802,18 +861,18 @@ class Sessions(QWidget):
         intent=(status or {}).get("intent") or {}
         state=str(intent.get("status") or "").upper()
         if not status.get("payable") and str(status.get("status") or "").upper() in {"PAID", "CLOSED"} or state == "SUCCEEDED":
-            self._mobile_timer.stop(); self._mobile_token=None
+            self._end_mobile_wait()
             say(self, "Mobile money", "Payment confirmed by the provider.")
             self.lookup(); self.refresh(); return
         if state in {"FAILED", "BLOCKED"}:
             # The provider refused or never sent the prompt: nothing was taken.
-            self._mobile_timer.stop(); self._mobile_token=None
+            self._end_mobile_wait()
             problem(self, "Mobile money", f"Payment not completed ({state}). Try again or take cash.")
             return
         if state in {"MISMATCH", "EXPIRED"} or time.monotonic() > self._mobile_deadline:
             # The driver may still be charged: a late approval is credited
             # automatically. Taking cash now risks charging them twice.
-            self._mobile_timer.stop(); self._mobile_token=None
+            self._end_mobile_wait()
             QMessageBox.warning(self, "Mobile money", mobile_unconfirmed_message(state))
     def statusBar_message(self, text):
         window=self.window()
@@ -866,10 +925,12 @@ class Payments(QWidget):
         self.table=QTableWidget(0,6); self.table.setHorizontalHeaderLabels(["When","Session","Method","Amount","Status","Provider"])
         self.table.setToolTip("Kiosk and mobile payments share one ledger. A phone success screen is not paid "
                               "until a verified transaction exists.")
-        configure_table(self.table); l.addWidget(self.table, 1)
+        configure_table(self.table)
+        self.fresh=FreshnessLabel(amber=600, red=3600)          # read when asked for, not by itself
+        self.state=StatePanel(self.table, what="Payments", freshness=self.fresh, loading="Loading payments…"); l.addWidget(self.state, 1)
         self.total=QLabel(""); self.total.setStyleSheet("font-weight:700")
         self.status=QLabel(""); self.status.setWordWrap(True)
-        row=QHBoxLayout(); row.addWidget(self.total); row.addWidget(self.status, 1); l.addLayout(row)
+        row=QHBoxLayout(); row.addWidget(self.total); row.addWidget(self.status, 1); row.addWidget(self.fresh); l.addLayout(row)
         # Provider state and "check pending now" (was in the web portal only).
         self.provider=ProviderHealthBox(); l.addWidget(self.provider)
         self._loaded=False
@@ -881,7 +942,7 @@ class Payments(QWidget):
             if hasattr(api, "base_url"):
                 self.provider.refresh()
     def refresh(self):
-        self.status.setText("Loading payments…")
+        self.state.show_loading()
         from urllib.parse import urlencode
         query={"date_from": self.date_from.date().toString("yyyy-MM-dd"),
                "date_to": self.date_to.date().toString("yyyy-MM-dd"), "limit": 1000}
@@ -891,10 +952,20 @@ class Payments(QWidget):
             query["status"]=self.pay_status.currentData()
         path="/payments?"+urlencode(query)
         run_task(self, lambda: api.get(path), self._fill, buttons=self.refresh_btn, busy_text="Loading…",
-                 on_error=lambda message, _e: self.status.setText(message))
+                 on_error=lambda message, exc: self.state.show_error(exc or message, self.refresh))
+    def _clear_filters(self):
+        self.method.setCurrentIndex(0); self.pay_status.setCurrentIndex(0); self.refresh()
     def _fill(self, rows):
         rows=rows or []
-        self.status.setText(f"{len(rows)} payments." if rows else "No payments in this range.")
+        if rows:
+            self.state.show_ready()
+        elif self.method.currentData() or self.pay_status.currentData():
+            self.state.show_no_match(self._clear_filters)
+        else:
+            self.state.show_empty("No payments on these days. Choose other days above.")
+        self.status.setText("Only the newest 1,000 are shown and added up. Choose fewer days to see them all." if len(rows)>=1000
+                            else f"{len(rows)} payments.")
+        self.status.setStyleSheet(f"color:{state_colour('warning')};font-weight:700" if len(rows)>=1000 else "")
         totals={}
         for p in rows:
             if str(p.get("status") or "").upper()=="SUCCEEDED" and not p.get("is_test"):
@@ -904,7 +975,7 @@ class Payments(QWidget):
         self.table.setRowCount(len(rows))
         for r,p in enumerate(rows):
             vals=[
-                (p.get("confirmed_at") or p.get("created_at") or "")[:19].replace("T"," "),
+                site_when(p.get("confirmed_at") or p.get("created_at"), empty=""),
                 p.get("session_id") or "—",
                 method_label(p.get("method")),
                 money_label(p.get("amount"), p.get("currency")),

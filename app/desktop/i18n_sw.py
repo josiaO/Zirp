@@ -1191,4 +1191,51 @@ KISWAHILI: dict[str, str] = {
         "Ongeza malango na kamera za mfano kama njia ya mkato ya usanidi? Kagua na uhariri anwani na majukumu yake kabla ya kutumia. Kamera zilizopo zinabaki. Hii haiunganishi kamera wala kuikabidhi kompyuta hii usomaji.",
     "{} approved. Payment link for the customer:\n\n{}\n\nIt was sent by SMS if SMS is set up; it is also on their application status page.":
         "{} imekubaliwa. Kiungo cha malipo cha mteja:\n\n{}\n\nKimetumwa kwa SMS kama SMS imewekwa; pia kipo kwenye ukurasa wa hali ya ombi lake.",
+
+    # ---- Payments, exports and printers -----------------------------------
+    "Preparing the report…": "Inaandaa ripoti…",
+    "Nothing was recorded on these days. Choose other days above.":
+        "Hakuna kilichorekodiwa siku hizi. Chagua siku nyingine hapo juu.",
+    "Take {} for {}?": "Pokea {} kwa {}?",
+    "No payments on these days. Choose other days above.": "Hakuna malipo siku hizi. Chagua siku nyingine hapo juu.",
+    "No car is inside now. A car appears here when it comes in.": "Hakuna gari ndani sasa. Gari huonekana hapa linapoingia.",
+    "Show all visits": "Onyesha ziara zote",
+    "No visits yet. The first car that comes in appears here.":
+        "Hakuna ziara bado. Gari la kwanza litakaloingia litaonekana hapa.",
+    "Only the newest 1,000 are shown and added up. Choose fewer days to see them all.":
+        "Ni 1,000 za karibuni tu zinazoonyeshwa na kujumlishwa. Chagua siku chache zaidi kuziona zote.",
+    "Waiting for the provider to confirm the phone payment ({} s left). Ask the driver to approve it on their phone. Do not take cash meanwhile.":
+        "Inasubiri mtoa huduma athibitishe malipo ya simu (zimebaki sekunde {}). Mwombe dereva ayaidhinishe kwenye simu yake. Usipokee fedha taslimu kwa sasa.",
+    "Phone payment waiting for confirmation": "Malipo ya simu yanasubiri uthibitisho",
+    "Stop waiting": "Acha kusubiri",
+    "This visit changed while you were looking at it. The new details are shown.":
+        "Ziara hii imebadilika ulipokuwa ukiitazama. Taarifa mpya zinaonyeshwa.",
+    "Not known if the payment was recorded: no answer in time. Look this visit up again before taking money a second time.":
+        "Haijulikani kama malipo yamerekodiwa: hakuna jibu kwa wakati. Tafuta ziara hii tena kabla ya kupokea fedha mara ya pili.",
+    "Saving: {} of {}": "Inahifadhi: {} kati ya {}",
+    "Saving: {}": "Inahifadhi: {}",
+    "Stopping…": "Inasimamisha…",
+    "Stopped. Nothing was saved.": "Imesimamishwa. Hakuna kilichohifadhiwa.",
+    "The Site Server is preparing the file…": "Seva ya Eneo inaandaa faili…",
+    "Older visits": "Ziara za zamani",
+    "Look again": "Tafuta tena",
+    "Looking…": "Inatafuta…",
+    "USB printer": "Printa ya USB",
+    "not found now": "haipatikani sasa",
+    "switched off or not connected": "imezimwa au haijaunganishwa",
+    "The list of printers could not be read: {}": "Orodha ya printa haikuweza kusomwa: {}",
+    "No USB printer is found on the Site Server computer. Plug it into that computer, switch it on and press Look again. A printer plugged into another computer cannot be used here.":
+        "Hakuna printa ya USB iliyopatikana kwenye kompyuta ya Seva ya Eneo. Iunganishe kwenye kompyuta hiyo, iwashe, kisha bonyeza Tafuta tena. Printa iliyounganishwa kwenye kompyuta nyingine haiwezi kutumika hapa.",
+    "Pick the printer, press Print test ticket, then save.":
+        "Chagua printa, bonyeza Chapisha tiketi ya majaribio, kisha hifadhi.",
+    "Saved as a file only. No printer is chosen, so no paper comes out.":
+        "Imehifadhiwa kama faili tu. Hakuna printa iliyochaguliwa, kwa hiyo karatasi haitoki.",
+    "Sent to the printer. If no paper came out, check its paper, its cover and that it is switched on.":
+        "Imetumwa kwa printa. Kama karatasi haikutoka, angalia karatasi yake, kifuniko chake na kwamba imewashwa.",
+    "The test ticket did not print. {}": "Tiketi ya majaribio haikuchapishwa. {}",
+    "The USB printer is not connected or is switched off": "Printa ya USB haijaunganishwa au imezimwa",
+    "The USB printer did not answer. Check its paper and its cover":
+        "Printa ya USB haikujibu. Angalia karatasi yake na kifuniko chake",
+    "Two USB printers of this kind are connected. Choose one again in Settings":
+        "Printa mbili za USB za aina hii zimeunganishwa. Chagua moja tena kwenye Mipangilio",
 }

@@ -117,6 +117,10 @@ class ApiError(RuntimeError):
         super().__init__(self.detail if self.code else refusal_message(self.status_code, self.detail))
 
 
+class Cancelled(RuntimeError):
+    """The person stopped it. Nothing was kept."""
+
+
 class SiteServerUnreachable(ApiError):
     """No answer from the Site Server: network, server stopped, or too slow."""
 
@@ -459,8 +463,11 @@ class ApiClient:
     def get_bytes(self, path, timeout=8):
         return self._send("get", path, timeout=timeout).content
 
-    def download(self, path, target, timeout=60):
-        """GET a file of any size straight to the disk. ``target`` appears only when it is complete."""
+    def download(self, path, target, timeout=60, progress=None):
+        """GET a file of any size straight to the disk. ``target`` appears only when it is complete.
+
+        ``progress(bytes so far, bytes in all or 0)`` is asked at every piece; False stops it.
+        """
         target = Path(target)
         partial = target.with_name(target.name + ".partial")
         try:
@@ -469,8 +476,12 @@ class ApiClient:
                     response.read()
                 _check(response)
                 with open(partial, "wb") as out:
+                    total, got = int(response.headers.get("content-length") or 0), 0
                     for piece in response.iter_bytes():
                         out.write(piece)
+                        got += len(piece)
+                        if progress is not None and progress(got, total) is False:
+                            raise Cancelled("Stopped. Nothing was saved.")
             os.replace(partial, target)
         except httpx.TimeoutException as exc:
             raise SiteServerUnreachable(self.base_url, str(exc), timed_out=True) from exc
