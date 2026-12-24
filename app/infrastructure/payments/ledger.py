@@ -196,6 +196,7 @@ def record_succeeded_payment(
     provider_transaction_id: str | None = None,
     extra: dict | None = None,
     settle_intent: bool = True,
+    test: bool = False,
 ) -> dict:
     """Write an immutable SUCCEEDED transaction and recompute session paid state.
 
@@ -203,6 +204,10 @@ def record_succeeded_payment(
     intent's status alone: a kiosk cash operation is one intent that collects
     several notes, and it closes when the kiosk completes it, not on the first
     note.
+
+    ``test`` marks money that is not real (a provider's test mode). A simulated
+    provider and a test visit are recognised here. Test payments open the gate
+    like any other and are left out of every total.
 
     Call this only after a kiosk operator confirms cash/local payment, or after
     a verified provider webhook. Do not call from a public browser POST.
@@ -288,6 +293,7 @@ def record_succeeded_payment(
         idempotency_key=key,
         operator_id=operator_id,
         confirmed_at=now,
+        is_test=bool(test or row.simulated or provider_id == "simulated"),
         extra={"source": "ledger", **(extra or {})},
     )
     db.add(txn)

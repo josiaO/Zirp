@@ -876,6 +876,7 @@ def supervised_close(db: Session, row: ParkingSession, *, reason: str, user_id: 
     row.lifecycle = CLOSED
     row.exit_time = row.exit_time or now
     row.closed_at = now
+    row.closed_by_supervisor = True
     row.amount_due = money["due"]
     row.amount_paid = money["paid"]
     if getattr(row, "authorization_group_id", None):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
 from app.db import Base
@@ -98,6 +98,8 @@ class PaymentTransaction(Base):
         UniqueConstraint("idempotency_key", name="uq_payment_txn_idempotency"),
         UniqueConstraint("provider_transaction_id", name="uq_payment_provider_txn"),
         Index("ix_payment_transactions_session_status", "session_id", "status"),
+        Index("ix_payment_transactions_confirmed_at", "confirmed_at"),
+        Index("ix_payment_transactions_reversed_at", "reversed_at"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     intent_id: Mapped[int | None] = mapped_column(ForeignKey("payment_intents.id"), nullable=True, index=True)
@@ -111,6 +113,10 @@ class PaymentTransaction(Base):
     idempotency_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
     operator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     confirmed_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
+    # Made with a simulated provider, a provider's test mode or on a test visit: never counted as money.
+    is_test: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # When the provider reported that it took the money back. The amount above stays as it was.
+    reversed_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
     extra: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
 

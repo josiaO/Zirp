@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, Numeric, String, UniqueConstraint, text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, Numeric, String, UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 from app.db import Base
@@ -66,6 +66,8 @@ class ParkingSession(Base):
             postgresql_where=text("exit_event_id != ''"),
         ),
         Index("ix_parking_sessions_site_status_plate", "site_id", "status", "plate"),
+        Index("ix_parking_sessions_entry_time", "entry_time"),
+        Index("ix_parking_sessions_exit_time", "exit_time"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     site_id: Mapped[int] = mapped_column(
@@ -119,6 +121,8 @@ class ParkingSession(Base):
     authorization_group_id: Mapped[int | None] = mapped_column(ForeignKey("vehicle_groups.id"), nullable=True, index=True)
     visitor_pass_id: Mapped[int | None] = mapped_column(ForeignKey("visitor_passes.id"), nullable=True, index=True)
     closed_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
+    # A person closed the visit; the lane did not see the car leave.
+    closed_by_supervisor: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(AwareDateTime(), default=utcnow)
     updated_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), nullable=True)
     gate: Mapped[Gate | None] = relationship(back_populates="sessions", foreign_keys=[gate_id])

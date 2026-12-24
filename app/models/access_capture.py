@@ -94,6 +94,7 @@ class RegisteredVehicle(Base):
 class AccessDecision(Base):
     """Authorization outcome for one plate event. Does not pulse hardware."""
     __tablename__ = "access_decisions"
+    __table_args__ = (Index("ix_access_decisions_created_at", "created_at"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     session_id: Mapped[int | None] = mapped_column(ForeignKey("parking_sessions.id"), nullable=True, index=True)
     plate: Mapped[str] = mapped_column(String(32), default="", index=True)
