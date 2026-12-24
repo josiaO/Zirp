@@ -74,9 +74,9 @@ def test_a_card_opens_its_section_and_only_settings_have_the_save_button(setting
         {"id": "email", "title": "E-mail", "state": "attention", "text": "Not set up."}]})
     assert "TEST" in window.money_badge.text()
     window.overview.open_section("payments-setup")
-    assert center.groups.currentItem().text() == "Mobile money" and center.save_button.isHidden() and center.area_scroll.isHidden()
+    assert center.groups.currentItem().text() == "Mobile money" and center.save_button.isHidden() and center.panel.isHidden()
     window.overview.open_section("email")
-    assert not center.save_button.isHidden() and not center.area_scroll.isHidden()
+    assert not center.save_button.isHidden() and not center.panel.isHidden()
 
 
 def test_the_callback_address_can_be_copied(settings_page):
@@ -184,7 +184,8 @@ def test_no_dialog_appears_for_any_of_this(settings_page, monkeypatch):
     for path in ("/settings/integrations", "/settings/public-access", "/settings/public-access/check"):
         fake.answers[path] = RuntimeError("no server")
     window.overview.load(); window.access.load(); window.access.check()
-    assert window.overview.status.text() and window.access.status.text()
+    for box in (window.overview, window.access):
+        assert box.panel.state == "error" and box.panel.error.text.text()
 
 
 def test_the_owner_digest_is_saved_whole_and_a_sample_goes_to_one_row(settings_page):

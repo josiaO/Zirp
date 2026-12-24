@@ -78,7 +78,8 @@ def test_desktop_system_health_shows_both_clocks():
                 return {"server_time_utc": server_now}
             return {"status": "ok", "clock": {"source": "database", "skew_seconds": 0.4, "ok": True, "warning": ""}}
 
-    page = SimpleNamespace(state=QLabel(), summary=QLabel(), clock=QLabel(), info=QPlainTextEdit())
+    page = SimpleNamespace(state=QLabel(), summary=QLabel(), clock=QLabel(), info=QPlainTextEdit(),
+                           refresh=lambda: None, panel=desktop.StatePanel(QLabel()))
     page._workstation_clock = MethodType(desktop.SystemHealth._workstation_clock, page)
     page._show = MethodType(desktop.SystemHealth._show, page)
     import app.desktop.common as desktop_common

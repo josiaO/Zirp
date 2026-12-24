@@ -103,7 +103,8 @@ def test_ai_opinion_in_words():
 
 def test_long_help_is_never_cut_off(page, monkeypatch):  # noqa: F811
     window = page[0]
-    monkeypatch.setattr("app.desktop.admin_tools.run_task", lambda *_a, **_k: None)
+    for place in ("app.desktop.admin_tools.run_task", "app.desktop.common.run_task"):
+        monkeypatch.setattr(place, lambda *_a, **_k: None)
     window.resize(1000, 700)
     window.show()
     window.help_all.setChecked(True)
