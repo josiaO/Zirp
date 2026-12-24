@@ -616,6 +616,20 @@ KISWAHILI: dict[str, str] = {
     "Camera list not refreshed. {}": "Orodha ya kamera haijaonyeshwa upya. {}",
     "Loading gates": "Inapakia malango",
 
+    # ---- Reports ------------------------------------------------------------
+    "Daily close report": "Ripoti ya siku",
+    "Monthly report": "Ripoti ya mwezi",
+    "Month": "Mwezi",
+    "Report": "Ripoti",
+    "Show report": "Onyesha ripoti",
+    "Print this report": "Chapisha ripoti hii",
+    "Print all": "Chapisha zote",
+    "Save as CSV": "Hifadhi kama CSV",
+    "Save as PDF": "Hifadhi kama PDF",
+    "All sites": "Maeneo yote",
+    "All gates": "Mageti yote",
+    "Everyone": "Wote",
+
     # ---- Daily close --------------------------------------------------------
     "Daily close": "Hesabu ya siku",
     "Your cash": "Pesa taslimu yako",

@@ -1,8 +1,8 @@
 import { proxy } from "@/lib/zirp";
 
-// Signed-in back-office calls from the browser (images, CSV exports). The
+// Signed-in back-office calls from the browser (images, report files). The
 // operator's API token stays in an httpOnly cookie and is added here.
-const READ_ONLY = /^(media\/|reports\/(export|payments)\.csv$|payments$|payments\/health$|sessions(\/|$)|dashboard$)/;
+const READ_ONLY = /^(media\/|reports\/((export|payments)\.csv|export\.pdf|daily-close|monthly)$|payments$|payments\/health$|sessions(\/|$)|dashboard$)/;
 
 export async function GET(req: Request, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;

@@ -163,6 +163,36 @@ Each step is usable alone and gets its own commits and tests.
 7. **Digest.**
 8. **Desktop** Manager page.
 
+**Step 6 is done:** `app/services/site_reports.py` (the tables), `report_pdf.py`
+(the PDF, with ReportLab 5.2.0) and `app/api/report_routes.py` (all report
+routes), with the page **Reports** on the desktop and in the back office. What
+the building settled:
+
+- **Who reads the two reports:** `reports.view` or `cash.approve`. They name what
+  was expected of each person, so an operator does not get them.
+- **Both hold:** a summary beside the week or month before, money by method,
+  person and entry gate, the cash of the period and where it stands (approved,
+  waiting, not counted), the counts, entries and exits per gate, who parked, and
+  the ways a car left without the money. The month adds a row for every day and
+  the subscriptions.
+- **Every total row is added up from its own table**, and a test compares each
+  with a sum made payment by payment, on SQLite and PostgreSQL. A report reads
+  the database as it was at one moment, so a payment stored meanwhile is in all
+  of its tables or in none.
+- **Nothing typed and no plate** is in the two reports, also not a count's note.
+- **Filters** on the lists: site, gate, person or kiosk, method. Person and
+  method narrow the money only; lists that cannot be filtered say so.
+- **Names are only letters** in a file: never a formula in a spreadsheet, never
+  an instruction in the PDF.
+- A PDF shows at most 1,000 rows of a list and says so. The CSV has them all.
+- The back office used to cut off the last second of the last day and had the
+  time zone of East Africa built in. It now sends plain dates, read as days of
+  the site.
+- The routes of the daily close and the Manager view did not follow the module
+  switches. Now they do.
+
+With 1 million visits, first call: a day 0.6 s, a month 2.6 to 3.3 s, its PDF 0.2 s more.
+
 **Step 5 is done:** `app/services/cash_close.py` (the rules), `app/models/cash.py`
 (two tables and their locks), `app/api/cash_close.py` (the routes), migration
 0031, the page **Daily close** on the desktop and in the back office. What the

@@ -74,4 +74,4 @@ class LiveGatesUiTests(unittest.TestCase):
         desk = (ROOT / "app" / "desktop" / "desk.py").read_text(encoding="utf-8")
         self.assertIn("Print all", desk)
         self.assertIn("Download offline backup", desk)
-        self.assertIn("/reports/export.csv", desk)
+        self.assertIn("/reports/export.", desk)

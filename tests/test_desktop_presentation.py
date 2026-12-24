@@ -48,6 +48,9 @@ class FixtureApi:
                 "alerts": ["Preview data only — no hardware connected."],
                 "lanes": [{"label": "North entrance", "camera": "Online", "live_video": "Available", "plate_recognition": "Ready", "barrier": "Closed"}],
             }
+        if path == "/reports/options":
+            return {"today": "2026-12-14", "sites": [{"id": 1, "name": "Site"}], "gates": [{"id": 1, "name": "North"}],
+                    "people": [{"key": "person:5", "name": "asha"}], "methods": ["Cash", "Mobile money"], "site_reports": False}
         if path == "/backup":
             return {"offline_due": False, "cloud_due": False, "config": {}}
         if path.startswith("/dashboard/breakdown?"):
@@ -304,7 +307,7 @@ def test_navigation_filter_preserves_lazy_page_indexes(application, fixture_ui):
     assert "No matching pages" in window.navigation_result.text()
     QTest.keyClick(window.page_search, Qt.Key.Key_Escape)
     assert all(not window.nav.item(index).isHidden() for index in range(window.nav.count()))
-    assert fixture_api.requests == ["/backup"]
+    assert sorted(fixture_api.requests) == ["/backup", "/reports/options"]
 
 
 def test_a_manager_sees_the_reports_and_no_page_of_the_operators(application, fixture_ui, monkeypatch):
@@ -698,7 +701,7 @@ def test_render_operator_workspaces(application, fixture_ui, tmp_path):
         assert window.width() == size[0]
         filename = f"{title.lower().replace(' ', '-')}-{appearance.lower().replace(' ', '-')}.png"
         assert window.grab().save(str(output / filename))
-    assert set(fixture_ui[0].requests) <= {"/dashboard", "/dashboard/summary?period=today", "/dashboard/breakdown?period=today", "/backup", "/sessions"}
+    assert set(fixture_ui[0].requests) <= {"/dashboard", "/dashboard/summary?period=today", "/dashboard/breakdown?period=today", "/backup", "/sessions", "/reports/options"}
     window.close()
 
 

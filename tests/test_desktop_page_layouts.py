@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject, Signal  # noqa: E402
+from PySide6.QtCore import QDate, QObject, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDateEdit, QWidget  # noqa: E402
 
 from app.desktop import common, desk, main  # noqa: E402
@@ -171,12 +171,48 @@ def test_payments_filter_by_date_method_status_and_total_what_was_paid(page_api)
 
 
 def test_report_dates_are_compact_date_pickers(page_api):
-    page_api({"/backup": {}})
+    page_api({"/backup": {}, "/reports/options": {}})
     page = desk.ReportsPage()
     assert isinstance(page.start, QDateEdit) and isinstance(page.end, QDateEdit)
     assert len(page.start.text()) == 10 and page.start.text()[4] == "-"     # "yyyy-MM-dd", as before
     page.resize(1400, 700); page.show(); _APP.processEvents()
     assert page.start.width() < 300
+    page.close()
+
+
+def test_the_site_reports_and_the_filters_ask_for_what_is_chosen(page_api, monkeypatch, tmp_path):
+    report = {"title": "Monthly report", "site": "Site", "period": "December 2026", "made": "now", "currency": "TZS", "sections": [
+        {"title": "Money by who took it", "note": "", "columns": [{"label": "Person", "number": False}, {"label": "Amount", "number": True}],
+         "rows": [["<b>asha</b>", "1,000"]], "total": ["Total", "1,000"]}]}
+    options = {"today": "2026-12-14", "sites": [{"id": 1, "name": "Site"}, {"id": 2, "name": "Second"}], "gates": [{"id": 7, "name": "North"}],
+               "people": [{"key": "kiosk:2", "name": "Kiosk"}], "methods": ["Mobile money"], "site_reports": True}
+    api = page_api({"/backup": {}, "/reports/options": options, "/reports/monthly?month=2026-11&site=2": report})
+    page = desk.ReportsPage()
+    assert [page.kind.itemData(i) for i in range(3)] == ["daily-close", "monthly", "overview"] and page.kind.currentIndex() == 0
+    assert page.end.isHidden() and page.start_label.text() == "&Day" and not page._field("site").isHidden() and page._field("gate").isHidden()
+    page.kind.setCurrentIndex(1)
+    page.start.setDate(QDate(2026, 11, 20)); page.filters["site"].setCurrentIndex(2)
+    page.show_report()
+    assert api.requests[-1] == "/reports/monthly?month=2026-11&site=2"
+    text = page.body.toPlainText()
+    assert "<b>asha</b>" in text and "Total" in text and "December 2026" in text        # a name is only letters
+    # A list: the whole period and every filter.
+    page.kind.setCurrentIndex(page.kind.findData("payments"))
+    assert not page.end.isHidden() and not page._field("taker").isHidden() and page.start.text() == "2026-11-20"
+    page.end.setDate(QDate(2026, 12, 1))
+    for name in ("gate", "taker", "method"):
+        page.filters[name].setCurrentIndex(1)
+    asked = "?start=2026-11-20&end=2026-12-01&site=2&gate=7&taker=kiosk%3A2&method=Mobile+money"
+    assert page._range() == asked
+    wanted = []
+    api.get_bytes = lambda path, **_kw: wanted.append(path) or b"%PDF-1"
+    monkeypatch.setattr(desk.QFileDialog, "getSaveFileName", lambda _parent, _title, name, _filter: (str(tmp_path / name), ""))
+    monkeypatch.setattr(desk.QMessageBox, "information", lambda *_args: None)
+    page.pdf_btn.click(); page.download_btn.click()
+    page.kind.setCurrentIndex(0); page.pdf_btn.click()
+    assert wanted == [f"/reports/export.pdf{asked}&kind=payments", f"/reports/export.csv{asked}&kind=payments",
+                      "/reports/daily-close?day=2026-11-20&site=2&format=pdf"]
+    assert (tmp_path / "zirp-daily-close-2026-11-20.pdf").read_bytes() == b"%PDF-1"
     page.close()
 
 
