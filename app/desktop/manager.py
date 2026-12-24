@@ -13,7 +13,7 @@ from datetime import date
 from typing import Any, Callable
 from urllib.parse import urlencode
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -23,8 +23,10 @@ from app.desktop import i18n
 from app.desktop.api import api
 from app.desktop.charts import ChartCard, ChartData, ColumnChart, LineChart, MeterList, Series, StatTile, text_colour
 from app.desktop.common import money_label, run_task
+from app.desktop.connection import PageTimer
 from app.desktop.daily_close import difference_text
 from app.desktop.presentation import VISITOR_KINDS, configure_table
+from app.desktop.states import ErrorBox, StatePanel
 from app.desktop.theme import state_colour
 
 tr = i18n.tr
@@ -292,6 +294,8 @@ class ItemDialog(QDialog):
         box.addWidget(muted("That you opened this item is written in the audit log."))
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
+        self.refusal = ErrorBox(self)
+        box.insertWidget(0, self.refusal)
         row = QHBoxLayout()
         row.addStretch(1)
         row.addWidget(close)
@@ -302,10 +306,16 @@ class ItemDialog(QDialog):
         self._clear("Loading…")
         self.asked = (kind, item)
         run_task(self, lambda: api.get(f"/manager/items/{kind}/{item}"), lambda found, key=self.asked: self._show(found, key),
-                 on_error=lambda message, _exc, key=self.asked: self._clear(message) if key == self.asked else None)
+                 on_error=lambda message, exc, key=self.asked: self._failed(message, exc, key))
         self.open()
 
+    def _failed(self, message: str, exc, key: tuple[str, int]) -> None:
+        if key == self.asked:
+            self._clear()
+            self.refusal.show_message(message, exc=exc, retry=lambda: self.look(*key))
+
     def _clear(self, words: str = "") -> None:
+        self.refusal.clear()
         self.what.setText(words)
         self.plate.setText("")
         self.photo.clear()
@@ -383,7 +393,8 @@ class ListDialog(QDialog):
         self.table = table(["What", "When", "Gate", "Who", "More", "Amount", "Status"], "List")
         self.table.itemSelectionChanged.connect(self._buttons)
         self.table.cellDoubleClicked.connect(lambda _row, _column: self._look())
-        box.addWidget(self.table, 1)
+        self.panel = StatePanel(self.table, what="List")
+        box.addWidget(self.panel, 1)
         self.note = muted("Opening an item shows its plate and photo, and your name is written in the audit log.")
         box.addWidget(self.note)
         row = QHBoxLayout()
@@ -412,7 +423,7 @@ class ListDialog(QDialog):
 
     def show_list(self, kind: str, period: str, site: int) -> None:
         self.kind, self.period, self.site, self.page = kind, period, site, 1
-        self.title.setText("Loading…")
+        self.title.setText("")
         self.explain.setText("")
         self.load()
         self.open()
@@ -429,13 +440,16 @@ class ListDialog(QDialog):
         self.rows = []
         self.table.setRowCount(0)
         self._buttons()
+        self.panel.has_data = False                 # another list: the old rows do not belong under this title
+        self.panel.show_loading()
         path = self.asked = "/manager/items?" + urlencode(
             {"kind": self.kind, "period": self.period, "page": self.page, **({"site": self.site} if self.site else {})})
         run_task(self, lambda: api.get(path, timeout=30), lambda found: self._show(found) if path == self.asked else None,
-                 on_error=lambda message, _exc: self.title.setText(message) if path == self.asked else None)
+                 on_error=lambda message, exc: self.panel.show_error(exc or message, self.load) if path == self.asked else None)
 
     def _show(self, found: dict) -> None:
         self.rows = found.get("rows") or []
+        self.panel.show_rows(self.rows, "Nothing here for this period.")
         title = tr(found.get("title") or "")
         self.setWindowTitle(title)
         self.title.setText(f"{title}: {number(found.get('total'))}")
@@ -512,7 +526,7 @@ class Trends(QWidget):
         site = self.page.site
         path = self.asked = "/manager/trends?" + urlencode({"days": self.days, **({"site": site} if site else {})})
         run_task(self, lambda: api.get(path, timeout=60), lambda found: self._show(found) if path == self.asked else None,
-                 on_error=lambda message, _exc: self.page.failed(message) if path == self.asked else None)
+                 on_error=lambda message, exc: self.page.failed(message, exc) if path == self.asked else None)
 
     def _show(self, found: dict) -> None:
         self.page.arrived(found)
@@ -608,13 +622,10 @@ class ManagerPage(QWidget):
         top.addWidget(self.as_of)
         top.addWidget(self.reload)
         box.addLayout(top)
-        self.problem = QLabel("")
-        self.problem.setWordWrap(True)
         self.stale = QLabel("")
         self.stale.setWordWrap(True)
-        for label in (self.problem, self.stale):
-            label.hide()
-            box.addWidget(label)
+        self.stale.hide()
+        box.addWidget(self.stale)
 
         row, self.view_buttons = choice((("now", "Overview"), ("trends", "Trends")), "now", self.show_view, self)
         self.site_box = QComboBox()
@@ -627,13 +638,16 @@ class ManagerPage(QWidget):
         # Shown one at a time. Not a stacked widget: that keeps the height of the taller one.
         self.overview, self.trends = self._overview(), Trends(self)
         self.trends.hide()
-        box.addWidget(self.overview)
-        box.addWidget(self.trends)
-        box.addStretch(1)
+        views = QWidget()
+        inner = QVBoxLayout(views)
+        inner.setContentsMargins(0, 0, 0, 0)
+        inner.addWidget(self.overview)
+        inner.addWidget(self.trends)
+        inner.addStretch(1)
+        self.panel = StatePanel(views, what="Manager")
+        box.addWidget(self.panel, 1)
 
-        self._auto = QTimer(self)
-        self._auto.setInterval(REFRESH_MS)
-        self._auto.timeout.connect(lambda: self.refresh() if self.isVisible() else None)
+        self._auto = PageTimer(self, REFRESH_MS, lambda: self.refresh() if self.isVisible() else None)
         self._auto.start()
 
     # ---- building --------------------------------------------------------
@@ -764,20 +778,21 @@ class ManagerPage(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
+        self.panel.show_loading()
         path = self.asked = "/manager/summary?" + urlencode({"period": self.period, **({"site": self.site} if self.site else {})})
         run_task(self, lambda: api.get(path, timeout=60), lambda found: self._show(found) if path == self.asked else None,
-                 on_error=lambda message, _exc: self.failed(message) if path == self.asked else None)
+                 on_error=lambda message, exc: self.failed(message, exc) if path == self.asked else None)
         if not self.trends.isHidden():
             self.trends.load()
 
-    def failed(self, message: str) -> None:
+    def failed(self, message: str, exc=None) -> None:
         """The old numbers stay, with their time, and it is said that they are old."""
-        coloured(self.problem, tr("Not updated: {}").format(message), "bad")
+        self.panel.show_error(exc or message, self.refresh)
         if not self.data:
             self.sentence.setText("There are no numbers yet.")
 
     def arrived(self, found: dict) -> None:
-        coloured(self.problem, "")
+        self.panel.show_ready()
         self.as_of.setText(tr("Data as of {}").format(found.get("as_of") or "—"))
 
     # ---- showing ---------------------------------------------------------

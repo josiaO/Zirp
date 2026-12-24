@@ -32,8 +32,8 @@ class Gates(QWidget):
         led=QPushButton("LED text"); led.clicked.connect(self.write_led)
         self.refresh_btn=QPushButton(action_label("Refresh", "F5")); self.refresh_btn.clicked.connect(self.refresh)
         self.status=QLabel(""); self.status.setWordWrap(True)
-        row.addWidget(add); row.addWidget(edit); row.addWidget(delete); row.addWidget(self.refresh_btn); row.addStretch(); l.addLayout(row)
-        l.addWidget(self.table, 1)
+        row.addWidget(add); row.addWidget(edit); row.addWidget(delete); row.addWidget(self.refresh_btn); view_only(row, api.can("gates.manage")); row.addStretch(); l.addLayout(row)
+        self.state=StatePanel(self.table, what="Gates"); l.addWidget(self.state, 1)
         control=QGroupBox("Barrier control (selected lane)")
         control_l=QVBoxLayout(control)
         buttons=QHBoxLayout()
@@ -65,14 +65,11 @@ class Gates(QWidget):
             self._loaded=True
             self.refresh()
     def refresh(self):
-        self.status.setText("Loading lanes…")
-        def failed(message, _exc):
-            self.status.setText(message)
-        run_task(self, lambda: api.runtime_client().get("/gates"), self._fill,
-                 buttons=getattr(self, "refresh_btn", None), busy_text="Loading…", on_error=failed)
+        self.state.read(self, lambda: api.runtime_client().get("/gates"), self._fill, self.refresh, buttons=self.refresh_btn)
     def _fill(self, rows):
         rows=rows or []
-        self.status.setText("" if rows else "No lanes yet. Add a gate to start.")
+        self.state.show_rows(rows, "No lanes yet. Add a gate to start." if api.can("gates.manage") else "No lanes yet. An administrator adds them.",
+                             ("Add Gate", self.add_gate) if api.can("gates.manage") else None)
         self.rows=rows
         self.table.setRowCount(len(rows))
         for r,g in enumerate(rows):
@@ -136,19 +133,14 @@ class Gates(QWidget):
         self.arm_side(side)
         self.command_gate(gid, side, action)
     def add_gate(self):
-        d=GateDialog()
-        if d.exec():
-            payload=d.payload()
-            run_task(self, lambda: api.runtime_client().post("/gates",payload),
-                     lambda _r: (show_status(self, "Gate added."), self.refresh()), title="Add gate", status="Adding gate…")
+        ask_and_save(self, GateDialog(), lambda payload: api.runtime_client().post("/gates",payload),
+                     lambda _r: (show_status(self, "Gate added."), self.refresh()), status="Adding gate…")
     def edit_gate(self):
         gate=self.selected_gate()
         if not gate: hint(self,"Edit gate","Select a gate first."); return
-        d=GateDialog(gate)
-        if d.exec():
-            payload=d.payload(); gid=gate['id']
-            run_task(self, lambda: api.runtime_client().patch(f"/gates/{gid}",payload),
-                     lambda _r: (show_status(self, "Gate saved."), self.refresh()), title="Edit gate", status="Saving gate…")
+        gid=gate['id']
+        ask_and_save(self, GateDialog(gate), lambda payload: api.runtime_client().patch(f"/gates/{gid}",payload),
+                     lambda _r: (show_status(self, "Gate saved."), self.refresh()), status="Saving gate…")
     def delete_gate(self):
         gate=self.selected_gate()
         if not gate: hint(self,"Delete gate","Select a gate first."); return
@@ -170,13 +162,15 @@ class Gates(QWidget):
             def done(result):
                 result=result or {}
                 text=str(result.get("message") or result.get("reason") or (f"Barrier {verb} sent." if result.get("ok", True) else "Barrier did not respond."))
-                self.status.setText(text)
-                say(self,"Barrier",text)
-            def failed(message, _exc):
-                self.status.setText(message)
+                self.status.setText(f"{datetime.now():%H:%M:%S} · {screen_language.tr(text)}")
+                (say if result.get("ok", True) else warn)(self,"Barrier",text)
+            def failed(message, exc):
+                if isinstance(exc, SiteServerUnreachable) and exc.timed_out:
+                    message="Not known if the barrier moved. No answer in time. Look at the barrier before you press again."
+                self.status.setText(f"{datetime.now():%H:%M:%S} · {screen_language.tr(message)}")
                 problem(self,"Barrier",message)
             run_task(self, lambda: api.runtime_client().post(f"/gates/{gid}/open",{"reason":reason,"side":side,"action":verb}, timeout=20),
-                     done, on_error=failed)
+                     done, buttons=tuple(self.side_buttons.values()), busy_text=None, on_error=failed)
     def write_led(self):
         gate=self.selected_gate()
         if not gate: hint(self,"LED","Select a lane first."); return
@@ -717,8 +711,8 @@ class Sessions(QWidget):
             if not (issued or {}).get("receipt"):
                 try:
                     slip=api.get(f"/sessions/{sid}/receipt")
-                except Exception:
-                    slip=None
+                except ApiError as exc:
+                    if exc.status_code!=404: raise
             return issued, slip
         run_task(self, load, self._show_receipt, buttons=getattr(self, "receipt_btn", None),
                  busy_text="Preparing receipt…", title="Receipt")
@@ -1025,7 +1019,7 @@ class Vehicles(QWidget):
         self.bulk_toggle.toggled.connect(self.bulk_box.setVisible)
         bulk_l.addWidget(bulk, 0, Qt.AlignmentFlag.AlignLeft)
         row.addWidget(add); row.addWidget(self.bulk_toggle); row.addWidget(edit); row.addWidget(delete); row.addWidget(delete_many); row.addWidget(refresh)
-        row.addStretch(); l.addLayout(row)
+        view_only(row, manage); row.addStretch(); l.addLayout(row)
         # Accounts and subscriptions on their own row: on one line with the
         # plate buttons they needed ~2,200 px and fell off normal screens.
         self.applications_btn=applications
@@ -1034,7 +1028,7 @@ class Vehicles(QWidget):
         accounts.addWidget(accounts_label); accounts.addWidget(groups); accounts.addWidget(visitors)
         accounts.addWidget(plans); accounts.addWidget(applications); accounts.addStretch(); l.addLayout(accounts)
         l.addWidget(self.bulk_box)
-        l.addWidget(self.table, 1)
+        self.state=StatePanel(self.table, what="Registered vehicles", loading="Loading registered vehicles…"); l.addWidget(self.state, 1)
         l.addWidget(self.status)
         self.rows=[]; self._loaded=False
     def showEvent(self, event):
@@ -1043,26 +1037,28 @@ class Vehicles(QWidget):
             self._loaded=True
             self.refresh()
     def refresh(self):
-        self.status.setText("Loading registered vehicles…")
-        run_task(self, lambda: api.get("/vehicles"), self._fill, buttons=self.refresh_btn, busy_text="Refreshing…",
-                 on_error=lambda message, _e: self.status.setText(message))
+        self.state.read(self, lambda: api.get("/vehicles"), self._fill, self.refresh, buttons=self.refresh_btn, busy_text="Refreshing…")
         self.refresh_applications()
     def refresh_applications(self):
         """Show how many portal applications wait for review on the Applications button."""
         def show(rows):
             pending=len(rows or [])
             self.applications_btn.setText(f"Applications ({pending} new)…" if pending else "Applications…")
-        run_task(self, lambda: api.get("/subscription-applications?status=SUBMITTED"), show,
-                 on_error=lambda _message, _e: None)
+        def unknown(_message, _exc):                # no number is better than a wrong one; the list above says what is wrong
+            self.applications_btn.setText("Applications…")
+        run_task(self, lambda: api.get("/subscription-applications?status=SUBMITTED"), show, on_error=unknown)
     def _fill(self, rows):
         self.rows=rows or []
-        self.status.setText(f"{len(self.rows)} registered vehicles." if self.rows else "No registered vehicles yet.")
+        manage=api.can("subscribers.manage")
+        self.state.show_rows(self.rows, "No registered vehicles yet. A registered plate can be let in without a ticket.",
+                             ("Register plate", self.add) if manage else None)
+        self.status.setText(f"{len(self.rows)} registered vehicles." if self.rows else "")
         self.table.setRowCount(len(self.rows))
         for r,v in enumerate(self.rows):
             vals=[
                 v["plate"], v.get("owner_name") or "—", v.get("belongs_to") or "—", v.get("plan_name") or "—",
                 "Yes" if v.get("auto_open") else "No", "Yes" if v.get("enabled") else "No",
-                (v.get("valid_from") or "—")[:10], (v.get("valid_until") or "—")[:10],
+                site_day(v.get("valid_from"), empty="—"), site_day(v.get("valid_until"), empty="—"),
             ]
             for c,val in enumerate(vals): self.table.setItem(r,c,QTableWidgetItem(str(val)))
     def selected(self):
@@ -1097,17 +1093,17 @@ class Vehicles(QWidget):
         plans=api.get("/access-plans")
         try:
             groups=api.get("/vehicle-groups")
-        except Exception:
-            groups=[]   # an older Site Service without linked groups
+        except ApiError as exc:
+            if exc.status_code!=404:
+                raise       # opened without its groups, saving would take the car out of its group
+            groups=[]       # an older Site Service without linked groups
         return plans, groups
     def add(self):
         def with_plans(loaded):
             plans, groups = loaded
             d=VehicleDialog(plans=plans, groups=groups)
-            if d.exec():
-                payload=d.payload()
-                run_task(self, lambda: api.post("/vehicles", payload), lambda _r: self._saved(f"Registered {payload.get('plate')}."),
-                         buttons=self.add_btn, busy_text="Saving…", title="Register plate")
+            ask_and_save(self, d, lambda payload: api.post("/vehicles", payload), lambda _r: self._saved(f"Registered {d.plate.text().strip()}."),
+                         buttons=self.add_btn)
         run_task(self, self._plans_and_groups, with_plans, buttons=self.add_btn, busy_text="Opening…", title="Register plate")
     def add_bulk(self):
         lines=[line.strip() for line in self.bulk.toPlainText().splitlines() if line.strip()]
@@ -1140,11 +1136,9 @@ class Vehicles(QWidget):
         if not v: hint(self,"Edit","Select a plate first."); return
         def with_plans(loaded):
             plans, groups = loaded
-            d=VehicleDialog(v, plans=plans, groups=groups)
-            if d.exec():
-                payload=d.payload(); vid=v['id']
-                run_task(self, lambda: api.patch(f"/vehicles/{vid}", payload), lambda _r: self._saved(f"Saved {payload.get('plate')}."),
-                         buttons=self.edit_btn, busy_text="Saving…", title="Edit")
+            d=VehicleDialog(v, plans=plans, groups=groups); vid=v['id']
+            ask_and_save(self, d, lambda payload: api.patch(f"/vehicles/{vid}", payload), lambda _r: self._saved(f"Saved {d.plate.text().strip()}."),
+                         buttons=self.edit_btn)
         run_task(self, self._plans_and_groups, with_plans, buttons=self.edit_btn, busy_text="Opening…", title="Edit")
     def delete(self):
         v=self.selected()
@@ -1161,7 +1155,7 @@ class Vehicles(QWidget):
 
 class Fees(QWidget):
     def __init__(self):
-        super().__init__(); l=QVBoxLayout(self)
+        super().__init__(); l=framed(self, "Tariff", loading="Loading tariff…")
         note=QLabel("Day and night rates for this site. Times and amounts are normal fields — save them here.")
         note.setWordWrap(True); l.addWidget(note)
         form=QFormLayout()
@@ -1187,10 +1181,14 @@ class Fees(QWidget):
         l.addLayout(form)
         actions=QHBoxLayout()
         save=QPushButton("Save tariff"); save.clicked.connect(self.save)
-        save.setVisible(api.can("fees.manage") or api.can("settings.manage"))
+        change=api.can("fees.manage") or api.can("settings.manage"); save.setVisible(change)
+        if not change:
+            for box in (self.day_start, self.day_end, self.free_day, self.free_night, self.day_block, self.night_block, self.day_fee,
+                        self.night_fee, self.day_max, self.night_max, self.daily):
+                box.setEnabled(False)
         reload_btn=QPushButton("Reload"); reload_btn.clicked.connect(self.load_tariff)
         self.save_btn=save; self.reload_btn=reload_btn
-        actions.addWidget(save); actions.addWidget(reload_btn); actions.addStretch(); l.addLayout(actions)
+        actions.addWidget(save); actions.addWidget(reload_btn); view_only(actions, change); actions.addStretch(); l.addLayout(actions)
         self.out=QLabel(""); self.out.setWordWrap(True); l.addWidget(self.out)
         if api.can("fees.view") or api.can("fees.manage"):
             # Quote a stay against the saved tariff (was browser-console only).
@@ -1207,9 +1205,7 @@ class Fees(QWidget):
         if parsed.isValid():
             edit.setTime(parsed)
     def load_tariff(self):
-        self.out.setText("Loading tariff…")
-        run_task(self, lambda: api.get("/fees/tariff"), self._show_tariff, buttons=self.reload_btn, busy_text="Loading…",
-                 on_error=lambda message, _e: self.out.setText(message))
+        self.panel.read(self, lambda: api.get("/fees/tariff"), self._show_tariff, self.load_tariff, buttons=self.reload_btn)
     def _show_tariff(self, data):
         data=data or {}
         editor=(data or {}).get("editor") or {}
@@ -1284,11 +1280,13 @@ class SimPage(QWidget):
         self.gate.clear()
         self.out.setPlainText("Loading lanes…")
         def fill(lanes):
-            self.gate.clear()
+            self.gate.clear(); states.forget(self)
             for g in lanes or []:
                 self.gate.addItem(g["name"], g["id"])
             self.out.setPlainText("" if lanes else "No lanes yet. Add site cameras so a lane exists.")
-        run_task(self, lambda: api.get("/lanes"), fill, on_error=lambda message, _e: self.out.setPlainText(message))
+        def failed(message, exc):
+            self.out.clear(); problem(self, "Lanes", message, exc)
+        run_task(self, lambda: api.get("/lanes"), fill, on_error=failed)
     def pick_file(self):
         path,_=QFileDialog.getOpenFileName(self,"Car photo","","Images (*.jpg *.jpeg *.png)")
         if not path: return

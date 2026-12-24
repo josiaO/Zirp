@@ -1238,4 +1238,62 @@ KISWAHILI: dict[str, str] = {
         "Printa ya USB haikujibu. Angalia karatasi yake na kifuniko chake",
     "Two USB printers of this kind are connected. Choose one again in Settings":
         "Printa mbili za USB za aina hii zimeunganishwa. Chagua moja tena kwenye Mipangilio",
+
+    # ---- Page states, second part -----------------------------------------
+    "Linked vehicles": "Magari yaliyounganishwa",
+    "Cameras": "Kamera",
+    "Lanes": "Njia",
+    "Users": "Watumiaji",
+    "Loading users…": "Inapakia watumiaji…",
+    "Kiosk devices": "Vifaa vya kioski",
+    "Loading cameras…": "Inapakia kamera…",
+    "Plans": "Mipango",
+    "Lane assignment": "Ugawaji wa njia",
+    "Modules": "Moduli",
+    "Test data": "Data ya majaribio",
+    "Internet access": "Ufikiaji wa intaneti",
+    "Companies and groups": "Kampuni na vikundi",
+    "Roles": "Majukumu",
+    "Loading tariff…": "Inapakia ada…",
+    "No lanes yet. An administrator adds them.": "Bado hakuna njia. Msimamizi huziongeza.",
+    "No lanes yet. Add a gate to start.": "Bado hakuna njia. Ongeza geti ili kuanza.",
+    "No registered vehicles yet. A registered plate can be let in without a ticket.":
+        "Bado hakuna magari yaliyosajiliwa. Namba iliyosajiliwa inaweza kuingia bila tiketi.",
+    "No users yet. Add one for each person who signs in.":
+        "Bado hakuna watumiaji. Ongeza mmoja kwa kila mtu anayeingia kwenye mfumo.",
+    "No kiosks yet. Press Show setup code below, or enrol one by hand.":
+        "Bado hakuna vioski. Bonyeza Onyesha msimbo wa usanidi hapa chini, au sajili kimoja mwenyewe.",
+    "No detections yet. Detected vehicles will appear here automatically.":
+        "Bado hakuna magari yaliyoonekana. Yataonekana hapa yenyewe.",
+    "No cameras yet. Add them under Live Gates, Devices.": "Bado hakuna kamera. Ziongeze kwenye Mageti ya moja kwa moja, Vifaa.",
+    "No groups yet. A group links the cars of one owner or one company.":
+        "Bado hakuna vikundi. Kikundi huunganisha magari ya mmiliki mmoja au kampuni moja.",
+    "No visitor passes yet. Fill in the plate above and press Create pass.":
+        "Bado hakuna pasi za wageni. Jaza namba hapo juu kisha bonyeza Unda pasi.",
+    "No linked vehicle is inside now.": "Hakuna gari lililounganishwa ndani sasa.",
+    "No plans yet. Customers can apply once there is one.": "Bado hakuna mipango. Wateja wanaweza kuomba ukishakuwepo mmoja.",
+    "No applications yet. Customers send them from the portal.": "Bado hakuna maombi. Wateja huyatuma kutoka kwenye tovuti.",
+    "No applications with this status.": "Hakuna maombi yenye hali hii.",
+    "Show all": "Onyesha yote",
+    "No paid periods yet.": "Bado hakuna vipindi vilivyolipiwa.",
+    "Nothing here for this period.": "Hakuna kitu hapa kwa kipindi hiki.",
+    "Load older reads": "Pakia za zamani zaidi",
+    "Not known if it was saved: no answer in time. Look at the list before you save it a second time.":
+        "Haijulikani kama imehifadhiwa: hakuna jibu kwa wakati. Angalia orodha kabla ya kuhifadhi mara ya pili.",
+    "Not known if the barrier moved. No answer in time. Look at the barrier before you press again.":
+        "Haijulikani kama kizuizi kimesogea. Hakuna jibu kwa wakati. Angalia kizuizi kabla ya kubonyeza tena.",
+    "Waiting kiosks could not be read:": "Vioski vinavyosubiri havikuweza kusomwa:",
+    "Not known: this camera's calibration could not be read": "Haijulikani: urekebishaji wa kamera hii haukuweza kusomwa",
+    "Change server address…": "Badilisha anwani ya seva…",
+    "Can't reach the Site Server at {}. Check this computer's network connection and that the Site Server PC is on.":
+        "Seva ya Eneo haifikiki kwenye {}. Angalia mtandao wa kompyuta hii na kwamba kompyuta ya Seva ya Eneo imewashwa.",
+    "This computer has {} and the Site Server has {}. Update this computer.":
+        "Kompyuta hii ina {} na Seva ya Eneo ina {}. Sasisha kompyuta hii.",
+    "This computer has {} and the Site Server has {}. Update the Site Server first.":
+        "Kompyuta hii ina {} na Seva ya Eneo ina {}. Sasisha Seva ya Eneo kwanza.",
+    "Too many failed sign-in attempts. Try again in {} seconds.":
+        "Umejaribu kuingia mara nyingi bila kufaulu. Jaribu tena baada ya sekunde {}.",
+    "Show setup code": "Onyesha msimbo wa usanidi",
+    "never": "kamwe",
+    "not paid": "haijalipwa",
 }

@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTabWidget, QTableWidget, QTableWidgetItem, QTimeEdit, QToolButton, QVBoxLayout, QWidget, QInputDialog, QGroupBox
 )
 
+from datetime import datetime
+
 from app.services.live_pair import camera_label, lane_options, pair_lane_cameras
 
 from app.desktop.api import api, stream_http_error, friendly_error, ApiError, SiteServerUnreachable
@@ -47,10 +49,10 @@ from app.desktop.theme import APPEARANCES, apply_appearance, state_colour
 from app.desktop.presentation import VISITOR_KINDS, configure_table, label_for, page_viewport, prepare_page
 
 from app.desktop.shell import DesktopShell
-from app.desktop import api as api_module, connection
+from app.desktop import api as api_module, connection, states
 from app.desktop.connection import PageTimer
 from app.desktop.site_format import site_clock, site_day, site_when, use_site
-from app.desktop.states import (ConnectionBanner, ErrorBox, FreshnessLabel, StatePanel, confirm, explain, hint, may, problem,
+from app.desktop.states import (ConnectionBanner, ErrorBox, FreshnessLabel, StatePanel, ask_and_save, confirm, explain, framed, hint, may, problem,
                                 report, safe_text, say, view_only, warn)
 from app.desktop import i18n as screen_language
 
@@ -137,7 +139,7 @@ def show_printable_receipt(parent, body, path="", qr_url="", qr_payload=""):
                 doc.print_(printer)
                 return
         except Exception:
-            pass
+            logging.getLogger("smartpark.desktop").warning("The print window failed; opening the receipt instead", exc_info=True)
         target=path
         if not target or not str(target).endswith(".html"):
             folder=os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp"

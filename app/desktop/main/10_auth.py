@@ -1,5 +1,16 @@
 from __future__ import annotations
 
+def release_difference(mine: str, server: str) -> str:
+    """Two releases that differ, and which computer to update. Empty: the same, or one of them is not an installed copy."""
+    import re
+    if not mine or not server or mine==server:
+        return ""
+    order=lambda text: [int(part) for part in re.findall(r"\d+", text)][:3] + [0 if "rc" in text.lower() else 1] + [int(part) for part in re.findall(r"\d+", text)][3:]
+    words=("This computer has {} and the Site Server has {}. Update this computer." if order(mine)<order(server)
+           else "This computer has {} and the Site Server has {}. Update the Site Server first.")
+    return screen_language.tr(words).format(mine, server)
+
+
 class Login(QDialog):
     def __init__(self, kiosk_station=False, again=""):
         """*again*: this person's sign-in ended while the window was open."""
@@ -25,6 +36,10 @@ class Login(QDialog):
         l.addWidget(label_for("&Username", self.user)); l.addWidget(self.user)
         l.addWidget(label_for("&Password", self.pwd)); l.addWidget(self.pwd)
         l.addSpacing(6); l.addWidget(btn)
+        self.refusal=ErrorBox(self); l.addWidget(self.refusal)
+        self.server_btn=QPushButton("Change server address…"); self.server_btn.setObjectName("secondary")
+        self.server_btn.clicked.connect(self.change_server); self.server_btn.hide(); l.addWidget(self.server_btn)
+        self.release_note=QLabel(""); self.release_note.setWordWrap(True); self.release_note.hide(); l.addWidget(self.release_note)
         # Kiosk PCs sign in with a revocable device credential instead of a
         # person's password, so they never log out mid-shift.
         kiosk_btn=QPushButton("Kiosk device…"); kiosk_btn.clicked.connect(self.manage_kiosk_device); self.kiosk_btn=kiosk_btn
@@ -91,21 +106,45 @@ class Login(QDialog):
         def fetch():
             import httpx
             from app.desktop.api import desktop_base_url
-            return httpx.get(f"{desktop_base_url()}/auth/setup", timeout=3, trust_env=False).json()
-        run_task(self, fetch, self._apply_prefill, on_error=lambda _m, _e: None)
+            base=desktop_base_url()
+            setup=httpx.get(f"{base}/auth/setup", timeout=3, trust_env=False).json()
+            return setup, httpx.get(f"{base}/deployment/info", timeout=3, trust_env=False).json()
+        def done(found):
+            self._apply_prefill(found[0]); self._show_release(found[1])
+        run_task(self, fetch, done, on_error=self._server_quiet)
+    def _server_quiet(self, message, exc):
+        """Said before a password is typed, not after."""
+        if not self.refusal.level and not self.pwd.text():
+            self._say_unreachable()
+    def _say_unreachable(self):
+        from app.deployment import OPERATOR_CLIENT, load_deployment_config
+        self.refusal.show_message(screen_language.tr("Can't reach the Site Server at {}. Check this computer's network connection and that the "
+                                                     "Site Server PC is on.").format(api.base_url), title="Sign in failed",
+                                  retry=self.login if self.pwd.text() else self._look_again)
+        self.server_btn.setVisible(load_deployment_config().role==OPERATOR_CLIENT)
+    def _look_again(self):
+        self.refusal.clear(); self.server_btn.hide(); self._prefill()
+    def change_server(self):
+        from app.deployment import installer_role_lock, load_deployment_config
+        from app.desktop.api import configure_base_url, configure_desktop_base_url
+        if _run_setup_wizard(load_deployment_config(), installer_role_lock() or None):
+            configure_base_url(); configure_desktop_base_url()
+            self._look_again()
+    def _show_release(self, info):
+        from app.deployment import installed_release
+        text=release_difference(installed_release(), str((info or {}).get("release") or ""))
+        self.release_note.setText(text); self.release_note.setVisible(bool(text))
+        self.release_note.setStyleSheet(f"color:{state_colour('warning')}")
     def _apply_prefill(self, setup):
-        try:
-            setup=setup or {}
-            if self.user.text().strip() not in ("", "admin") or self.pwd.text():
-                return  # the operator already started typing
-            if setup.get("username"): self.user.setText(setup["username"])
-            if setup.get("password"):
-                self.pwd.setText(setup["password"])
-            else:
-                self.pwd.clear()
-            if setup.get("hint"): self.sub.setText(setup["hint"])
-        except Exception:
-            pass
+        setup=setup if isinstance(setup, dict) else {}
+        if self.user.text().strip() not in ("", "admin") or self.pwd.text():
+            return  # the operator already started typing
+        if setup.get("username"): self.user.setText(str(setup["username"]))
+        if setup.get("password"):
+            self.pwd.setText(str(setup["password"]))
+        else:
+            self.pwd.clear()
+        if setup.get("hint"): self.sub.setText(str(setup["hint"]))
     def login(self, code=""):
         def is_connection_failure(exc) -> bool:
             text = str(exc).lower()
@@ -144,7 +183,7 @@ class Login(QDialog):
             configure_desktop_base_url()
             api.login(username, password, code)
 
-        self.sub.setText("Signing in…")
+        self.sub.setText("Signing in…"); self.refusal.clear(); self.server_btn.hide()
         run_task(self, work, lambda _r: self._signed_in(password), buttons=(self.sign_btn, getattr(self, "kiosk_btn", None)),
                  busy_text="Signing in…", on_error=lambda message, exc: self._login_failed(exc, message))
 
@@ -198,7 +237,10 @@ class Login(QDialog):
                     "out can reset the admin account on the Site Server (Start menu, Zirp, Reset administrator)."
                 )
         elif isinstance(e, SiteServerUnreachable) or "Connection" in text or "ConnectError" in text or "8760" in text:
-            text = (f"Can't reach the {PRODUCT_NAME} Site Server at {api.base_url}. Check this computer's network "
-                    "connection and that the Site Server PC is on, or open deployment configuration.")
+            self.sub.setText("Sign in")
+            self._say_unreachable()
+            return
+        elif getattr(e, "status_code", None)==429:
+            text=str(getattr(e, "detail", "") or text)          # the server says for how long
         self.sub.setText("Sign in")
-        problem(self,"Sign in failed",text)
+        self.refusal.show_message(text, title="Sign in failed", exc=e)

@@ -169,7 +169,7 @@ def test_old_numbers_stay_and_are_called_old(manager, monkeypatch):
         raise Refused("no answer")
     monkeypatch.setattr(api, "get", down)
     page.refresh()
-    assert not page.problem.isHidden() and page.problem.text().startswith("Not updated: ")
+    assert page.panel.state == "error" and not page.panel.stack.isHidden()
     assert page.today.value.text() == shown and page.as_of.text() == as_of
 
 

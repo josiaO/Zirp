@@ -311,8 +311,11 @@ def report(owner, title: str, text: str) -> QDialog:
 class StatePanel(QWidget):
     """Holds ``content`` and says what state it is in."""
 
-    def __init__(self, content: QWidget, *, what: str = "", freshness: FreshnessLabel | None = None, loading: str = "Loading…"):
+    def __init__(self, content: QWidget, *, what: str = "", freshness: FreshnessLabel | None = None, loading: str = "Loading…",
+                 form: bool = False):
+        """``form``: something is typed here. It never turns old by itself and is never read again over what was typed."""
         super().__init__()
+        self.form, self._again = form, None
         self.what, self.loading_text, self.content = what, loading, content
         self.state, self.has_data = "", False
         self.freshness = freshness
@@ -346,6 +349,32 @@ class StatePanel(QWidget):
         watch = connection.current()
         if watch is not None:
             watch.changed.connect(self._line_changed)
+
+    # ---- one read, with every state around it ----
+    def read(self, owner, work, done, again, **more) -> None:
+        """``done(result)`` fills the content; it may choose a state itself (nothing there, not set up). ``again`` is the retry."""
+        from . import common
+
+        self._again = again
+        self.show_loading()
+
+        def arrived(result):
+            before = self.state
+            done(result)
+            if self.state == before:
+                self.show_ready()
+
+        more.setdefault("busy_text", "Loading…")
+        common.run_task(owner, work, arrived, on_error=lambda message, exc: self.show_error(exc or message, again), **more)
+
+    def show_rows(self, rows, empty: str, action: tuple | None = None, *, clear=None) -> None:
+        """A list: its rows, or why there are none."""
+        if rows:
+            self.show_ready()
+        elif clear is not None:
+            self.show_no_match(clear)
+        else:
+            self.show_empty(empty, action)
 
     # ---- the states ----
     def show_loading(self) -> None:
@@ -439,11 +468,54 @@ class StatePanel(QWidget):
                 place.setGraphicsEffect(None)
 
     def _line_changed(self, state: str) -> None:
+        if state == connection.CONNECTED:
+            if self._again is not None and self.state in (OLD, ERROR):
+                QTimer.singleShot(0, self._line_back)       # after the window has read its open page again
+            return
         # The window's banner says why; the page only stops looking current.
+        if self.form:
+            return
         if state != connection.CONNECTED and self.has_data and self.state in (READY, REFRESHING):
             self._set(OLD)
             if self.freshness is not None:
                 self.freshness.tick()
+
+
+    def _line_back(self) -> None:
+        if self.state in (OLD, ERROR) and self.isVisible() and not (self.form and self.has_data):
+            self._again()
+
+
+def framed(owner: QWidget, what: str, **more) -> QVBoxLayout:
+    """The layout for *owner*'s content, inside a panel (``owner.panel``) that says its state. A form, unless told otherwise."""
+    more.setdefault("form", True)
+    owner.panel = StatePanel(QWidget(), what=what, **more)
+    outer = QVBoxLayout(owner)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.addWidget(owner.panel)
+    return QVBoxLayout(owner.panel.content)
+
+
+def ask_and_save(owner, dialog: QDialog, send, done, **more) -> None:
+    """Save what a dialog asks for. Refused or not answered: the dialog comes back with the reason and everything that was typed."""
+    from . import common
+
+    if not dialog.exec():
+        return
+    payload = dialog.payload()
+
+    def failed(message, exc):
+        if not hasattr(dialog, "refusal"):
+            dialog.refusal = ErrorBox(dialog)
+            place = dialog.layout()
+            place.insertRow(0, dialog.refusal) if isinstance(place, QFormLayout) else place.insertWidget(0, dialog.refusal)
+        if isinstance(exc, SiteServerUnreachable) and exc.timed_out:
+            message = "Not known if it was saved: no answer in time. Look at the list before you save it a second time."
+        dialog.refusal.show_message(message, exc=exc)
+        ask_and_save(owner, dialog, send, done, **more)
+
+    more.setdefault("busy_text", "Saving…")
+    common.run_task(owner, lambda: send(payload), done, on_error=failed, **more)
 
 
 # ---- what an account may do --------------------------------------------------------

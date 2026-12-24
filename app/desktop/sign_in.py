@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QDialog, QFormLayout, QHBoxLayout, QInputDialog, 
 
 from app.desktop.api import api
 from app.desktop.common import run_task
-from app.desktop.states import say
+from app.desktop.states import StatePanel, say
 
 CODE_WANTED = {"second_factor_required", "second_factor_wrong"}
 
@@ -144,9 +144,10 @@ class MySignInDialog(QDialog):
         self.password = QPushButton("Change password…")
         self.password.clicked.connect(self.change_password)
         box.addWidget(self.password)
-        self.state = QLabel("Loading…")
+        self.state = QLabel("")
         self.state.setWordWrap(True)
-        box.addWidget(self.state)
+        self.panel = StatePanel(self.state, what="Two-step sign-in")
+        box.addWidget(self.panel)
         self.toggle = QPushButton("")
         self.toggle.setVisible(False)
         self.toggle.clicked.connect(self._toggle)
@@ -155,8 +156,7 @@ class MySignInDialog(QDialog):
         self.refresh()
 
     def refresh(self):
-        run_task(self, lambda: self.client.get("/auth/second-factor"), self._show,
-                 on_error=lambda message, _e: self.state.setText(message))
+        self.panel.read(self, lambda: self.client.get("/auth/second-factor"), self._show, self.refresh)
 
     def _show(self, info):
         self.info = info

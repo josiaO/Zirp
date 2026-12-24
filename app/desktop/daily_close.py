@@ -15,6 +15,7 @@ from app.desktop import i18n
 from app.desktop.api import api
 from app.desktop.common import money_label, run_task
 from app.desktop.presentation import configure_table, label_for
+from app.desktop.states import framed
 from app.desktop.theme import state_colour
 
 STATES = {"approved": ("Approved", "good"), "waiting": ("Waiting for approval", "warning"), "corrected": ("Corrected", "")}
@@ -69,7 +70,7 @@ class DailyClose(QWidget):
         self.report: dict = {}
         self.rows: list[dict] = []
         self._loaded = False
-        box = QVBoxLayout(self); box.setSpacing(10)
+        box = framed(self, "Daily close"); box.setSpacing(10)
         title = QLabel("Daily close"); title.setStyleSheet("font-size:24px;font-weight:700"); box.addWidget(title)
 
         # My own cash.
@@ -125,8 +126,7 @@ class DailyClose(QWidget):
         day = self.day.date().toString("yyyy-MM-dd")
         # The site's day, not this computer's, until another one is chosen.
         path = "/cash-closes" + (f"?day={day}" if self._loaded else "")
-        run_task(self, lambda: api.get(path), self._fill, buttons=self.show_btn, busy_text="Loading…",
-                 on_error=lambda message, _e: self.status.setText(message))
+        self.panel.read(self, lambda: api.get(path), self._fill, self.refresh, buttons=self.show_btn)
 
     def _fill(self, data):
         self.report = data = data or {}

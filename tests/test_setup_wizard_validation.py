@@ -163,7 +163,7 @@ def test_desktop_settings_page_round_trips_the_site_timezone(qapp):
     language.addItems(["en", "sw"])
     plates.addItems(["NONE", "TZ"])
     page = SimpleNamespace(timezone=QLineEdit(), currency=QLineEdit(), public_base_url=QLineEdit(),
-                           language=language, plate_validation=plates, site_status=QLabel())
+                           language=language, plate_validation=plates, site_status=QLabel(), site_panel=desktop.StatePanel(QLabel()))
     # Settings load/save run on a worker thread in the app; inline here.
     with patch.object(desktop, "api", FakeApi()), patch.object(desktop_common, "TASKS_INLINE", True):
         desktop.SettingsPage.load_site(page)

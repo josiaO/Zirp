@@ -35,14 +35,15 @@ class Users(QWidget):
         super().__init__(); l=QVBoxLayout(self)
         title=QLabel("Users"); title.setStyleSheet("font-size:24px;font-weight:700"); l.addWidget(title)
         self.table=QTableWidget(0,5); self.table.setHorizontalHeaderLabels(["ID","Username","Name","Status","Roles"])
-        configure_table(self.table); l.addWidget(self.table, 1)
+        configure_table(self.table)
+        self.state=StatePanel(self.table, what="Users", loading="Loading users…"); l.addWidget(self.state, 1)
         row=QHBoxLayout()
         add=QPushButton(action_label("Add User", "Ctrl+N")); add.clicked.connect(self.add_user); add.setVisible(api.can("users.manage")); add.setToolTip("Add User (Ctrl+N)")
         edit=QPushButton(action_label("Edit", "Ctrl+E")); edit.clicked.connect(self.edit_user); edit.setVisible(api.can("users.manage")); edit.setToolTip("Edit (Ctrl+E)")
         delete=QPushButton(action_label("Delete", "Del")); delete.clicked.connect(self.delete_user); delete.setVisible(api.can("users.manage")); delete.setToolTip("Delete (Del)")
         refresh=QPushButton(action_label("Refresh", "F5")); refresh.clicked.connect(self.refresh); refresh.setToolTip("Refresh (F5)")
         self.add_btn=add; self.edit_btn=edit; self.refresh_btn=refresh
-        row.addWidget(add); row.addWidget(edit); row.addWidget(delete); row.addWidget(refresh); row.addStretch(); l.addLayout(row); self.rows=[]
+        row.addWidget(add); row.addWidget(edit); row.addWidget(delete); row.addWidget(refresh); view_only(row, api.can("users.manage")); row.addStretch(); l.addLayout(row); self.rows=[]
         self.status=QLabel(""); self.status.setWordWrap(True); l.addWidget(self.status)
         self._loaded=False
         if api.can("users.manage"):
@@ -55,12 +56,10 @@ class Users(QWidget):
             if hasattr(self, "kiosks"):
                 self.kiosks.refresh()
     def refresh(self):
-        self.status.setText("Loading users…")
-        run_task(self, lambda: api.get("/users"), self._fill, buttons=self.refresh_btn, busy_text="Refreshing…",
-                 on_error=lambda message, _e: self.status.setText(message))
+        self.state.read(self, lambda: api.get("/users"), self._fill, self.refresh, buttons=self.refresh_btn, busy_text="Refreshing…")
     def _fill(self, rows):
         rows=rows or []
-        self.status.setText("")
+        self.state.show_rows(rows, "No users yet. Add one for each person who signs in.", ("Add User", self.add_user) if api.can("users.manage") else None)
         # The server leaves kiosk service accounts out of /users; they are
         # managed under Kiosk devices below.
         self.rows=rows
@@ -75,26 +74,21 @@ class Users(QWidget):
     def _saved(self, text):
         self.status.setText(text); show_status(self, text); self.refresh()
     def _with_roles(self, button, then):
-        def fallback(_message, _exc):
-            then(None)
-        run_task(self, lambda: api.get("/roles"), then, buttons=button, busy_text="Opening…", on_error=fallback)
+        # Not opened without them: saving would take away the roles that are not in the list.
+        run_task(self, lambda: api.get("/roles"), then, buttons=button, busy_text="Opening…", title="Roles")
     def add_user(self):
         def open_dialog(roles):
             d=UserDialog(roles=roles)
-            if d.exec():
-                payload=d.payload()
-                run_task(self, lambda: api.post("/users",payload), lambda _r: self._saved(f"User {payload.get('username')} added."),
-                         buttons=self.add_btn, busy_text="Saving…", title="Add user")
+            ask_and_save(self, d, lambda payload: api.post("/users",payload), lambda _r: self._saved(f"User {d.username.text().strip()} added."),
+                         buttons=self.add_btn)
         self._with_roles(self.add_btn, open_dialog)
     def edit_user(self):
         user=self.selected_user()
         if not user: hint(self,"Edit user","Select a user first."); return
         def open_dialog(roles):
-            d=UserDialog(user, roles=roles)
-            if d.exec():
-                payload=d.payload(); uid=user['id']
-                run_task(self, lambda: api.patch(f"/users/{uid}",payload), lambda _r: self._saved(f"User {user['username']} saved."),
-                         buttons=self.edit_btn, busy_text="Saving…", title="Edit user")
+            uid=user['id']
+            ask_and_save(self, UserDialog(user, roles=roles), lambda payload: api.patch(f"/users/{uid}",payload),
+                         lambda _r: self._saved(f"User {user['username']} saved."), buttons=self.edit_btn)
         self._with_roles(self.edit_btn, open_dialog)
     def delete_user(self):
         user=self.selected_user()
@@ -120,7 +114,8 @@ class KioskDevicesBox(QGroupBox):
                     "Delete removes a kiosk from this list for good.")
         note.setWordWrap(True); note.setObjectName("muted"); l.addWidget(note)
         self.table=QTableWidget(0,7); self.table.setHorizontalHeaderLabels(["Device id","Name","Kind","Status","Last seen","App version","Created"])
-        configure_table(self.table); l.addWidget(self.table)
+        configure_table(self.table)
+        self.panel=StatePanel(self.table, what="Kiosk devices"); l.addWidget(self.panel)
         row=QHBoxLayout()
         add=QPushButton("Enrol kiosk…"); add.clicked.connect(self.create_device)
         revoke=QPushButton("Revoke"); revoke.clicked.connect(self.revoke_device)
@@ -146,7 +141,7 @@ class KioskDevicesBox(QGroupBox):
         pair_row.addWidget(self.approve_btn); pair_row.addWidget(self.reject_btn); pair_row.addStretch(); l.addLayout(pair_row)
         self.pairing=[]; self._pair_busy=False
         self._show_pairing({})
-        self.pair_timer=QTimer(self); self.pair_timer.setInterval(4000); self.pair_timer.timeout.connect(self.refresh_pairing)
+        self.pair_timer=PageTimer(self, 4000, self.refresh_pairing)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -163,8 +158,9 @@ class KioskDevicesBox(QGroupBox):
         def done(data):
             self._pair_busy=False
             self._show_pairing(data)
-        def failed(_message, _exc):
-            self._pair_busy=False
+        def failed(message, _exc):
+            self._pair_busy=False       # asked again in 4 s; until then a waiting kiosk may be missing here
+            self.pair_hint.setText(f"{screen_language.tr('Waiting kiosks could not be read:')} {screen_language.tr(message)}")
         run_task(self, lambda: api.get("/kiosk-cash/pairing"), done, on_error=failed)
 
     def _show_pairing(self, data):
@@ -172,15 +168,14 @@ class KioskDevicesBox(QGroupBox):
         addresses=[a for a in (data.get("server_addresses") or []) if a]
         if data:
             self.setup_code=str(data.get("setup_code") or ""); self.addresses=addresses; self.kiosk_tls_port=int(data.get("kiosk_tls_port") or 0)
-        if addresses:
-            self.pair_hint.setText(f"{self.PAIR_HINT} This computer's address is {' or '.join(addresses)}.")
+        self.pair_hint.setText(f"{self.PAIR_HINT} This computer's address is {' or '.join(addresses)}." if addresses else self.PAIR_HINT)
         before=len(self.pairing)
         self.pairing=[r for r in (data.get("requests") or []) if isinstance(r, dict)]
         self.pair_table.setRowCount(len(self.pairing))
         for r,p in enumerate(self.pairing):
             status="Waiting for you" if p.get("status")=="pending" else "Approved; the kiosk is collecting its key"
             values=[p.get("name") or "—", p.get("code") or "—", p.get("address") or "—",
-                    (p.get("created_at") or "").replace("T"," ")[11:16], status]
+                    site_clock(p.get("created_at")), status]
             for c,v in enumerate(values):
                 item=QTableWidgetItem(str(v))
                 if c==1:
@@ -226,21 +221,19 @@ class KioskDevicesBox(QGroupBox):
                  buttons=self.reject_btn, busy_text="Rejecting…", title="Reject kiosk")
 
     def refresh(self):
-        def failed(message, _exc):
-            self.table.setRowCount(0); self.setTitle(f"Kiosk devices — {message}")
-        run_task(self, lambda: api.get("/kiosk-devices"), self._fill, buttons=self.refresh_btn, busy_text="Refreshing…", on_error=failed)
+        self.panel.read(self, lambda: api.get("/kiosk-devices"), self._fill, self.refresh, buttons=self.refresh_btn, busy_text="Refreshing…")
         self.refresh_pairing()
 
     def _fill(self, rows):
         rows=rows or []
-        self.setTitle("Kiosk devices")
+        self.panel.show_rows(rows, "No kiosks yet. Press Show setup code below, or enrol one by hand.", ("Enrol kiosk…", self.create_device))
         self.rows=rows
         self.table.setRowCount(len(rows))
         for r,d in enumerate(rows):
             kind=self.KIND_LABELS.get(d.get("kind") or "DESKTOP", d.get("kind") or "—")
             values=[d.get("device_id"), d.get("name") or "—", kind, d.get("status"),
-                    (d.get("last_seen_at") or "never").replace("T"," ")[:16], d.get("app_version") or "—",
-                    (d.get("created_at") or "").replace("T"," ")[:16]]
+                    site_when(d.get("last_seen_at"), empty=screen_language.tr("never")), d.get("app_version") or "—",
+                    site_when(d.get("created_at"), empty="")]
             for c,v in enumerate(values):
                 self.table.setItem(r,c,QTableWidgetItem(str(v)))
 

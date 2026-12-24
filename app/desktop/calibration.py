@@ -24,6 +24,7 @@ from .frame_mailbox import FrameOrderGuard
 from .settings_help import HELP as SETTINGS_HELP
 from .streams import MjpegStream
 from .video import VideoCanvas
+from .site_format import site_clock, site_when
 from .states import confirm
 
 # Same rules as app/services/capture_calibration.RULES (kept here so the
@@ -531,9 +532,9 @@ class CalibrationWindow(QDialog):
         state = (f"Calibrated, version {cfg.get('version')}" if cfg.get("enabled")
                  else "Uncalibrated: whole picture, no size or quality limits")
         if cfg.get("updated_at"):
-            state += f" · saved {str(cfg['updated_at'])[:16].replace('T', ' ')}" + (f" by {cfg['updated_by']}" if cfg.get("updated_by") else "")
+            state += f" · saved {site_when(cfg['updated_at'])}" + (f" by {cfg['updated_by']}" if cfg.get("updated_by") else "")
         if test_mode.get("enabled"):
-            state += f" · TEST MODE until {str(test_mode.get('until') or '')[11:16]} UTC"
+            state += f" · TEST MODE until {site_clock(test_mode.get('until'))}"
         self.header.setText(f"{where}\n{state}")
         self.test_btn.setText("Stop test mode" if test_mode.get("enabled") else "Start test mode")
         self._test_on = bool(test_mode.get("enabled"))

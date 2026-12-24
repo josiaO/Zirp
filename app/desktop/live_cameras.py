@@ -12,7 +12,7 @@ from .api import api
 from .common import Worker, action_label, is_technician, run_task, show_status
 from .presentation import configure_table, label_for
 from .live_pane import CameraLivePane
-from .states import confirm, hint, problem, report, say
+from .states import StatePanel, ask_and_save, confirm, hint, problem, report, say
 
 
 def runtime_api():
@@ -29,7 +29,7 @@ def with_gates(owner, then):
     unreachable Site Server froze the window before the dialog appeared.
     """
     run_task(owner, lambda: runtime_api().get("/gates"), lambda gates: then(gates or []),
-             on_error=lambda _message, _exc: then([]), status="Loading gates…")
+             title="Gates", status="Loading gates…")       # without them, saving would take the camera off its gate
 
 
 class CameraDialog(QDialog):
@@ -173,10 +173,7 @@ class Cameras(QWidget):
         ips_hint=QLabel("Cameras on this site. Add one to start live monitoring and plate recognition.")
         ips_hint.setWordWrap(True); ips_l.addWidget(ips_hint)
         self.table=QTableWidget(0,10); self.table.setHorizontalHeaderLabels(["ID","Name","Location","Direction","Address","Controller","Display","Health","SDK","Detail"])
-        configure_table(self.table); ips_l.addWidget(self.table, 1)
-        self.empty_devices=QLabel("")
-        self.empty_devices.setWordWrap(True)
-        ips_l.addWidget(self.empty_devices)
+        configure_table(self.table); self.state=StatePanel(self.table, what="Cameras"); ips_l.addWidget(self.state, 1)
         self.stream_info=QLabel("Stream profiles appear after Connect. Live and recognition share one gateway producer.")
         self.stream_info.setWordWrap(True)
         self.stream_info.setVisible(is_technician())
@@ -212,10 +209,7 @@ class Cameras(QWidget):
         if row<0: return None
         return int(self.table.item(row,0).text())
     def refresh(self):
-        def failed(message, _exc):
-            if hasattr(self, "empty_devices"):
-                self.empty_devices.setText(f"Camera list not refreshed. {message}")
-        run_task(self, lambda: runtime_api().get("/cameras"), self._fill_rows, on_error=failed)
+        self.state.read(self, lambda: runtime_api().get("/cameras"), self._fill_rows, self.refresh)
     def _fill_rows(self, rows):
         rows=rows or []
         self.rows=rows
@@ -233,7 +227,8 @@ class Cameras(QWidget):
                 (c.get("last_error") or "—")[:80],
             ]
             for col,v in enumerate(vals): self.table.setItem(r,col,QTableWidgetItem(str(v)))
-        self.empty_devices.setText("" if rows else "No cameras configured. Add a camera to start live monitoring and plate recognition.")
+        self.state.show_rows(rows, "No cameras configured. Add a camera to start live monitoring and plate recognition.",
+                             ("Add Camera", self.add_camera) if api.can("cameras.manage") else None)
         self._fill_lanes()
         self._maybe_start_pair()
     def selected_camera(self):
@@ -333,21 +328,16 @@ class Cameras(QWidget):
         self.refresh(); self._maybe_start_pair()
     def add_camera(self):
         def open_dialog(gates):
-            d=CameraDialog(gates=gates)
-            if d.exec():
-                payload=d.payload()
-                run_task(self, lambda: runtime_api().post("/cameras",payload),
-                         lambda _r: (show_status(self, "Camera added."), self.refresh()), title="Add camera", status="Adding camera…")
+            ask_and_save(self, CameraDialog(gates=gates), lambda payload: runtime_api().post("/cameras",payload),
+                         lambda _r: (show_status(self, "Camera added."), self.refresh()), status="Adding camera…")
         with_gates(self, open_dialog)
     def edit_camera(self):
         cam=self.selected_camera()
         if not cam: hint(self,"Edit camera","Select a camera first."); return
         def open_dialog(gates):
-            d=CameraDialog(cam, gates=gates)
-            if d.exec():
-                payload=d.payload(); cid=cam['id']
-                run_task(self, lambda: runtime_api().patch(f"/cameras/{cid}",payload),
-                         lambda _r: (show_status(self, "Camera saved."), self.refresh()), title="Edit camera", status="Saving camera…")
+            cid=cam['id']
+            ask_and_save(self, CameraDialog(cam, gates=gates), lambda payload: runtime_api().patch(f"/cameras/{cid}",payload),
+                         lambda _r: (show_status(self, "Camera saved."), self.refresh()), status="Saving camera…")
         with_gates(self, open_dialog)
     def delete_camera(self):
         cam=self.selected_camera()
@@ -397,8 +387,12 @@ class Cameras(QWidget):
             def done(result):
                 result=result or {}
                 say(self,"Barrier",str(result.get("message") or result.get("reason") or f"Barrier {verb} sent."))
+            def failed(message, exc):
+                if getattr(exc, "timed_out", False):
+                    message="Not known if the barrier moved. No answer in time. Look at the barrier before you press again."
+                problem(self,"Barrier",message,exc)
             run_task(self, lambda: runtime_api().post(f"/cameras/{cid}/barrier/open",{"reason":reason,"action":verb}, timeout=20),
-                     done, title="Barrier", status=f"Sending {verb} to the barrier…")
+                     done, buttons=(self.open_side_btn, self.close_side_btn), busy_text=None, on_error=failed)
     def _keep(self, worker):
         self._workers.append(worker)
         worker.finished.connect(lambda w=worker: self._workers.remove(w) if w in self._workers else None)
