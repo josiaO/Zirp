@@ -87,7 +87,7 @@ class QueueAndCircuitTests(unittest.TestCase):
         cache = TtlCache(ttl_seconds=0.05, maxsize=4)
         cache.set("a", 1)
         self.assertEqual(cache.get("a"), 1)
-        time.sleep(0.06)
+        time.sleep(0.1)       # Windows counts this clock in steps of 16 ms
         self.assertIsNone(cache.get("a"))
 
     def test_event_dedup(self):
