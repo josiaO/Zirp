@@ -33,7 +33,7 @@ export type Summary = {
       count: number; before: MoneyChange | null; methods: Part[]; taken_by: Part[]; gates: Part[];
       subscriptions: Money; reversed: Money & { count: number }; failed: number;
     };
-    at_risk: Money & { held: (Part & { since: string | null; counted_before: boolean })[] };
+    at_risk: Money & { held: (Part & { since: string | null; counted_before: boolean; waiting: Money | null })[] };
     last_close: null | { when_label: string; name: string; counted: Money; expected: Money; difference: Money };
   };
   line: { days: string[]; amounts: number[]; unusual: boolean[] };

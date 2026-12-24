@@ -163,6 +163,44 @@ Each step is usable alone and gets its own commits and tests.
 7. **Digest.**
 8. **Desktop** Manager page.
 
+**Step 5 is done:** `app/services/cash_close.py` (the rules), `app/models/cash.py`
+(two tables and their locks), `app/api/cash_close.py` (the routes), migration
+0031, the page **Daily close** on the desktop and in the back office. What the
+building settled:
+
+- **One payment, one close.** A second table, `cash_close_payments`, names the
+  close of every counted payment, with the payment as its key. A payment that is
+  stored in the moment of a count is in that close or in the next, never in both
+  or in none.
+- **The locks are triggers** in the database: what was counted never changes, an
+  approval happens once, and nothing is deleted. Undoing migration 0031 removes
+  the tables and with them every close: make a backup before going back.
+- **Nobody is told what is expected** of them before they have counted. The
+  reports still show takings by person to everyone who could read them before.
+- **Counting for somebody else.** A supervisor can count for a person who went
+  home, for a kiosk, or for cash stored without a name, and says why. Then
+  neither of the two may approve. Without this such cash would stay at risk for
+  ever. A site with one supervisor needs the administrator for that approval.
+- **A correction** waits for its own approval by somebody who did not enter it.
+  Until then an approved count goes on counting. People cannot correct the count
+  of their own cash.
+- **The day of a close** is the site's day in which the cash was counted; a
+  correction belongs to the day of the count it corrects.
+- **The first close** of a person goes back 30 days, no further.
+- **Several sites in one database** are counted apart, each with its own close.
+- **Kiosk counts of before** are copied as approved, without a name for who
+  approved them, so that cash at risk does not jump on the day of the update.
+
+**Also done, asked for with step 5:** entries and exits per gate, and the same
+breakdowns in both places. The desktop's Dashboard shows them from
+`GET /dashboard/breakdown`, which uses the code of the back office's home page.
+Names (who took money, who opened by hand) are there only for people with
+`cash.approve` or `manager.view`. The back office got who parked and the gate
+decisions, which only the desktop had.
+
+With 1 million visits, first call: breakdown today 0.5 s, 30 days 1.3 s; the
+day's closes 0.3 s; a first count over 30 days with 11,000 payments 1 s.
+
 **Step 4 is done:** the back office has the home page, `/admin/details` (the list
 behind a number, and one item) and `/admin/trends`. What the building settled:
 
@@ -195,7 +233,7 @@ words) and `app/api/manager.py` (the four routes). What the building settled:
 - **Amounts that did not match** wait for 30 days and then leave the list,
   because nothing in Zirp closes them. They still count as failed payments.
 - **Cash at risk** for a person who was never counted looks back 30 days. Until
-  the daily close exists (step 5) that is every person; a kiosk already starts
+  the daily close existed (step 5) that was every person; a kiosk already started
   at its last cash-box count.
 - **Free minutes** for the estimate are the longer of the day's and the night's,
   so that no stay is suspected by mistake.

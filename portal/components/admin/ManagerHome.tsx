@@ -71,10 +71,10 @@ export default async function ManagerHome({ period, site, mayAnswerApplications 
             <Figure label="This month" value={cash.month.label} href={listOf("payments", "month", all.site)}>
               <Compared change={cash.month.before} than="last month by now" none="Nothing last month by now" good />
             </Figure>
-            <Figure label="Cash at risk" value={cash.at_risk.label}><span className="text-muted">Taken and not yet counted</span></Figure>
-            <Figure label="Last count" value={cash.last_close ? cash.last_close.difference.value
+            <Figure label="Cash at risk" value={cash.at_risk.label}><span className="text-muted">Not yet counted and approved</span></Figure>
+            <Figure label="Last daily close" value={cash.last_close ? cash.last_close.difference.value
               ? `${money(Math.abs(cash.last_close.difference.value), all.currency)} ${cash.last_close.difference.value < 0 ? "short" : "over"}` : "No difference" : "None yet"}>
-              <span className="text-muted">{cash.last_close ? `${cash.last_close.name}, ${cash.last_close.when_label}` : "No cash box was counted"}</span>
+              <span className="text-muted">{cash.last_close ? `${cash.last_close.name}, ${cash.last_close.when_label}` : "No count was approved"}</span>
             </Figure>
           </div>
           {cash.at_risk.held.length > 0 && (
@@ -83,7 +83,7 @@ export default async function ManagerHome({ period, site, mayAnswerApplications 
               <ul className="divide-y divide-line text-sm">
                 {cash.at_risk.held.map((row) => (
                   <li key={row.name} className="flex justify-between gap-3 py-2">
-                    <span>{row.name}<span className="block text-xs text-muted">{row.counted_before ? "Since the last count" : "Never counted; last 30 days"}{row.since && `, from ${when(row.since)}`}</span></span>
+                    <span>{row.name}<span className="block text-xs text-muted">{row.counted_before ? "Since the last count" : "Never counted; last 30 days"}{row.since && `, from ${when(row.since)}`}{row.waiting && `; ${row.waiting.label} is counted and waits for approval`}</span></span>
                     <span className="whitespace-nowrap font-semibold">{row.label}</span>
                   </li>
                 ))}

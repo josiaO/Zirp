@@ -233,9 +233,10 @@ def report(db: Session, user: User, day: date | None = None, *, site: int | None
     def view(row: CashClose) -> dict[str, Any]:
         difference = row.counted_amount - row.expected_amount
         open_row = row.state == COUNTED and row.id in newest
+        status = "waiting" if open_row else "approved" if row.id in valid else "corrected"
         return {
             "id": row.id, "who": _key(row.user_id, row.kiosk_device_id), "name": _name(row.user_id, row.kiosk_device_id),
-            "site": site_names.get(row.site_id) if several else None, "state": row.state, "counts": row.id in valid, "corrects": row.corrects_id,
+            "site": site_names.get(row.site_id) if several else None, "state": row.state, "status": status, "counts": row.id in valid, "corrects": row.corrects_id,
             "since_label": format_when(row.period_start, policy) if row.period_start else None, "until_label": format_when(row.closed_at, policy),
             "payments": row.payments_count, "expected": money(row.expected_amount), "counted": money(row.counted_amount),
             "difference": money(difference), "change_due": money(row.change_due), "note": row.note,

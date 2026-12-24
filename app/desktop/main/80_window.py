@@ -49,6 +49,8 @@ class MainWindow(DesktopShell):
             self.add_page(api.nav_label("sessions", "Sessions"), Sessions)
         if api.nav_page("payments"):
             self.add_page(api.nav_label("payments", "Payments"), Payments)
+            if api.can("payments.create") or api.can("cash.approve"):
+                self.add_page("Daily close", DailyClose)
         if api.nav_page("vehicles"):
             self.add_page(api.nav_label("vehicles", "Vehicles"), Vehicles)
         if api.nav_page("dashboard"):

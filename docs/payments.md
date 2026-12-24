@@ -37,6 +37,18 @@ the money right:
   hand back. Notes the kiosk isn't sure about go to a supervisor, never
   straight to the visit. See `docs/architecture/payment-api-contracts.md`.
 
+## Daily close
+
+Whoever took cash counts it on the page **Daily close**, on the desktop or in the
+back office. The page says how many cash payments there were, and shows the
+expected amount only after the count is saved. A supervisor or administrator
+then approves the count; never the person who took the cash or entered the count.
+They also see who has not counted yet, and can count a kiosk's cash box.
+
+A wrong count is not changed. **Correct** adds a new count with a reason, and
+another person approves that one. The database refuses to change or remove a
+count. Cash stays "at risk" in the Manager view until its count is approved.
+
 ## Exit grace
 
 After paying, a driver gets time to walk back and drive to the exit without

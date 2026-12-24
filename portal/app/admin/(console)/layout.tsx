@@ -40,6 +40,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
             ...(may("subscribers.view") ? [{ href: "/admin/applications", label: "Applications", count: waiting }] : []),
             ...(may("sessions.view", "fees.view") ? [{ href: "/admin/sessions", label: "Sessions" }] : []),
             ...(may("payments.view", "fees.view") ? [{ href: "/admin/payments", label: "Payments" }] : []),
+            ...(may("payments.create", "cash.approve") ? [{ href: "/admin/cash", label: "Daily close" }] : []),
             ...(may("dashboard.view", "fees.view", "payments.view", "reports.view") ? [{ href: "/admin/reports", label: "Reports" }] : []),
             ...(may("settings.manage") ? [{ href: "/admin/integrations", label: "Integrations" }] : []),
           ]} />
