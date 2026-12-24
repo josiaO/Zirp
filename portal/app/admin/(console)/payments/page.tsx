@@ -12,7 +12,7 @@ export default async function Payments() {
   ]);
   const provider = health?.active_mobile_provider || "—";
   const info = health?.providers?.[provider];
-  const total = rows.filter((r) => r.status === "SUCCEEDED").reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  const total = rows.filter((r) => r.status === "SUCCEEDED" && !r.is_test).reduce((sum, r) => sum + Number(r.amount || 0), 0);
   return (
     <>
       <PageTitle title="Payments" subtitle="Ledger: every credited payment">

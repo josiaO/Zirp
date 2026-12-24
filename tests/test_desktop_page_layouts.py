@@ -101,6 +101,8 @@ def test_payments_filter_by_date_method_status_and_total_what_was_paid(page_api)
          "currency": "TZS", "status": "SUCCEEDED"},
         {"created_at": "2026-11-27T10:00:00", "session_id": 3, "method": "MOBILE_MONEY", "amount": 5000,
          "currency": "TZS", "status": "FAILED"},
+        {"created_at": "2026-11-27T11:00:00", "session_id": 4, "method": "MOBILE_MONEY", "amount": 7000,
+         "currency": "TZS", "status": "SUCCEEDED", "is_test": True},
     ]})
     page = main.Payments()
     page.method.setCurrentIndex(page.method.findData("MOBILE_MONEY"))
@@ -109,8 +111,9 @@ def test_payments_filter_by_date_method_status_and_total_what_was_paid(page_api)
     path = api.requests[-1]
     assert path.startswith("/payments?") and "date_from=" in path and "date_to=" in path
     assert "method=MOBILE_MONEY" in path and "status=SUCCEEDED" in path
-    assert page.table.rowCount() == 3
-    assert "3,000" in page.total.text() or "3000" in page.total.text()     # the failed 5,000 is not counted
+    assert page.table.rowCount() == 4
+    # The failed 5,000 and the test payment are not counted.
+    assert "3,000" in page.total.text() or "3000" in page.total.text()
     page.close()
 
 

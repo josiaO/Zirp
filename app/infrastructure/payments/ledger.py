@@ -37,6 +37,7 @@ def transaction_dict(row: PaymentTransaction) -> dict:
         "amount": float(row.amount or 0),
         "currency": row.currency,
         "status": row.status,
+        "is_test": bool(row.is_test),
         "provider_transaction_id": row.provider_transaction_id,
         "idempotency_key": row.idempotency_key,
         "operator_id": row.operator_id,

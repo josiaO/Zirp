@@ -259,6 +259,7 @@ export type Transaction = {
   amount: number;
   currency: string;
   status: string;
+  is_test?: boolean;
   provider_transaction_id: string;
   confirmed_at: string | null;
   created_at: string;
