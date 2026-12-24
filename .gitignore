@@ -66,6 +66,10 @@ vendor/mediamtx/*.zip
 # Site dump of the previous ParkWatch install (binaries, logs, backups)
 Current_ParkSystem_configs/
 
+# Study of other vendors' software: kept privately, never in this public repository.
+research/parkwatch/
+research/ocxconfig/
+
 # Static-analysis dumps. These are local evidence, not source.
 research/**/*.asm
 research/**/inventory.json

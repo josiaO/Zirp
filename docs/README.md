@@ -8,6 +8,7 @@ Start with the question you have:
 | Validate a new installer on a clean Windows PC before release | [installation/clean-machine-validation.md](installation/clean-machine-validation.md) |
 | Connect a camera, fix a black picture, calibrate where cars are read | [cameras.md](cameras.md) |
 | Wire barriers and ground loops, open a barrier by hand, set up owner alerts | [gates-and-loops.md](gates-and-loops.md) |
+| Look up how QY / HVX cameras and their SDK behave | [camera-sdk-facts.md](camera-sdk-facts.md) |
 | Look up the loop board UDP protocol | [loop-boards.md](loop-boards.md) |
 | Take cash, mobile money (ClickPesa) or kiosk payments | [payments.md](payments.md) |
 | Set up private cars, company fleets or visitor passes | [vehicle-groups.md](vehicle-groups.md) |
@@ -30,5 +31,3 @@ Component READMEs:
 
 - [tools/hvx_sdk_host](../tools/hvx_sdk_host/README.md): the 32-bit camera SDK host
 - [portal](../portal/README.md): the Next.js back office and pay page
-- [research/parkwatch](../research/parkwatch/README.md): notes on the vendor
-  system Zirp replaces, including its camera protocol

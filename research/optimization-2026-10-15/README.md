@@ -5,7 +5,7 @@ This was targeted reverse engineering, not a complete reconstruction of ParkWatc
 - ParkWatch `VideoDrivers/IPC_QY/IPC_QY.dll`, SHA256 `7fde1cc437d249d15554cf8d7f770d838a1e197e0789e1f805d6f1d177f3d02e`: `CAM_StartStream` (10005230) is separate from callback registration `CAM_SetCaptureCallback` (10005270). `FUN_10006d40` and `FUN_100063c0` build and forward capture metadata and image data to the registered callback.
 - OcxConfig `NetSDK.dll`, SHA256 `f22592075627bd6f822845942312b31a9c275cfe1997cb995d370c2f40272055`: `Net_StartVideo` (1002ac90) invokes Play_OpenCamera; `Net_GetJpgBuffer` (1002b0b0) invokes Play_GetJpgBuffer. Recognition callback registration is separate at `Net_RegImageRecvEx` (1002bad0) and `Net_RegImageRecvEx2` (1002bb60). Connection and connection-state functions were also decompiled.
 
-These functions support separating video, capture and recognition. They do not prove end-to-end ParkWatch latency, full internal queue behavior or Windows runtime stability. The previous reports in `research/parkwatch` and `research/ocxconfig` cover additional binaries and paths.
+These functions support separating video, capture and recognition. They do not prove end-to-end ParkWatch latency, full internal queue behavior or Windows runtime stability.
 
 ## Gaps found in the SmartPark checkout
 
