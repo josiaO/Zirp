@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFormLayout, QGridLayout,
-    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
+    QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from app.services.live_pair import lane_options, pair_lane_cameras, reconcile_slots
@@ -12,6 +12,7 @@ from .api import api
 from .common import Worker, action_label, is_technician, run_task, show_status
 from .presentation import configure_table, label_for
 from .live_pane import CameraLivePane
+from .states import confirm, hint, problem, report, say
 
 
 def runtime_api():
@@ -242,27 +243,27 @@ class Cameras(QWidget):
     def seed_site(self):
         if not api.can("cameras.manage"):
             return
-        answer=QMessageBox.question(self, "Load example cameras", "Add example gates and cameras as a setup shortcut? Review and edit their addresses and assignments before use. Existing cameras are preserved. This does not connect cameras or assign recognition to this PC.", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes:
+        if not confirm(self, "Load example cameras", "Add example gates and cameras as a setup shortcut? Review and edit their addresses and assignments before use. Existing cameras are preserved. This does not connect cameras or assign recognition to this PC.", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No):
             return
         worker=Worker(runtime_api().seed_site)
-        worker.done.connect(lambda result: (QMessageBox.information(self, "Example cameras", f"Added {len(result.get('created', []))} cameras; kept {len(result.get('skipped', []))} existing cameras. Review the setup before connecting."), self.refresh()))
-        worker.failed.connect(lambda error: QMessageBox.critical(self, "Example cameras", error))
+        worker.done.connect(lambda result: (say(self, "Example cameras", f"Added {len(result.get('created', []))} cameras; kept {len(result.get('skipped', []))} existing cameras. Review the setup before connecting."), self.refresh()))
+        worker.failed.connect(lambda error: problem(self, "Example cameras", error))
         self._keep(worker)
         worker.start()
 
     def discover(self):
-        w=Worker(lambda: runtime_api().get("/cameras/discover?scan_lan=true", timeout=45)); w.done.connect(self._show_discover); w.failed.connect(lambda e:QMessageBox.critical(self,"Discover",e)); self._keep(w); w.start()
+        w=Worker(lambda: runtime_api().get("/cameras/discover?scan_lan=true", timeout=45)); w.done.connect(self._show_discover); w.failed.connect(lambda e:problem(self,"Discover",e)); self._keep(w); w.start()
     def onboard(self):
         ip, ok = QInputDialog.getText(self, "Add Camera", "Camera address")
         if not ok or not str(ip).strip():
             return
         payload={"ip_address": str(ip).strip(), "username": "admin", "password": "admin"}
         w=Worker(lambda: runtime_api().post("/cameras/onboard/probe", payload, timeout=20))
-        w.done.connect(self._show_onboard); w.failed.connect(lambda e:QMessageBox.critical(self,"Onboard",e)); self._keep(w); w.start()
+        w.done.connect(self._show_onboard); w.failed.connect(lambda e:problem(self,"Onboard",e)); self._keep(w); w.start()
     def _show_onboard(self, data):
         data=data or {}
-        QMessageBox.information(self, "Onboard", json.dumps({k: data.get(k) for k in ("ok","recommended_adapter","camera_type","recognition_mode","capabilities","note") if k in data}, indent=2))
+        if is_technician():
+            report(self, "Camera found", json.dumps({k: data.get(k) for k in ("ok","recommended_adapter","camera_type","recognition_mode","capabilities","note") if k in data}, indent=2))
         with_gates(self, lambda gates: self._onboard_dialog(data, gates))
     def _onboard_dialog(self, data, gates):
         dlg=CameraDialog(gates=gates)
@@ -274,7 +275,7 @@ class Cameras(QWidget):
             idx=dlg.recognition.findData(str(data.get("recognition_mode")))
             if idx>=0: dlg.recognition.setCurrentIndex(idx)
         if dlg.exec()==QDialog.DialogCode.Accepted and api.can("cameras.manage"):
-            w=Worker(lambda: runtime_api().post("/cameras", dlg.payload())); w.done.connect(lambda _: self.refresh()); w.failed.connect(lambda e:QMessageBox.critical(self,"Add Camera",e)); self._keep(w); w.start()
+            w=Worker(lambda: runtime_api().post("/cameras", dlg.payload())); w.done.connect(lambda _: self.refresh()); w.failed.connect(lambda e:problem(self,"Add Camera",e)); self._keep(w); w.start()
     def _show_discover(self, data):
         rows=data.get("cameras") or []
         lines=[
@@ -284,9 +285,9 @@ class Cameras(QWidget):
             for r in rows
         ] or ["No cameras listed."]
         ipcams=[r for r in rows if (r.get("adapter_id") or "hvx") != "hvx" and r.get("reachable")]
-        QMessageBox.information(self,"Discover","\n".join(lines)[:1800])
+        report(self,"Cameras found on the network","\n".join(lines))
         if not ipcams: return
-        if QMessageBox.question(self,"IP cameras",f"Add and connect {len(ipcams)} web/RTSP camera(s)? HVX cameras stay on NetSDK.")!=QMessageBox.Yes: return
+        if not confirm(self,"IP cameras",f"Add and connect {len(ipcams)} web/RTSP camera(s)? HVX cameras stay on NetSDK."): return
         user,ok=QInputDialog.getText(self,"IP cameras","Camera username", text="admin")
         if not ok: return
         password,ok=QInputDialog.getText(self,"IP cameras","Camera password", text="admin", echo=QLineEdit.Password)
@@ -307,16 +308,16 @@ class Cameras(QWidget):
         }
         w=Worker(lambda: runtime_api().post("/cameras/import-discovered", payload, timeout=60))
         w.done.connect(lambda body: (
-            QMessageBox.information(self,"IP cameras", f"Added {len(body.get('created') or [])}. Connected {sum(1 for x in (body.get('connected') or []) if x.get('status')=='VIDEO_CONNECTED')}. HVX unchanged."),
+            say(self,"IP cameras", f"Added {len(body.get('created') or [])}. Connected {sum(1 for x in (body.get('connected') or []) if x.get('status')=='VIDEO_CONNECTED')}. HVX unchanged."),
             self.refresh(),
             self._maybe_start_pair(),
         ))
-        w.failed.connect(lambda e: QMessageBox.critical(self,"IP cameras", e))
+        w.failed.connect(lambda e: problem(self,"IP cameras", e))
         self._keep(w); w.start()
     def connect_all(self):
         w=Worker(api.connect_all)
         w.done.connect(self._after_connect_all)
-        w.failed.connect(lambda e:QMessageBox.critical(self,"Connect all",e))
+        w.failed.connect(lambda e:problem(self,"Connect all",e))
         self._keep(w); w.start()
     def _after_connect_all(self, data):
         data=data or {}
@@ -328,7 +329,7 @@ class Cameras(QWidget):
             err=item.get("last_error") or (item.get("sdk_result") or {}).get("error")
             if err:
                 lines.append(f"{item.get('name') or item.get('id')}: {err}")
-        QMessageBox.information(self,"Connect all","\n".join(lines)[:2000])
+        report(self,"Connect all","\n".join(lines))
         self.refresh(); self._maybe_start_pair()
     def add_camera(self):
         def open_dialog(gates):
@@ -340,7 +341,7 @@ class Cameras(QWidget):
         with_gates(self, open_dialog)
     def edit_camera(self):
         cam=self.selected_camera()
-        if not cam: QMessageBox.information(self,"Edit camera","Select a camera first."); return
+        if not cam: hint(self,"Edit camera","Select a camera first."); return
         def open_dialog(gates):
             d=CameraDialog(cam, gates=gates)
             if d.exec():
@@ -350,24 +351,28 @@ class Cameras(QWidget):
         with_gates(self, open_dialog)
     def delete_camera(self):
         cam=self.selected_camera()
-        if not cam: QMessageBox.information(self,"Delete camera","Select a camera first."); return
-        if QMessageBox.question(self,"Delete camera",f"Delete {cam['name']}?")!=QMessageBox.Yes: return
+        if not cam: hint(self,"Delete camera","Select a camera first."); return
+        if not confirm(self,"Delete camera",f"Delete the camera {cam['name']}? Its live picture and plate reading stop. Visits already recorded stay."): return
         cid=cam['id']
         run_task(self, lambda: runtime_api().delete(f"/cameras/{cid}"),
                  lambda _r: (show_status(self, "Camera deleted."), self.refresh()), title="Delete camera", status="Deleting camera…")
     def _run(self, fn, title):
         cid=self.selected_id()
-        if cid is None: QMessageBox.information(self,title,"Select a camera first."); return
+        if cid is None: hint(self,title,"Select a camera first."); return
         show_status(self, f"{title}: working…")
-        w=Worker(lambda: fn(cid)); w.done.connect(lambda data:(self._after_connect(data,title),self.refresh())); w.failed.connect(lambda e:QMessageBox.critical(self,title,e)); self._keep(w); w.start()
+        w=Worker(lambda: fn(cid)); w.done.connect(lambda data:(self._after_connect(data,title),self.refresh())); w.failed.connect(lambda e:problem(self,title,e)); self._keep(w); w.start()
     def _after_connect(self, data, title):
-        QMessageBox.information(self,title,str(data)[:1200])
+        data=data if isinstance(data, dict) else {}
+        words=str(data.get("message") or data.get("last_error") or "")
+        (problem if data.get("last_error") else say)(self,title,words or "Done.")
+        if is_technician() and data:
+            report(self,title,json.dumps(data, indent=2, default=str))
         self._maybe_start_pair()
         cid=self.selected_id()
         if cid is not None: self._load_streams(cid)
     def sdk_connect(self): self._run(lambda cid: runtime_api().post(f"/cameras/{cid}/sdk/connect", timeout=25),"Connect")
     def sdk_disconnect(self):
-        if QMessageBox.question(self, "Disconnect camera", "Disconnect this camera? Live video for it stops until someone connects it again.") != QMessageBox.Yes:
+        if not confirm(self, "Disconnect camera", "Disconnect this camera? Live video for it stops until someone connects it again."):
             return
         self._run(lambda cid: runtime_api().post(f"/cameras/{cid}/sdk/disconnect"), "Disconnect camera")
     def rtsp_probe(self): self._run(lambda cid: runtime_api().post(f"/cameras/{cid}/rtsp/probe"),"RTSP Probe")
@@ -382,16 +387,16 @@ class Cameras(QWidget):
         cam=self.selected_camera()
         verb="close" if action=="close" else "open"
         title="Close this side" if verb=="close" else "Open this side"
-        if not cam: QMessageBox.information(self,title,"Select a camera in Devices first."); return
+        if not cam: hint(self,title,"Select a camera in Devices first."); return
         side=cam.get("side") or cam.get("lane_direction") or "this side"
         prompt=f"{'Close' if verb=='close' else 'Pulse'} only {cam.get('name') or side} — not the other side of this lane?"
-        if QMessageBox.question(self,title,prompt)!=QMessageBox.Yes: return
+        if not confirm(self,title,prompt): return
         reason,ok=QInputDialog.getText(self,title,"Reason", text=f"manual {verb}")
         if ok and reason:
             cid=cam['id']
             def done(result):
                 result=result or {}
-                QMessageBox.information(self,"Barrier",str(result.get("message") or result.get("reason") or f"Barrier {verb} sent."))
+                say(self,"Barrier",str(result.get("message") or result.get("reason") or f"Barrier {verb} sent."))
             run_task(self, lambda: runtime_api().post(f"/cameras/{cid}/barrier/open",{"reason":reason,"action":verb}, timeout=20),
                      done, title="Barrier", status=f"Sending {verb} to the barrier…")
     def _keep(self, worker):
@@ -422,14 +427,14 @@ class Cameras(QWidget):
     def _assign_recognition_owner(self):
         gid=self.lane.currentData()
         if gid is None:
-            QMessageBox.information(self, "Assign recognition", "Choose one gate, not All cameras.")
+            hint(self, "Assign recognition", "Choose one gate, not All cameras.")
             return
-        if QMessageBox.question(self, "Assign recognition", f"Assign this PC to {self.lane.currentText()} entry and exit only? Other gates will not be recognized on this PC.") != QMessageBox.Yes:
+        if not confirm(self, "Assign recognition", f"Assign this PC to {self.lane.currentText()} entry and exit only? Other gates will not be recognized on this PC."):
             return
         self.assign_node.setEnabled(False)
         worker=Worker(lambda: runtime_api().put("/runtime/recognition-owner", {"gate_id": gid}, timeout=8))
         worker.done.connect(self._show_recognition_scope)
-        worker.failed.connect(lambda error: QMessageBox.critical(self, "Recognition assignment failed", error))
+        worker.failed.connect(lambda error: problem(self, "Recognition assignment failed", error))
         worker.finished.connect(lambda: self.assign_node.setEnabled(True))
         self._keep(worker); worker.start()
     def _show_recognition_scope(self, data):

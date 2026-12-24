@@ -6,11 +6,12 @@ import base64
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication, QPixmap
-from PySide6.QtWidgets import (QDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
+from PySide6.QtWidgets import (QDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QVBoxLayout)
 
 from app.desktop.api import api
 from app.desktop.common import run_task
+from app.desktop.states import say
 
 CODE_WANTED = {"second_factor_required", "second_factor_wrong"}
 
@@ -171,7 +172,7 @@ class MySignInDialog(QDialog):
 
     def change_password(self):
         if ChangePasswordDialog(self, client=self.client).exec() == QDialog.DialogCode.Accepted:
-            QMessageBox.information(self, "My sign-in", "Your password was changed. Other computers must sign in again.")
+            say(self, "My sign-in", "Your password was changed. Other computers must sign in again.")
 
     def _toggle(self):
         if self.info.get("enabled"):

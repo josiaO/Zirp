@@ -88,7 +88,7 @@ class Users(QWidget):
         self._with_roles(self.add_btn, open_dialog)
     def edit_user(self):
         user=self.selected_user()
-        if not user: QMessageBox.information(self,"Edit user","Select a user first."); return
+        if not user: hint(self,"Edit user","Select a user first."); return
         def open_dialog(roles):
             d=UserDialog(user, roles=roles)
             if d.exec():
@@ -98,8 +98,8 @@ class Users(QWidget):
         self._with_roles(self.edit_btn, open_dialog)
     def delete_user(self):
         user=self.selected_user()
-        if not user: QMessageBox.information(self,"Delete user","Select a user first."); return
-        if QMessageBox.question(self,"Delete user",f"Delete {user['username']}?")!=QMessageBox.Yes: return
+        if not user: hint(self,"Delete user","Select a user first."); return
+        if not confirm(self,"Delete user",f"Delete the account {user['username']}? This person can no longer sign in. What they did stays in the records."): return
         uid=user['id']
         run_task(self, lambda: api.delete(f"/users/{uid}"), lambda _r: self._saved(f"User {user['username']} deleted."), title="Delete user")
 
@@ -196,23 +196,23 @@ class KioskDevicesBox(QGroupBox):
 
     def show_setup_code(self):
         if not self.setup_code:
-            QMessageBox.information(self, "Kiosk setup code", NO_CODE); return
+            say(self, "Kiosk setup code", NO_CODE); return
         SetupCodeDialog(self, self.setup_code, self.addresses).exec()
 
     def _selected_pairing(self):
         row=self.pair_table.currentRow()
         if row<0 or row>=len(self.pairing):
-            QMessageBox.information(self, "Kiosk pairing", "Select a waiting kiosk first."); return None
+            hint(self, "Kiosk pairing", "Select a waiting kiosk first."); return None
         return self.pairing[row]
 
     def approve_pairing(self):
         p=self._selected_pairing()
         if not p: return
         if p.get("status")!="pending":
-            QMessageBox.information(self, "Kiosk pairing", "This kiosk is already approved; it finishes by itself."); return
-        if QMessageBox.question(self, "Approve kiosk",
+            hint(self, "Kiosk pairing", "This kiosk is already approved; it finishes by itself."); return
+        if not confirm(self, "Approve kiosk",
                                 f"Does the kiosk screen show the number {p.get('code')}?\n\n"
-                                f"Approve \"{p.get('name')}\" ({p.get('address') or 'unknown address'}) as a cash kiosk?") != QMessageBox.Yes:
+                                f"Approve \"{p.get('name')}\" ({p.get('address') or 'unknown address'}) as a cash kiosk?"):
             return
         rid=p['id']
         run_task(self, lambda: api.post(f"/kiosk-cash/pairing/{rid}/approve", {}), lambda _r: (self.refresh(), self.refresh_pairing()),
@@ -296,10 +296,10 @@ class KioskDevicesBox(QGroupBox):
     def revoke_device(self):
         row=self.table.currentRow()
         if row<0 or row>=len(self.rows):
-            QMessageBox.information(self, "Revoke kiosk", "Select a kiosk first."); return
+            hint(self, "Revoke kiosk", "Select a kiosk first."); return
         device=self.rows[row]
-        if QMessageBox.question(self, "Revoke kiosk",
-                                f"Revoke {device.get('name')} ({device.get('device_id')})? It is signed out at once.") != QMessageBox.Yes:
+        if not confirm(self, "Revoke kiosk",
+                                f"Revoke {device.get('name')} ({device.get('device_id')})? It is signed out at once."):
             return
         did=device['id']
         run_task(self, lambda: api.post(f"/kiosk-devices/{did}/revoke"), lambda _r: self.refresh(),
@@ -308,12 +308,12 @@ class KioskDevicesBox(QGroupBox):
     def delete_device(self):
         row=self.table.currentRow()
         if row<0 or row>=len(self.rows):
-            QMessageBox.information(self, "Delete kiosk", "Select a kiosk first."); return
+            hint(self, "Delete kiosk", "Select a kiosk first."); return
         device=self.rows[row]
-        if QMessageBox.question(self, "Delete kiosk",
+        if not confirm(self, "Delete kiosk",
                                 f"Delete {device.get('name')} ({device.get('device_id')})?\n\n"
                                 "It is signed out at once and removed from this list. To use it again, pair it again. "
-                                "Cash it already took stays in the reports.") != QMessageBox.Yes:
+                                "Cash it already took stays in the reports."):
             return
         did=device['id']
         run_task(self, lambda: api.delete(f"/kiosk-devices/{did}"), lambda _r: self.refresh(),

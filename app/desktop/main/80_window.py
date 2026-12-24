@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 SHOW_CHECKLIST="showChecklistAfterSetup"      # set by the setup wizard on a new Site Server (99_entrypoint.py)
+LOG=logging.getLogger("smartpark.desktop")
+IDLE_CHOICES=((0, "Off"), (5, "After 5 minutes"), (15, "After 15 minutes"), (30, "After 30 minutes"))
 _OPEN_WINDOWS=[]   # keeps the current main window alive after a user switch
 
 
 def apply_site_screen_language():
     """After sign-in: use the site's driver language when this computer follows the site."""
     site_language=None
+    site=getattr(api, "site", None) or {}
+    if not site and hasattr(api, "base_url"):      # a kiosk's own sign-in does not say
+        try:
+            site=(api.get("/auth/me", timeout=5) or {}).get("site") or {}
+        except Exception as exc:
+            LOG.info("The site's time zone is not known (%s): times follow this computer.", type(exc).__name__)
+    use_site(site)
     if hasattr(api, "base_url"):
         try:
             site_language=(api.get("/settings/site", timeout=5) or {}).get("language")
@@ -98,38 +107,148 @@ class MainWindow(DesktopShell):
         # Do not setGeometry() to the full screen rect. On Windows the frame is
         # taller than the client area, Qt retries, and the window grows forever.
     def _install_link_banner(self):
-        """Red/amber banner when the Site Service or its database link is down."""
-        self.link_banner=QLabel("")
-        self.link_banner.setObjectName("linkBanner")
-        self.link_banner.setWordWrap(True)
-        self.link_banner.setAccessibleName("Server link status")
-        self.link_banner.setVisible(False)
+        """One banner and one watch for the line to the Site Server, its database and this sign-in."""
+        self.link_banner=ConnectionBanner(self.sign_in_again)
         self.workspace_root.layout().insertWidget(0, self.link_banner)
+        self.notice_box=ErrorBox(self.workspace_root, closable=True)      # results and errors of every page (states.say, problem)
+        self.workspace_root.layout().insertWidget(1, self.notice_box)
+        self.site_line=QLabel("")
+        self.site_line.setAccessibleName("Site, server, version and connection")
+        self.statusBar().addPermanentWidget(self.site_line)
         self._link_worker=None
-        self._link_timer=QTimer(self)
-        self._link_timer.setInterval(5000)
-        self._link_timer.timeout.connect(self._poll_link)
-        self._link_timer.start()
-        QTimer.singleShot(0, self._poll_link)
-    def _poll_link(self):
+        self._asking_sign_in=False
+        self.watch=connection.ConnectionMonitor(self._look_at_server, self)
+        self.watch.answered.connect(lambda live: self._show_link(live, None))
+        self.watch.changed.connect(self._line_changed)
+        self.watch.returned.connect(self._refresh_open_page)
+        self.watch.signed_out.connect(self._session_ended)
+        self._countdown=QTimer(self); self._countdown.setInterval(1000); self._countdown.timeout.connect(self._show_line)
+        self._show_site_line()
         # Render-only UI doubles have no base_url; never turn them into requests.
-        if not hasattr(api, "base_url"):
-            return
-        if worker_running(self._link_worker):
-            return  # previous check still waiting; never stack requests
-        worker=Worker(lambda: api.get("/health/live", timeout=3))
-        worker.done.connect(lambda live: self._show_link(live, None))
-        worker.failed.connect(lambda error: self._show_link(None, error))
+        if hasattr(api, "base_url"):
+            api_module.watchers.append(self.watch)
+            self.watch.start()
+    def _look_at_server(self, done, failed):
+        worker=Worker(lambda: api.get("/health/live", timeout=connection.LOOK_SECONDS))
+        worker.done.connect(done)
+        worker.failed.connect(failed)
         # The worker deletes itself when done; drop the reference first.
         worker.finished.connect(lambda: setattr(self, "_link_worker", None))
         self._link_worker=worker
         worker.start()
+    def _line_changed(self, state):
+        self._show_site_line()
+        if state==connection.CONNECTED:
+            self._countdown.stop()
+            return                      # the answer that came with it shows the rest
+        self._show_line()
+        self._countdown.start()
+    def _show_line(self):
+        """Amber: one look missed. Red: the server cannot be reached; when the next look is due."""
+        if self.watch.state==connection.CONNECTED or self.watch.ended:
+            return
+        wait=self.watch.seconds_to_next()
+        if self.watch.state==connection.RECONNECTING:
+            level, text="slow", screen_language.tr("Connection to the Site Server lost. Trying again…")
+        else:
+            level, text=link_banner(None, "no answer")
+            text=(f"{screen_language.tr('Site Server not reachable.')} {screen_language.tr(text)} "
+                  + (screen_language.tr("Next try in {} s.").format(wait) if wait else screen_language.tr("Trying now…")))
+        self._paint_banner(level, text)
+    def _paint_banner(self, level, text, sign_in=False):
+        colour={"down":"#B42318","slow":"#B54708"}.get(level,"#B42318")
+        self.link_banner.sign_in_btn.setVisible(sign_in)
+        self.link_banner.setText(text)
+        self.link_banner.setStyleSheet(f"#linkBanner{{background:{colour}}} #linkBanner QLabel{{color:white;font-weight:700}}")
+        self.link_banner.setVisible(bool(text))
+    def _show_site_line(self):
+        words={connection.CONNECTED: "Connected", connection.RECONNECTING: "Reconnecting", connection.OFFLINE: "Server not reachable"}
+        colours={connection.CONNECTED: "good", connection.RECONNECTING: "warning", connection.OFFLINE: "bad"}
+        from app.deployment import installed_release
+        from app.desktop.api import _host_of
+        state="Signed out" if self.watch.ended else words[self.watch.state]
+        bits=[(getattr(api, "site", None) or {}).get("name") or "", _host_of(getattr(api, "base_url", "") or ""),
+              installed_release() or screen_language.tr("development"), screen_language.tr(state)]
+        self.site_line.setText("  ·  ".join(bit for bit in bits if bit))
+        self.site_line.setStyleSheet(f"color:{state_colour('bad' if self.watch.ended else colours[self.watch.state])}")
+    def _refresh_open_page(self):
+        """Once, for the page on the screen; the others are read when they are opened."""
+        page=self._current_page()
+        refresh=getattr(page, "refresh", None)
+        if callable(refresh):
+            refresh()
+
+    # ---- this sign-in ended ----------------------------------------------
+    def _session_ended(self):
+        self._paint_banner("down", screen_language.tr("Your sign-in has ended. Sign in again to go on. What you typed is still here, and the lanes keep running."), sign_in=True)
+        self._show_site_line()
+        QTimer.singleShot(0, self.sign_in_again)
+    def sign_in_again(self):
+        """Ask once; the same person goes on where they were, somebody else gets their own window."""
+        if self._asking_sign_in or not self.watch.ended or (self._idle is not None and self._idle.locked):
+            return
+        self._asking_sign_in=True
+        before=(api.username, set(api.permissions))
+        try:
+            if Login(again=before[0]).exec()!=QDialog.DialogCode.Accepted:
+                return                  # the banner and its button stay
+        finally:
+            self._asking_sign_in=False
+        apply_site_screen_language()
+        self.watch.signed_in()
+        self._paint_banner("", "")
+        self.notice_box.clear()
+        if (api.username, set(api.permissions))==before:
+            self._show_site_line()
+            self._refresh_open_page()
+            return
+        self._replace_window()
+    def _replace_window(self):
+        """The window built again for this account and language, on the same page if it has that page."""
+        app=QApplication.instance()
+        quit_on_close=app.quitOnLastWindowClosed()
+        app.setQuitOnLastWindowClosed(False)
+        try:
+            item=self.nav.currentItem()
+            name=item.data(Qt.ItemDataRole.UserRole) if item is not None else ""
+            replacement=present_main_window(MainWindow(), kiosk=False)
+            row=replacement.page_row(name)
+            if row>=0:
+                replacement.nav.setCurrentRow(row); replacement._show_page(row)
+            self.close()
+            return replacement
+        finally:
+            app.setQuitOnLastWindowClosed(quit_on_close)
+
+    # ---- lock when idle (this computer, off unless chosen) -----------------
+    def _install_idle_lock(self):
+        self._idle=None
+        if getattr(api, "signed_in_as_device", False):
+            return                      # a payment kiosk serves whoever stands before it
+        from app.desktop.idle_lock import IdleLock
+        self._idle=IdleLock(self, int(self.display_settings.value("idleLockMinutes", 0) or 0), self.sign_out)
+        menu=self.view_menu.addMenu("Lock when idle")
+        group=QActionGroup(self); group.setExclusive(True)
+        for minutes, label in IDLE_CHOICES:
+            action=QAction(screen_language.tr(label), self); action.setCheckable(True)
+            action.setChecked(minutes==self._idle.minutes)
+            action.triggered.connect(lambda checked=False, value=minutes: self.set_idle_lock(value))
+            group.addAction(action); menu.addAction(action)
+    def set_idle_lock(self, minutes):
+        self.display_settings.setValue("idleLockMinutes", minutes)
+        self._idle.set_minutes(minutes)
     def _show_link(self, live, error):
+        watch=getattr(self, "watch", None)
+        if watch is not None and watch.ended:
+            return                      # "Sign in" is what matters now
+        button=getattr(self.link_banner, "sign_in_btn", None)
+        if button is not None:
+            button.hide()
         level,text=link_banner(live, error)
         self.link_banner.setVisible(bool(text))
         self.link_banner.setText(text)
         colour={"down":"#B42318","slow":"#B54708"}.get(level,"#B42318")
-        self.link_banner.setStyleSheet(f"background:{colour};color:white;font-weight:700;padding:8px 14px")
+        self.link_banner.setStyleSheet(f"#linkBanner{{background:{colour}}} #linkBanner QLabel{{color:white;font-weight:700}}")
         if text:
             self.statusBar().showMessage(text)
     def _install_manual_open_banner(self):
@@ -156,11 +275,9 @@ class MainWindow(DesktopShell):
         row.addWidget(self.manual_open_ack)
         bar.setStyleSheet("#manualOpenBanner{background:#B42318;} #manualOpenBanner QLabel{color:white;font-weight:700;}")
         bar.setVisible(False)
-        self.workspace_root.layout().insertWidget(1, bar)
+        self.workspace_root.layout().insertWidget(2, bar)
         self.manual_open_bar=bar
-        self._manual_open_timer=QTimer(self)
-        self._manual_open_timer.setInterval(10000)
-        self._manual_open_timer.timeout.connect(self._poll_manual_opens)
+        self._manual_open_timer=PageTimer(self, 10000, self._poll_manual_opens)
         self._manual_open_timer.start()
         QTimer.singleShot(0, self._poll_manual_opens)
     def _poll_manual_opens(self):
@@ -226,11 +343,9 @@ class MainWindow(DesktopShell):
         row.addWidget(self.kiosk_help_open)
         bar.setStyleSheet("#kioskHelpBanner{background:#B54708;} #kioskHelpBanner QLabel{color:white;font-weight:700;}")
         bar.setVisible(False)
-        self.workspace_root.layout().insertWidget(2, bar)
+        self.workspace_root.layout().insertWidget(self.workspace_root.layout().indexOf(self.notice_box) + 1, bar)
         self.kiosk_help_bar=bar
-        self._kiosk_help_timer=QTimer(self)
-        self._kiosk_help_timer.setInterval(4000)
-        self._kiosk_help_timer.timeout.connect(self._poll_kiosk_help)
+        self._kiosk_help_timer=PageTimer(self, 4000, self._poll_kiosk_help)
         self._kiosk_help_timer.start()
         QTimer.singleShot(0, self._poll_kiosk_help)
     def _poll_kiosk_help(self):
@@ -288,9 +403,13 @@ class MainWindow(DesktopShell):
         if help_timer is not None:
             help_timer.stop()
         wait_worker(getattr(self, "_kiosk_help_worker", None), 4000)
-        timer=getattr(self, "_link_timer", None)
-        if timer is not None:
-            timer.stop()
+        watch=getattr(self, "watch", None)
+        if watch is not None:
+            watch.stop(); self._countdown.stop()
+            if watch in api_module.watchers:
+                api_module.watchers.remove(watch)
+        if getattr(self, "_idle", None) is not None:
+            self._idle.stop()
         manual_timer=getattr(self, "_manual_open_timer", None)
         if manual_timer is not None:
             manual_timer.stop()
@@ -325,6 +444,7 @@ class MainWindow(DesktopShell):
             self.pages[index]=page
         self.stack.setCurrentIndex(index)
         self.show_page_context(index)
+        self.notice_box.clear()         # what was said about another page
     def page_row(self, name):
         """The row of a page by its English name, or -1."""
         for i in range(self.nav.count()):
@@ -415,6 +535,7 @@ class MainWindow(DesktopShell):
         menu.addAction(help_action)
         self.finish_shell(refresh_action, help_action)
         self._install_language_menu()
+        self._install_idle_lock()
 
     def _install_language_menu(self):
         """View › Language: this computer's screen language, kept across restarts."""
@@ -436,18 +557,7 @@ class MainWindow(DesktopShell):
             return None
         screen_language.save_choice(choice)
         screen_language.set_language(screen_language.resolve(choice))
-        app=QApplication.instance()
-        quit_on_close=app.quitOnLastWindowClosed()
-        app.setQuitOnLastWindowClosed(False)
-        try:
-            index=self.nav.currentRow()
-            replacement=present_main_window(MainWindow(), kiosk=False)
-            if 0 <= index < replacement.nav.count():
-                replacement.nav.setCurrentRow(index); replacement._show_page(index)
-            self.close()
-            return replacement
-        finally:
-            app.setQuitOnLastWindowClosed(quit_on_close)
+        return self._replace_window()
     def my_sign_in(self):
         from app.desktop.sign_in import MySignInDialog
         MySignInDialog(self).exec()
@@ -463,6 +573,7 @@ class MainWindow(DesktopShell):
         quit_on_close=app.quitOnLastWindowClosed()
         app.setQuitOnLastWindowClosed(False)   # no visible window while the dialog is up
         try:
+            self.watch.ended=True           # nothing asks the server until somebody signs in
             api.logout()
             self.hide()
             login=Login(kiosk_station=False)
@@ -494,11 +605,12 @@ class MainWindow(DesktopShell):
 
                 restart_background_services(config=updated)
         except Exception as exc:
-            QMessageBox.critical(
+            problem(
                 self,
                 "Deployment saved but runtime could not restart",
-                f"The new configuration was saved, but local services did not restart.\n\n{exc}\n\n"
-                "Close and reopen SmartPark Edge after correcting the configuration.",
+                "The new configuration was saved, but local services did not restart. "
+                "Correct the configuration, then close and reopen Zirp.",
+                exc,
             )
             return
         QMessageBox.information(
@@ -521,17 +633,17 @@ class MainWindow(DesktopShell):
         if self._text_editing():
             return
         if not self._call_page(("add_camera", "add_gate", "add_user", "add")):
-            QMessageBox.information(self, "Add", "Open Cameras, Gates, Vehicles, or Users to add.")
+            say(self, "Add", "Open Cameras, Gates, Vehicles, or Users to add.")
     def _shortcut_edit(self):
         if self._text_editing():
             return
         if not self._call_page(("edit_camera", "edit_gate", "edit_user", "edit")):
-            QMessageBox.information(self, "Edit", "Select a row on Cameras, Gates, Vehicles, or Users.")
+            say(self, "Edit", "Select a row on Cameras, Gates, Vehicles, or Users.")
     def _shortcut_delete(self):
         if self._text_editing():
             return
         if not self._call_page(("delete_selected", "delete_camera", "delete_gate", "delete_user", "delete")):
-            QMessageBox.information(self, "Delete", "Select a row on Cameras, Gates, Vehicles, or Users.")
+            say(self, "Delete", "Select a row on Cameras, Gates, Vehicles, or Users.")
     def _shortcut_refresh(self):
         if self._text_editing():
             return
@@ -543,11 +655,11 @@ class MainWindow(DesktopShell):
         if isinstance(page, Cameras) and page._live_visible():
             pane=page.shortcut_pane()
             if pane is None:
-                QMessageBox.information(self, "Lane fallback", "Click the live camera of that lane side first, or press 1 / 2.")
+                say(self, "Lane fallback", "Click the live camera of that lane side first, or press 1 / 2.")
                 return
             getattr(pane, method)()
             return
-        QMessageBox.information(self, "Lane fallback", "Open Live Gates and select the entry or exit camera.")
+        say(self, "Lane fallback", "Open Live Gates and select the entry or exit camera.")
     def _shortcut_barrier(self, action):
         if self._text_editing():
             return
@@ -556,7 +668,7 @@ class MainWindow(DesktopShell):
             if page._live_visible():
                 pane=page.shortcut_pane()
                 if pane is None:
-                    QMessageBox.information(self, "Barrier", "Click a live camera first, or press 1 / 2. F8 and F9 pulse that side only — never both.")
+                    say(self, "Barrier", "Click a live camera first, or press 1 / 2. F8 and F9 pulse that side only — never both.")
                     return
                 pane.command_barrier(action)
                 return
@@ -565,14 +677,14 @@ class MainWindow(DesktopShell):
         if isinstance(page, Gates):
             gate, side=page.shortcut_side()
             if not gate:
-                QMessageBox.information(self, "Barrier", "Select a gate row first.")
+                say(self, "Barrier", "Select a gate row first.")
                 return
             if not side:
-                QMessageBox.information(self, "Barrier", "This lane has two sides. Press 1 for entry or 2 for exit, then F8 / F9.")
+                say(self, "Barrier", "This lane has two sides. Press 1 for entry or 2 for exit, then F8 / F9.")
                 return
             page.command_gate(gate["id"], side, action)
             return
-        QMessageBox.information(self, "Barrier", "Open Live Gates or Gates, then select one side.")
+        say(self, "Barrier", "Open Live Gates or Gates, then select one side.")
     def _shortcut_help(self):
         if self.only_looks:
             QMessageBox.information(

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from app.desktop.api import api
 from app.desktop.common import run_task
 from app.desktop.presentation import configure_table
+from app.desktop.states import hint, say
 
 UNITS = [("MONTH", "Month"), ("WEEK", "Week"), ("DAY", "Day"), ("YEAR", "Year")]
 APP_STATUS = {"SUBMITTED": "Waiting for review", "APPROVED": "Approved", "DECLINED": "Declined"}
@@ -182,7 +183,7 @@ class PlansDialog(QDialog):
     def edit(self):
         plan = self._selected()
         if not plan:
-            QMessageBox.information(self, "Edit", "Select a plan first."); return
+            hint(self, "Edit", "Select a plan first."); return
         self._open(plan)
 
 
@@ -280,7 +281,7 @@ class ApplicationsDialog(QDialog):
     def approve(self):
         a = self._selected()
         if not a or a["status"] != "SUBMITTED":
-            QMessageBox.information(self, "Approve", "Select an application that is waiting for review."); return
+            hint(self, "Approve", "Select an application that is waiting for review."); return
 
         def loaded(plans):
             d = ApproveDialog(self, a, plans or [])
@@ -289,7 +290,7 @@ class ApplicationsDialog(QDialog):
 
                 def done(result):
                     url = (result or {}).get("link") or ""
-                    QMessageBox.information(self, "Approved",
+                    report(self, "Payment link",
                                             f"{a['reference']} approved. Payment link for the customer:\n\n{url}\n\n"
                                             "It was sent by SMS if SMS is set up; it is also on their application status page.")
                     self.refresh()
@@ -299,7 +300,7 @@ class ApplicationsDialog(QDialog):
     def decline(self):
         a = self._selected()
         if not a or a["status"] != "SUBMITTED":
-            QMessageBox.information(self, "Decline", "Select an application that is waiting for review."); return
+            hint(self, "Decline", "Select an application that is waiting for review."); return
         from PySide6.QtWidgets import QInputDialog
 
         note, ok = QInputDialog.getText(self, "Decline", f"Reason for {a['applicant_name']} (sent to the applicant):")
@@ -440,6 +441,6 @@ class AccountSubscriptionDialog(QDialog):
             if d.exec():
                 body = d.payload()
                 run_task(self, lambda: api.post(f"/vehicle-groups/{gid}/subscriptions", body),
-                         lambda r: (QMessageBox.information(self, "Recorded",
+                         lambda r: (say(self, "Recorded",
                                     f"Paid until {_day(r['subscription']['ends_at'])}."), self.refresh()), title="Record payment")
         run_task(self, lambda: (api.get("/subscription-plans"), api.get(f"/vehicle-groups/{gid}")), loaded, title="Record payment")

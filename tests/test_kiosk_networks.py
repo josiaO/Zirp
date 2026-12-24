@@ -138,7 +138,7 @@ def test_the_button_runs_zirpctl_only_on_an_installed_site_server(tmp_path, monk
 
     app = QApplication.instance() or QApplication([])
     told = []
-    monkeypatch.setattr(kiosk_setup.QMessageBox, "information", lambda _p, _t, text: told.append(text))
+    monkeypatch.setattr(kiosk_setup, "say", lambda _p, _t, text: told.append(text))
     monkeypatch.setenv("SMARTPARK_INSTALLER_ROLE", "SERVER")
     assert elevation.zirpctl_path() is None         # a source copy never touches this PC's firewall
     kiosk_setup.open_kiosk_networks(None)

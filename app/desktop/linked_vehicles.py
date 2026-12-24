@@ -10,13 +10,14 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QRadioButton, QSpinBox,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QRadioButton, QSpinBox,
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from app.desktop.api import api
 from app.desktop.common import run_task
 from app.desktop.presentation import configure_table
+from app.desktop.states import hint
 
 STATE_TEXT = {
     "ACTIVE": "Inside",
@@ -191,7 +192,7 @@ class GroupsDialog(QDialog):
     def subscription(self):
         g = self._selected()
         if not g:
-            QMessageBox.information(self, "Subscription", "Select a group first."); return
+            hint(self, "Subscription", "Select a group first."); return
         from app.desktop.subscriptions_ui import AccountSubscriptionDialog
 
         AccountSubscriptionDialog(self, g).exec()
@@ -207,7 +208,7 @@ class GroupsDialog(QDialog):
     def edit(self):
         g = self._selected()
         if not g:
-            QMessageBox.information(self, "Edit", "Select a group first."); return
+            hint(self, "Edit", "Select a group first."); return
         d = GroupEditDialog(self, g)
         if d.exec():
             payload = d.payload(); gid = g["id"]
@@ -217,7 +218,7 @@ class GroupsDialog(QDialog):
     def members(self):
         g = self._selected()
         if not g:
-            QMessageBox.information(self, "Vehicles", "Select a group first."); return
+            hint(self, "Vehicles", "Select a group first."); return
 
         def loaded(vehicles):
             d = MembersDialog(self, g, vehicles or [])
@@ -275,7 +276,7 @@ class VisitorsDialog(QDialog):
 
     def create(self):
         if not self.plate.text().strip():
-            QMessageBox.information(self, "Visitor pass", "Enter the plate."); return
+            hint(self, "Visitor pass", "Enter the plate."); return
         payload = {
             "plate": self.plate.text().strip(), "visitor_name": self.name.text().strip(),
             "host_group_id": self.host.currentData(), "host_name": self.host_name.text().strip(),
@@ -291,7 +292,7 @@ class VisitorsDialog(QDialog):
     def revoke(self):
         r = self.table.currentRow()
         if not (0 <= r < len(self.rows)):
-            QMessageBox.information(self, "Revoke", "Select a pass first."); return
+            hint(self, "Revoke", "Select a pass first."); return
         pid = self.rows[r]["id"]
         run_task(self, lambda: api.post(f"/visitor-passes/{pid}/revoke", {"reason": "revoked at desk"}),
                  lambda _r: self.refresh(), buttons=self.revoke_btn, busy_text="Revoking…", title="Revoke")
@@ -355,7 +356,7 @@ class ManualExitDialog(QDialog):
     def submit(self):
         reason = self.reason.text().strip()
         if len(reason) < 3:
-            QMessageBox.warning(self, "Confirm exit", "Enter a reason (at least 3 characters)."); return
+            hint(self, "Confirm exit", "Enter a reason (at least 3 characters)."); return
         payload = {"session_id": self.view["session_id"], "outcome": "LEFT" if self.left.isChecked() else "UNCERTAIN",
                    "reason": reason, "identified_by": self.view.get("identified_by") or "SESSION"}
 
@@ -373,7 +374,7 @@ def open_manual_exit(parent, query: str, on_done=None) -> None:
     def loaded(rows):
         rows = rows or []
         if not rows:
-            QMessageBox.information(parent, "Confirm exit", "No visit found."); return
+            hint(parent, "Confirm exit", "No visit found."); return
         view = rows[0]
         if len(rows) > 1:
             from PySide6.QtWidgets import QInputDialog
@@ -427,7 +428,7 @@ class PendingExitsDialog(QDialog):
     def _selected(self):
         r = self.table.currentRow()
         if not (0 <= r < len(self.rows)):
-            QMessageBox.information(self, "Exits", "Select a vehicle first."); return None
+            hint(self, "Exits", "Select a vehicle first."); return None
         return self.rows[r]
 
     def confirm(self):

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from app.desktop.api import api
 from app.desktop.common import run_task
 from app.desktop.integrations import STATES, words
+from app.desktop.states import problem
 
 REASON = "Barrier test from the setup checklist"
 SIDES = {"ENTRY": "entry", "EXIT": "exit"}
@@ -140,7 +141,7 @@ class ChecklistPage(QWidget):
 
         def failed(message, _exc):
             self.status.setText(f"{name}: {message}")
-            QMessageBox.warning(self, "Barrier test", message)
+            problem(self, "Barrier test", message)
 
         # The computer that owns the hardware sends it, as on the Gates page.
         run_task(self, lambda: api.runtime_client().post(f"/gates/{item['gate_id']}/open", payload, timeout=20),

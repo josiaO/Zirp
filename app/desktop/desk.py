@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from PySide6.QtCore import QDate
 from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import (
-    QComboBox, QDateEdit, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QComboBox, QDateEdit, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -20,6 +20,7 @@ from .api import api
 from .common import run_task, show_status
 from .presentation import label_for
 from app.branding import PRODUCT_NAME
+from .states import hint, problem, say
 
 BACKUP_TIMEOUT = 2 * 3600
 
@@ -205,7 +206,7 @@ def print_text(parent, title: str, body: str, *, html: bool = False) -> None:
             doc.print_(printer)
             return
     except Exception as exc:
-        QMessageBox.warning(parent, title, f"Printing is not available on this computer.\n\n{exc}")
+        problem(parent, title, f"Printing is not available on this computer.\n\n{exc}")
 
 
 def backup_lines(status: dict) -> list[str]:
@@ -406,7 +407,7 @@ class ReportsPage(QWidget):
         self.body.setPlainText("Preparing the report…")
         def failed(message, _exc):
             self.body.setPlainText(message)
-            QMessageBox.warning(self, "Reports", message)
+            problem(self, "Reports", message)
         kind, query = self.kind.currentData(), self._range()
         if kind in SITE_REPORTS:
             run_task(self, lambda: api.get(f"/reports/{kind}{query}", timeout=30), self._show_site_report,
@@ -423,7 +424,7 @@ class ReportsPage(QWidget):
 
     def print_current(self):
         if not self.body.toPlainText().strip():
-            QMessageBox.information(self, "Reports", "Show a report first.")
+            hint(self, "Reports", "Show a report first.")
             return
         if self.shown_html:
             print_text(self, f"{PRODUCT_NAME} report", self.shown_html, html=True)
@@ -433,7 +434,7 @@ class ReportsPage(QWidget):
     def print_pack(self):
         sheets = (self.pack or {}).get("reports") or []
         if not sheets:
-            QMessageBox.information(self, "Reports", "Show a report first, then print all.")
+            hint(self, "Reports", "Show a report first, then print all.")
             return
         print_text(self, f"{PRODUCT_NAME} audit pack", "\n\n".join(format_sheet(sheet) for sheet in sheets))
 
@@ -449,7 +450,7 @@ class ReportsPage(QWidget):
                 return
             with open(path, "wb") as handle:
                 handle.write(data)
-            QMessageBox.information(self, "Reports", f"Saved {path}")
+            say(self, "Reports", f"Saved {path}")
         run_task(self, lambda: api.get_bytes(path_, timeout=60), save,
                  buttons=self.pdf_btn if form == "pdf" else self.download_btn, busy_text="Downloading…", title="Reports")
 
@@ -499,7 +500,7 @@ class ReportsPage(QWidget):
             return
         def saved(_path):
             self._load_backup()
-            QMessageBox.information(self, "Backup", f"Saved {path}")
+            say(self, "Backup", f"Saved {path}")
         # The server first makes the backup, then sends it: a big site takes minutes, not seconds.
         run_task(self, lambda: api.download("/backup/download", path, timeout=BACKUP_TIMEOUT), saved,
                  buttons=self.offline_btn, busy_text="Preparing backup…", title="Backup")
@@ -513,7 +514,7 @@ class ReportsPage(QWidget):
                  buttons=self.copy_btn, busy_text="Copying…", title="Backup", on_error=self._copy_failed)
 
     def _copy_failed(self, message, _exc):
-        QMessageBox.warning(self, "Backup", message)
+        problem(self, "Backup", message)
         self._load_backup()
 
     def snooze(self):

@@ -475,7 +475,7 @@ class OnboardingWizard(QWidget):
         self.err.setText("")
         payload = self._payload(8, activate=True)
         def done(_r):
-            QMessageBox.information(self, "Activated", "Deployment activated. Restart navigation by signing out and back in if needed.")
+            say(self, "Activated", "Deployment activated. Restart navigation by signing out and back in if needed.")
             self._load()
         run_task(self, lambda: api.post("/onboarding/step", payload), done, buttons=self.act_btn, busy_text="Activating…",
                  on_error=lambda message, _e: self.err.setText(message))
@@ -1394,7 +1394,7 @@ class SettingsPage(QWidget):
             # The server names the provider and the callback address; agreeing sends the same names back.
             info=getattr(error, "info", None) or {}
             if info.get("code") == "live_money_confirmation_required" and "confirm_live" not in payload:
-                if QMessageBox.question(self, "Real money", f"{message}\n\nContinue?") == QMessageBox.StandardButton.Yes:
+                if confirm(self, "Real money", f"{message}\n\nContinue?"):
                     self._send_payments({**payload, "confirm_live": {key: str(info.get(key) or "") for key in ("provider", "webhook_url")}})
                     return
                 message="Not saved. Real money stays off."

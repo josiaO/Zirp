@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 class Login(QDialog):
-    def __init__(self, kiosk_station=False):
+    def __init__(self, kiosk_station=False, again=""):
+        """*again*: this person's sign-in ended while the window was open."""
         super().__init__(); self.setWindowTitle(f"{PRODUCT_NAME} — Sign In")
         self.kiosk_station=bool(kiosk_station)
         self.setMinimumWidth(360); self.setMaximumWidth(460)
@@ -12,7 +13,10 @@ class Login(QDialog):
         title=QLabel("Sign in"); title.setStyleSheet("font-size:22px;font-weight:700;margin-top:10px")
         self.sub=QLabel("Sign in with the first-run admin password shown at setup")
         self.sub.setObjectName("muted"); self.sub.setWordWrap(True)
-        self.user=QLineEdit("admin"); self.user.setPlaceholderText("Username")
+        self.again=again
+        if again:
+            self.sub.setText("Your sign-in has ended. Sign in again to go on where you were.")
+        self.user=QLineEdit(again or "admin"); self.user.setPlaceholderText("Username")
         self.pwd=QLineEdit(); self.pwd.setPlaceholderText("Password"); self.pwd.setEchoMode(QLineEdit.Password)
         btn=QPushButton("&Sign in"); btn.clicked.connect(lambda: self.login()); self.sign_btn=btn
         btn.setDefault(True); btn.setProperty("primary", True)
@@ -26,10 +30,12 @@ class Login(QDialog):
         kiosk_btn=QPushButton("Kiosk device…"); kiosk_btn.clicked.connect(self.manage_kiosk_device); self.kiosk_btn=kiosk_btn
         kiosk_btn.setToolTip("Enrol this PC as a kiosk with a device credential from Admin → Kiosk devices.")
         l.addWidget(kiosk_btn)
-        self.user.setFocus()
+        (self.pwd if again else self.user).setFocus()
         fit_window_to_screen(self, (420, 420), min_size=(360, 360))
-        QTimer.singleShot(0, self._prefill)
-        QTimer.singleShot(0, self._kiosk_auto_sign_in)
+        kiosk_btn.setVisible(not again)
+        if not again:
+            QTimer.singleShot(0, self._prefill)
+            QTimer.singleShot(0, self._kiosk_auto_sign_in)
     def _kiosk_auto_sign_in(self):
         from app.desktop.kiosk_device import enrolled_device_id, load_device
         device = load_device()
@@ -78,7 +84,7 @@ class Login(QDialog):
             try:
                 enrol(device_id.strip(), credential)
             except Exception as e:
-                QMessageBox.warning(self, "Kiosk enrolment", f"Signed in, but the credential could not be saved on this PC: {e}")
+                problem(self, "Kiosk enrolment", f"Signed in, but the credential could not be saved on this PC: {e}")
             self.accept()
         self.sign_in_kiosk(device_id.strip(), credential, on_ok=signed_in)
     def _prefill(self):
@@ -195,4 +201,4 @@ class Login(QDialog):
             text = (f"Can't reach the {PRODUCT_NAME} Site Server at {api.base_url}. Check this computer's network "
                     "connection and that the Site Server PC is on, or open deployment configuration.")
         self.sub.setText("Sign in")
-        QMessageBox.critical(self,"Sign in failed",text)
+        problem(self,"Sign in failed",text)

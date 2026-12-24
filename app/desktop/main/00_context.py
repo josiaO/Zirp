@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import logging
+
 import os
 
 from pathlib import Path
@@ -45,6 +47,11 @@ from app.desktop.theme import APPEARANCES, apply_appearance, state_colour
 from app.desktop.presentation import VISITOR_KINDS, configure_table, label_for, page_viewport, prepare_page
 
 from app.desktop.shell import DesktopShell
+from app.desktop import api as api_module, connection
+from app.desktop.connection import PageTimer
+from app.desktop.site_format import site_clock, site_day, site_when, use_site
+from app.desktop.states import (ConnectionBanner, ErrorBox, FreshnessLabel, StatePanel, confirm, explain, hint, may, problem,
+                                report, safe_text, say, view_only, warn)
 from app.desktop import i18n as screen_language
 
 from app.desktop.common import (Worker, run_task, show_status, _stop_thread, action_label, available_screen, fit_window_to_screen,
@@ -144,7 +151,7 @@ def show_printable_receipt(parent, body, path="", qr_url="", qr_payload=""):
                 import subprocess
                 subprocess.Popen(["xdg-open", target])
         except Exception as exc:
-            QMessageBox.information(dlg, "Receipt", f"Receipt is ready at:\n{target}\n\n{exc}")
+            warn(dlg, "Receipt", f"Receipt is ready at:\n{target}\n\n{exc}")
 
     print_btn.clicked.connect(do_print)
     close_btn.clicked.connect(dlg.accept)

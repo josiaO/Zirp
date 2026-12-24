@@ -16,12 +16,13 @@ from typing import Any
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMessageBox, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 from app.desktop.api import api
 from app.desktop.common import run_task, show_status
 from app.desktop.fold_help import HelpToggle
+from app.desktop.states import confirm
 
 KEPT, UNSET = "Saved. Leave empty to keep it", "Not set"
 
@@ -375,7 +376,7 @@ class ControlCenter(QWidget):
         def failed(message, error):
             if getattr(error, "status_code", 0) == 409 and not confirmed:
                 text = message.replace("Please confirm. ", "")
-                if QMessageBox.question(self, "Please confirm", f"{text}\n\nSave anyway?") == QMessageBox.StandardButton.Yes:
+                if confirm(self, "Please confirm", f"{text}\n\nSave anyway?"):
                     self.save(True, changes); return
                 message = "Not saved."
             self.status.setText(message)

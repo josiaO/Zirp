@@ -119,11 +119,10 @@ def test_example_camera_import_requires_admin_and_confirmation(fixture_ui, monke
     calls = []
     monkeypatch.setattr(live_cameras.api, "seed_site", lambda: calls.append("seed") or {"created": [], "skipped": []}, raising=False)
     monkeypatch.setattr(page, "refresh", lambda: calls.append("refresh"))
-    monkeypatch.setattr(live_cameras.QMessageBox, "information", lambda *args: None)
-    monkeypatch.setattr(live_cameras.QMessageBox, "question", lambda *args: live_cameras.QMessageBox.StandardButton.No)
+    monkeypatch.setattr(live_cameras, "confirm", lambda *args: False)
     page.seed_site()
     assert calls == []
-    monkeypatch.setattr(live_cameras.QMessageBox, "question", lambda *args: live_cameras.QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(live_cameras, "confirm", lambda *args: True)
     page.seed_site()
     assert calls == ["seed", "refresh"]
     page.close()

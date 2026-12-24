@@ -129,7 +129,7 @@ class Gates(QWidget):
     def _command_selected(self, side, action):
         gate=self.selected_gate()
         if not gate:
-            QMessageBox.information(self, "Barrier control", "Select a lane first."); return
+            hint(self, "Barrier control", "Select a lane first."); return
         self._open_and_arm(gate["id"], side, action)
     def _open_and_arm(self, gid, side, action):
         self._armed_side=side
@@ -143,7 +143,7 @@ class Gates(QWidget):
                      lambda _r: (show_status(self, "Gate added."), self.refresh()), title="Add gate", status="Adding gate…")
     def edit_gate(self):
         gate=self.selected_gate()
-        if not gate: QMessageBox.information(self,"Edit gate","Select a gate first."); return
+        if not gate: hint(self,"Edit gate","Select a gate first."); return
         d=GateDialog(gate)
         if d.exec():
             payload=d.payload(); gid=gate['id']
@@ -151,8 +151,8 @@ class Gates(QWidget):
                      lambda _r: (show_status(self, "Gate saved."), self.refresh()), title="Edit gate", status="Saving gate…")
     def delete_gate(self):
         gate=self.selected_gate()
-        if not gate: QMessageBox.information(self,"Delete gate","Select a gate first."); return
-        if QMessageBox.question(self,"Delete gate",f"Delete {gate['name']}?")!=QMessageBox.Yes: return
+        if not gate: hint(self,"Delete gate","Select a gate first."); return
+        if not confirm(self,"Delete gate",f"Delete the gate {gate['name']}? Its lanes stop checking cars in and out. Visits already recorded stay."): return
         gid=gate['id']
         run_task(self, lambda: api.runtime_client().delete(f"/gates/{gid}"),
                  lambda _r: (show_status(self, "Gate deleted."), self.refresh()), title="Delete gate", status="Deleting gate…")
@@ -163,7 +163,7 @@ class Gates(QWidget):
         label="entry" if side=="ENTRY" else "exit"
         title=f"{'Close' if verb=='close' else 'Open'} this side"
         prompt=f"{'Close' if verb=='close' else 'Pulse'} only this lane's {label} barrier (not the other side)?"
-        if QMessageBox.question(self,title,prompt)!=QMessageBox.Yes: return
+        if not confirm(self,title,prompt): return
         reason,ok=QInputDialog.getText(self,title,"Reason", text=f"manual {verb}")
         if ok and reason:
             self.status.setText(f"Sending {verb} to the {label} barrier…")
@@ -171,23 +171,23 @@ class Gates(QWidget):
                 result=result or {}
                 text=str(result.get("message") or result.get("reason") or (f"Barrier {verb} sent." if result.get("ok", True) else "Barrier did not respond."))
                 self.status.setText(text)
-                QMessageBox.information(self,"Barrier",text)
+                say(self,"Barrier",text)
             def failed(message, _exc):
                 self.status.setText(message)
-                QMessageBox.warning(self,"Barrier",message)
+                problem(self,"Barrier",message)
             run_task(self, lambda: api.runtime_client().post(f"/gates/{gid}/open",{"reason":reason,"side":side,"action":verb}, timeout=20),
                      done, on_error=failed)
     def write_led(self):
         gate=self.selected_gate()
-        if not gate: QMessageBox.information(self,"LED","Select a lane first."); return
+        if not gate: hint(self,"LED","Select a lane first."); return
         cams=gate.get("cameras") or []
-        if not cams: QMessageBox.information(self,"LED","No cameras on this lane."); return
+        if not cams: hint(self,"LED","No cameras on this lane."); return
         text,ok=QInputDialog.getText(self,"LED text","Message", text="WELCOME")
         if not ok or not text: return
         cam_id=cams[0]['id']
         def done(result):
             result=result or {}
-            QMessageBox.information(self,"LED",str(result.get("message") or ("Text sent to the display." if result.get("ok", True) else "The display did not accept the text.")))
+            say(self,"LED",str(result.get("message") or ("Text sent to the display." if result.get("ok", True) else "The display did not accept the text.")))
         run_task(self, lambda: api.runtime_client().post(f"/cameras/{cam_id}/led",{"text":text}), done, title="LED", status="Sending text to the display…")
 
 class VehicleDialog(QDialog):
@@ -412,10 +412,10 @@ class Sessions(QWidget):
         s=self.selected() if getattr(self, "can_browse", False) else None
         query=(f"#{s['id']}" if s and s.get("id") else "") or str((self.visit or {}).get("token") or "") or self.query.text().strip()
         if not query:
-            QMessageBox.information(self,"Confirm vehicle left","Select a session, scan its receipt or type the plate first."); return
+            hint(self,"Confirm vehicle left","Select a session, scan its receipt or type the plate first."); return
         def done(result):
             confirmation=(result or {}).get("confirmation") or {}
-            QMessageBox.information(self,"Confirm vehicle left",
+            say(self,"Confirm vehicle left",
                 "Exit recorded." if confirmation.get("action")=="MANUAL_EXIT_CONFIRMED"
                 else "Sent to a supervisor. Linked cars stay blocked until it is decided.")
             self.refresh()
@@ -425,17 +425,17 @@ class Sessions(QWidget):
         PendingExitsDialog(self).exec(); self.refresh()
     def admit_without_receipt(self):
         s=self.selected()
-        if not s: QMessageBox.information(self,"Admit without receipt","Select a session first."); return
+        if not s: hint(self,"Admit without receipt","Select a session first."); return
         if str(s.get("status") or "").upper()!="WAITING_RECEIPT":
-            QMessageBox.information(self,"Admit without receipt","Only a visit that is waiting for its receipt can be admitted this way."); return
+            hint(self,"Admit without receipt","Only a visit that is waiting for its receipt can be admitted this way."); return
         reason,ok=QInputDialog.getText(self,"Admit without receipt",f"Reason for opening the entry for {s.get('plate') or 'this visit'} without a taken receipt:")
         if not ok: return
         reason=(reason or "").strip()
         if len(reason)<3:
-            QMessageBox.warning(self,"Admit without receipt","Enter a reason (at least 3 characters)."); return
+            hint(self,"Admit without receipt","Enter a reason (at least 3 characters)."); return
         sid=s['id']
         def done(result):
-            QMessageBox.information(self,"Admit without receipt",str((result or {}).get("message") or (result or {}).get("reason") or "Done."))
+            say(self,"Admit without receipt",str((result or {}).get("message") or (result or {}).get("reason") or "Done."))
             self.refresh()
         run_task(self, lambda: api.post(f"/sessions/{sid}/admit-without-receipt", {"reason": reason}, timeout=20),
                  done, buttons=getattr(self, "admit_btn", None), busy_text="Opening…", title="Admit without receipt")
@@ -505,11 +505,11 @@ class Sessions(QWidget):
         visit=self.visit or {}
         token=visit.get("token")
         if not token:
-            QMessageBox.information(self,"Exit with receipt","Scan the receipt QR first."); return
+            hint(self,"Exit with receipt","Scan the receipt QR first."); return
         button=getattr(self, "exit_btn", None)
         def lanes_loaded(lanes):
             if not lanes:
-                QMessageBox.information(self,"Exit with receipt","No exit lane with an exit camera is configured."); return
+                hint(self,"Exit with receipt","No exit lane with an exit camera is configured."); return
             labels=[label for label,_,_ in lanes]
             choice,ok=QInputDialog.getItem(self,"Exit with receipt",f"Which exit is {visit.get('plate') or 'this car'} at?",labels,0,False)
             if not ok: return
@@ -529,14 +529,14 @@ class Sessions(QWidget):
                 f"{mismatch.get('session_plate')}.\n\nLook at the car before it leaves; the mismatch is recorded.\n\n{message}")
             return
         if result.get("pay_required"):
-            QMessageBox.information(self,"Exit with receipt",f"Payment needed before this car can leave.\n\n{message}")
+            say(self,"Exit with receipt",f"Payment needed before this car can leave.\n\n{message}")
             return
-        QMessageBox.information(self,"Exit with receipt",message)
+        say(self,"Exit with receipt",message)
     def lookup(self):
         from urllib.parse import quote
         q=self.query.text().strip()
         if not q:
-            QMessageBox.information(self, "Find visit", "Scan a QR code or type a plate."); return
+            hint(self, "Find visit", "Scan a QR code or type a plate."); return
         self.kiosk_stay.setText("Looking up the visit…")
         def failed(message, exc):
             def not_found():
@@ -676,7 +676,7 @@ class Sessions(QWidget):
         s=self.selected()
         if not s and (self.visit or {}).get("session_id"):
             s={"id": self.visit["session_id"]}
-        if not s: QMessageBox.information(self,"Receipt","Find a visit first."); return
+        if not s: hint(self,"Receipt","Find a visit first."); return
         sid=s['id']
         def load():
             issued=api.post(f"/sessions/{sid}/receipt", {}, timeout=15)
@@ -712,7 +712,7 @@ class Sessions(QWidget):
         session_id=visit.get("session_id")
         plate=self.correct.text().strip()
         if not session_id or not plate:
-            QMessageBox.information(self, "Correct plate", "Find the visit and type the plate you can see."); return
+            hint(self, "Correct plate", "Find the visit and type the plate you can see."); return
         def done(_result):
             self.statusBar_message(f"Plate corrected to {plate}.")
             self.query.setText(plate)
@@ -723,12 +723,12 @@ class Sessions(QWidget):
     def _settle(self, method):
         visit=self.visit or {}
         if not visit.get("payable"):
-            QMessageBox.information(self, "Payment", visit.get("pay_blocked_reason") or "This vehicle does not have a fee to pay.")
+            say(self, "Payment", visit.get("pay_blocked_reason") or "This vehicle does not have a fee to pay.")
             return
         token=visit.get("token")
         session_id=visit.get("session_id")
         plate=visit.get("plate") or ""
-        if QMessageBox.question(self, "Record payment", f"Take payment for {plate}?") != QMessageBox.Yes:
+        if not confirm(self, "Record payment", f"Take payment for {plate}?", enter_is_yes=True):
             return
         def send():
             if method == "KIOSK_CASH" and token:
@@ -741,9 +741,9 @@ class Sessions(QWidget):
         def done(result):
             result=result or {}
             if result.get("already_paid"):
-                QMessageBox.information(self, "Payment", "Already settled.")
+                say(self, "Payment", "Already settled.")
             else:
-                QMessageBox.information(self, "Payment", "Payment recorded.")
+                say(self, "Payment", "Payment recorded.")
             if "payable" in result:
                 self._show_visit(result)
             self.refresh()
@@ -752,7 +752,7 @@ class Sessions(QWidget):
             # Say so, so nobody takes the money twice.
             if isinstance(exc, SiteServerUnreachable) and exc.timed_out:
                 message += "\n\nLook this visit up again before taking money a second time."
-            QMessageBox.critical(self, "Payment", message)
+            problem(self, "Payment", message)
         run_task(self, send, done, buttons=getattr(self, "pay_btn", None), busy_text="Recording payment…", on_error=failed)
     def pay_visit(self):
         self._settle("KIOSK_CASH")
@@ -760,11 +760,11 @@ class Sessions(QWidget):
         """Real mobile money: push prompt to the driver's phone, then wait for the provider."""
         visit=self.visit or {}
         if not visit.get("payable"):
-            QMessageBox.information(self, "Mobile money", visit.get("pay_blocked_reason") or "This vehicle does not have a fee to pay.")
+            say(self, "Mobile money", visit.get("pay_blocked_reason") or "This vehicle does not have a fee to pay.")
             return
         token=visit.get("token")
         if not token:
-            QMessageBox.information(self, "Mobile money", "Scan the receipt QR first; mobile money needs the receipt code.")
+            hint(self, "Mobile money", "Scan the receipt QR first; mobile money needs the receipt code.")
             return
         phone,ok=QInputDialog.getText(self, "Mobile money", f"Driver's mobile number for {visit.get('plate') or 'this visit'}:")
         if not ok or not phone.strip():
@@ -803,12 +803,12 @@ class Sessions(QWidget):
         state=str(intent.get("status") or "").upper()
         if not status.get("payable") and str(status.get("status") or "").upper() in {"PAID", "CLOSED"} or state == "SUCCEEDED":
             self._mobile_timer.stop(); self._mobile_token=None
-            QMessageBox.information(self, "Mobile money", "Payment confirmed by the provider.")
+            say(self, "Mobile money", "Payment confirmed by the provider.")
             self.lookup(); self.refresh(); return
         if state in {"FAILED", "BLOCKED"}:
             # The provider refused or never sent the prompt: nothing was taken.
             self._mobile_timer.stop(); self._mobile_token=None
-            QMessageBox.warning(self, "Mobile money", f"Payment not completed ({state}). Try again or take cash.")
+            problem(self, "Mobile money", f"Payment not completed ({state}). Try again or take cash.")
             return
         if state in {"MISMATCH", "EXPIRED"} or time.monotonic() > self._mobile_deadline:
             # The driver may still be charged: a late approval is credited
@@ -1041,7 +1041,7 @@ class Vehicles(QWidget):
     def add_bulk(self):
         lines=[line.strip() for line in self.bulk.toPlainText().splitlines() if line.strip()]
         if not lines:
-            QMessageBox.information(self, "Register plates", "Add one plate per line."); return
+            hint(self, "Register plates", "Add one plate per line."); return
         vehicles=[]
         for line in lines:
             parts=[part.strip() for part in line.split(",")]
@@ -1061,12 +1061,12 @@ class Vehicles(QWidget):
             created=len(result.get("created") or [])
             self.bulk.clear()
             self.refresh()
-            QMessageBox.information(self, "Register plates", f"Registered {created} plates. {failed}".strip())
+            say(self, "Register plates", f"Registered {created} plates. {failed}".strip())
         run_task(self, lambda: api.post("/vehicles/bulk", {"vehicles": vehicles}), done,
                  buttons=self.bulk_btn, busy_text="Registering…", title="Register plates")
     def edit(self):
         v=self.selected()
-        if not v: QMessageBox.information(self,"Edit","Select a plate first."); return
+        if not v: hint(self,"Edit","Select a plate first."); return
         def with_plans(loaded):
             plans, groups = loaded
             d=VehicleDialog(v, plans=plans, groups=groups)
@@ -1078,14 +1078,14 @@ class Vehicles(QWidget):
     def delete(self):
         v=self.selected()
         if not v: return
-        if QMessageBox.question(self,"Delete",f"Remove {v['plate']}?")!=QMessageBox.Yes: return
+        if not confirm(self,"Delete",f"Remove {v['plate']}? It pays the normal fee from its next visit."): return
         vid=v['id']; plate=v['plate']
         run_task(self, lambda: api.delete(f"/vehicles/{vid}"), lambda _r: self._saved(f"Removed {plate}."), title="Delete")
     def delete_selected(self):
         ids=self.selected_ids()
         if not ids:
-            QMessageBox.information(self, "Delete", "Select at least one plate."); return
-        if QMessageBox.question(self, "Delete", f"Remove {len(ids)} registered plate(s)?")!=QMessageBox.Yes: return
+            hint(self, "Delete", "Select at least one plate."); return
+        if not confirm(self, "Delete", f"Remove {len(ids)} registered plate(s)? They pay the normal fee from their next visit."): return
         run_task(self, lambda: api.post("/vehicles/bulk-delete", {"ids": ids}), lambda _r: self._saved(f"Removed {len(ids)} plate(s)."), title="Delete")
 
 class Fees(QWidget):
@@ -1173,7 +1173,7 @@ class Fees(QWidget):
         def done(_r):
             self.load_tariff()
             show_status(self, "Tariff saved.")
-            QMessageBox.information(self, "Tariff", "Tariff saved.")
+            say(self, "Tariff", "Tariff saved.")
         run_task(self, lambda: api.patch("/fees/tariff", payload), done, buttons=self.save_btn, busy_text="Saving…", title="Tariff")
 
 class SimPage(QWidget):
@@ -1229,16 +1229,16 @@ class SimPage(QWidget):
     def do_plate_entry(self):
         plate=self.plate.text().strip()
         if not plate:
-            QMessageBox.information(self,"Simulation","Type a number plate first."); return
+            hint(self,"Simulation","Type a number plate first."); return
         if self.gate.currentData() is None:
-            QMessageBox.information(self,"Simulation","Add a lane first."); return
+            hint(self,"Simulation","Add a lane first."); return
         w=Worker(lambda: api.post("/sim/entry", {"plate": plate, "gate_id": self.gate.currentData(), "side": "ENTRY"}, timeout=20))
         w.done.connect(self._show_result); w.failed.connect(lambda e: self.out.setPlainText(str(e))); self._keep(w); w.start()
     def do_upload(self, side):
         if not self._path:
-            QMessageBox.information(self,"Simulation","Choose a JPEG photo of the car first."); return
+            hint(self,"Simulation","Choose a JPEG photo of the car first."); return
         if self.gate.currentData() is None:
-            QMessageBox.information(self,"Simulation","Add site cameras so a lane exists, then try again."); return
+            hint(self,"Simulation","Add site cameras so a lane exists, then try again."); return
         path=self._path; gate_id=self.gate.currentData()
         def send():
             with open(path, "rb") as fh:
@@ -1288,11 +1288,11 @@ class SimPage(QWidget):
         self.preview.setPixmap(QPixmap.fromImage(image).scaled(self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
     def do_taken(self):
         if not self._sid:
-            QMessageBox.information(self,"Simulation","Upload an ENTRY photo first."); return
+            hint(self,"Simulation","Upload an ENTRY photo first."); return
         w=Worker(lambda: api.post(f"/sim/sessions/{self._sid}/receipt-taken", {}, timeout=20))
         w.done.connect(self._show_result); w.failed.connect(lambda e: self.out.setPlainText(str(e))); self._keep(w); w.start()
     def do_pay(self):
         if not self._sid:
-            QMessageBox.information(self,"Simulation","Upload an ENTRY photo first."); return
+            hint(self,"Simulation","Upload an ENTRY photo first."); return
         w=Worker(lambda: api.post(f"/sim/sessions/{self._sid}/pay", {}, timeout=20))
         w.done.connect(self._show_result); w.failed.connect(lambda e: self.out.setPlainText(str(e))); self._keep(w); w.start()

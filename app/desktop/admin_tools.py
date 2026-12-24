@@ -18,7 +18,7 @@ from urllib.parse import quote
 from PySide6.QtCore import QDateTime
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDateTimeEdit, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app.desktop.api import api
@@ -26,6 +26,7 @@ from app.desktop.common import run_task
 from app.desktop.fold_help import add_help, with_help
 from app.desktop.presentation import configure_table
 from app.desktop.settings_help import HELP as SETTINGS_HELP, MODULE_HELP
+from app.desktop.states import confirm
 
 REQUIRED_MODULES = {"core.identity", "core.sites"}
 DEVELOPER_COUNT_LABELS = (
@@ -203,8 +204,8 @@ class NodeAssignmentsBox(QGroupBox):
         if node is None:
             self.status.setText("Choose a node first."); return
         name = node.get("name") or node["node_id"]
-        if QMessageBox.question(self, "Revoke node", f"Revoke {name}? It stops processing its gate and must be "
-                                "set up again to come back.") != QMessageBox.StandardButton.Yes:
+        if not confirm(self, "Revoke node", f"Revoke {name}? It stops processing its gate and must be "
+                                "set up again to come back."):
             return
         nid = quote(str(node["node_id"]), safe="")
         run_task(self, lambda: api.post(f"/nodes/{nid}/revoke", {}),
@@ -339,8 +340,7 @@ class DeveloperDataBox(QGroupBox):
         if not ids:
             self.status.setText("Type one or more ids first."); return
         what = "capture(s) and their image files" if kind == "captures" else "session(s) and their test ledger rows"
-        if QMessageBox.question(self, "Delete test data", f"Delete {len(ids)} {what}? This cannot be undone.") \
-                != QMessageBox.StandardButton.Yes:
+        if not confirm(self, "Delete test data", f"Delete {len(ids)} {what}? This cannot be undone."):
             return
         def done(result):
             field.clear()
