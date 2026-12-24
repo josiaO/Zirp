@@ -310,8 +310,9 @@ class Dashboard(QWidget):
                                       f"{m.get('label', '')} · {m.get('count', 0)}", None) for m in methods])
         self.methods.fill_table(["Method", "Payments", "Amount"], [[m.get("method"), m.get("count"), m.get("label")] for m in methods])
         failed=int(money.get("failed") or 0)
-        self.methods.set_extra(screen_language.tr("{} payments failed or were cancelled.").format(failed) if failed else
-                               (screen_language.tr("Total {}").format(fmt(total)) if total else ""))
+        self.methods.set_extra("  ·  ".join(text for text in (
+            screen_language.tr("Total {}").format(fmt(total)) if total else "",
+            screen_language.tr("{} payments failed or were cancelled.").format(failed) if failed else "") if text))
         health=data.get("health") or {}
         ms=health.get("decision_ms") or []
         self.decision_time.note.setText(screen_language.tr("average per hour" if hourly else "average per day"))

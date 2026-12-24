@@ -40,7 +40,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
             <ul className="mt-3 divide-y divide-slate-100 text-sm">
               {report.by_method.map((m) => (
                 <li key={m.method} className="flex justify-between py-2">
-                  <span>{m.label || m.method.replaceAll("_", " ")} · {m.count}</span>
+                  <span>{m.method} · {m.count}</span>
                   <span className="font-semibold">{money(m.amount, report.currency)}</span>
                 </li>
               ))}
