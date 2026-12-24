@@ -857,7 +857,7 @@ class SettingsPage(QWidget):
         self.ticket_show_rate=QCheckBox("Show the parking rate")
         self.ticket_show_gate=QCheckBox("Show the entry gate")
         self.ticket_show_reference=QCheckBox("Show the ticket reference (for typing at the kiosk)")
-        self.ticket_show_exit=QCheckBox("Show the \"valid at any exit\" note")
+        self.ticket_show_exit=QCheckBox("Show the \"scan it at the exit\" line")
         form=QFormLayout()
         form.addRow("Language", self.ticket_language)
         form.addRow("Paper", self.ticket_paper)

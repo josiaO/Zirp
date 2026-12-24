@@ -141,8 +141,9 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
         "Show the ticket reference (for typing at the kiosk)": (
             "A short code the driver can type at the kiosk when the QR code can't be scanned. Keep it on.",
             "Msimbo mfupi ambao dereva anaweza kuandika kwenye kioski QR isiposomeka. Uache umewashwa."),
-        "Show the \"valid at any exit\" note": (
-            "Tells drivers that they may leave through any exit.", "Huwaeleza madereva kwamba wanaweza kutoka kupitia mlango wowote."),
+        "Show the \"scan it at the exit\" line": (
+            "Tells drivers to scan the ticket at the exit if the camera did not read the plate. Off makes the ticket shorter.",
+            "Huwaeleza madereva wachanganue tiketi getini kamera isiposoma namba. Ikizimwa tiketi inakuwa fupi zaidi."),
     },
     "recognition": {
         "Who triggers the pictures": (

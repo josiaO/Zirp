@@ -64,10 +64,9 @@ class PrinterTests(unittest.TestCase):
 
     def test_escpos_bytes_has_ticket_markers(self):
         payload = escpos_bytes(_doc())
-        self.assertIn(b"PARKING ENTRY", payload)
         self.assertIn(b"T 000 TST", payload)
         self.assertTrue(payload.startswith(b"\x1b@"))
-        self.assertIn(b"HOW TO PAY", payload)  # "both" adds JINSI YA KULIPA
+        self.assertIn(b"Scan to pay", payload)
         self.assertTrue(b"\x1d(\x6b" in payload or b"\x1d\x76\x30" in payload or b"\x1b*" in payload)
 
     def test_escpos_qr_column_from_png(self):
@@ -121,4 +120,4 @@ class PrinterTests(unittest.TestCase):
         send.assert_called_once()
         printer_name, payload = send.call_args[0]
         self.assertEqual(printer_name, "Thermal POS")
-        self.assertIn(b"PARKING ENTRY", payload)
+        self.assertIn(b"T 000 TST", payload)

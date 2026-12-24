@@ -229,7 +229,11 @@ restart.
 | Lines under the name | Up to 3: address, phone, TIN… The name itself is the site name from the **Site** tab |
 | Lines at the bottom | Up to 3: "Thank you · Asante", opening hours, the lost-ticket charge… |
 | Help phone | Printed as "Help: …" / "Msaada: …" |
-| Show rate, gate, reference, exit note | Hide what your site doesn't need. Keep the reference if drivers type tickets at the kiosk |
+| Show rate, gate, reference, "scan it at the exit" line | Hide what your site doesn't need. Keep the reference if drivers type tickets at the kiosk |
+
+The ticket is kept short: about 8 cm with a QR of about 2.3 cm, on an office
+printer too. A smaller QR stops scanning when the print head is worn or the
+paper is creased.
 
 **Preview** renders a sample ticket (plate `T123ABC`, not a real visit) with
 the changes you haven't saved yet and opens it in the browser, laid out line

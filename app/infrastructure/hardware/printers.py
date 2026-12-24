@@ -129,7 +129,7 @@ def receipt_html(document: ReceiptDocument) -> str:
         ".dashes{border-top:2px dashed #888;margin:8px 0;min-height:0!important}"
         ".feed{min-height:.6em!important}"
         ".row{display:flex;justify-content:space-between;gap:1ch}.row span:last-child{text-align:right}"
-        ".qr{text-align:center;margin:10px 0}.qr img{width:min(190px,70%);image-rendering:pixelated}"
+        ".qr{text-align:center;margin:6px 0}.qr img{width:26mm;image-rendering:pixelated}"
         "@media print{body{background:#fff;padding:0}.paper{box-shadow:none;-webkit-mask:none}}"
         "</style></head><body>"
         f"<div class='paper' aria-label='Parking ticket'>{''.join(rows)}</div>"
@@ -156,8 +156,8 @@ def store_slip_files(document: ReceiptDocument) -> str:
     return str(html_path)
 
 
-def qr_png_bytes(payload: str) -> bytes:
-    """PNG bitmap for a QR code. Used for slip storage and thermal raster printing."""
+def qr_png_bytes(payload: str, *, box_size: int = 6, border: int = 2) -> bytes:
+    """PNG bitmap for a QR code: ``box_size`` pixels for each of its squares, ``border`` squares of white around it."""
     payload = (payload or "").strip()
     if not payload:
         return b""
@@ -168,8 +168,8 @@ def qr_png_bytes(payload: str) -> bytes:
     try:
         qr = qrcode.QRCode(
             version=None,
-            box_size=6,
-            border=2,
+            box_size=box_size,
+            border=border,
             error_correction=qrcode.constants.ERROR_CORRECT_M,
         )
         qr.add_data(payload)
@@ -201,17 +201,21 @@ def _prepare_qr_bitmap(png_bytes: bytes, *, max_width: int | None = None):
         ratio = width_dots / float(w)
         im = im.resize((width_dots, max(1, int(h * ratio))), Image.Resampling.LANCZOS)
     im = ImageOps.invert(im)
-    return im.convert("1")
+    return im.point(lambda level: 255 if level > 127 else 0).convert("1")       # no dithering: squares stay squares
 
 
-def _document_qr_png(document: ReceiptDocument) -> bytes:
-    if document.qr_png.startswith(b"\x89PNG"):
-        return document.qr_png
+# Dots for one square of the ticket's QR: 0.6 mm at 203 dpi, so about 23 mm in all.
+# Smaller squares run together on worn thermal heads and stop scanning.
+QR_DOTS = 5
+
+
+def _ticket_qr_png(document: ReceiptDocument) -> bytes:
+    """The QR as it is printed, one pixel per dot, with the four white squares around it that scanners need."""
     payload = (document.qr_payload or document.public_url or "").strip()
-    return qr_png_bytes(payload)
+    return qr_png_bytes(payload, box_size=QR_DOTS, border=4) or document.qr_png
 
 
-def escpos_qr_native(data: str, *, module_size: int = 5, error_level: int = 49) -> bytes:
+def escpos_qr_native(data: str, *, module_size: int = QR_DOTS, error_level: int = 49) -> bytes:
     """Epson-style ESC/POS QR (model 2). Works on most 58/80 mm thermal printers."""
     payload = (data or "").encode("utf-8", "replace")
     if not payload:
@@ -245,7 +249,11 @@ def escpos_qr_raster(png_bytes: bytes, *, max_width: int | None = None) -> bytes
 
 
 def escpos_qr_column(png_bytes: bytes, *, max_width: int | None = None) -> bytes:
-    """ESC * column-format QR bitmap — works on more 58/80 mm printers than GS v 0."""
+    """ESC * column-format QR bitmap — works on more 58/80 mm printers than GS v 0.
+
+    Mode 33 (24 dots high, double density) prints one pixel as one dot. The
+    8-dot mode used before made every pixel two dots wide and three high.
+    """
     if not png_bytes.startswith(b"\x89PNG"):
         return b""
     from PIL import Image
@@ -254,8 +262,8 @@ def escpos_qr_column(png_bytes: bytes, *, max_width: int | None = None) -> bytes
     width_pixels = im.size[0]
     im = im.transpose(Image.ROTATE_270).transpose(Image.FLIP_LEFT_RIGHT)
     transposed_width, height_pixels = im.size
-    line_height = 8
-    header = bytes([0x1B, 0x2A, 0x00, width_pixels % 256, width_pixels // 256])
+    line_height = 24
+    header = bytes([0x1B, 0x2A, 33, width_pixels % 256, width_pixels // 256])
     parts = [b"\x1b3\x10"]
     left = 0
     while left < transposed_width:
@@ -270,7 +278,7 @@ def escpos_qr_column(png_bytes: bytes, *, max_width: int | None = None) -> bytes
 def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR", max_width: int | None = None) -> bytes:
     """Printable QR block for thermal ESC/POS printers."""
     payload = (document.qr_payload or document.public_url or "").strip()
-    png = _document_qr_png(document)
+    png = _ticket_qr_png(document)
     if not payload and not png:
         return b""
     mode = (settings.printer_qr_mode or "auto").strip().lower()
@@ -296,8 +304,8 @@ def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR", m
             block = escpos_qr_native(payload)
     if not block:
         return b""
-    head = b"\n" + caption + b"\n\n" if caption else b"\n"
-    return b"\x1ba\x01" + head + block + b"\n\n\x1ba\x00"
+    head = b"\n" + caption + b"\n\n" if caption else b""
+    return b"\x1ba\x01" + head + block + b"\n\x1ba\x00"
 
 
 TICKET_COLUMNS = 48                    # 80 mm paper, font A (32 on 58 mm)
@@ -325,10 +333,10 @@ class TicketLine:
 def ticket_layout(document: ReceiptDocument) -> list[TicketLine]:
     """The entry ticket, line by line: what ESC/POS prints and the preview shows.
 
-    Big plate, entry facts, the pay QR and the reference; the site's own
-    header and footer lines and help phone from Settings → Tickets.
-    ``document.language``: "en", "sw" or "both" (labels side by side, each
-    instruction in English then Swahili).
+    Short on purpose: big plate, entry facts, a small pay QR, the reference
+    and one line for each instruction; the site's own header and footer lines
+    and help phone from Settings → Tickets. ``document.language``: "en", "sw"
+    or "both" (labels side by side, each instruction in English then Swahili).
     """
     import textwrap
 
@@ -350,27 +358,18 @@ def ticket_layout(document: ReceiptDocument) -> list[TicketLine]:
     out += text(document.site_name or "Parking", align="center", size="wide", bold=True)
     for extra in document.header_lines:
         out += text(extra, align="center")
-    for title in ticket_phrases("title", lang):
-        out += text(title, align="center", bold=True)
-    out += text(" / ".join(ticket_phrases("keep", lang)), align="center")
-    out += [TicketLine("rule")]
     out += text(_spaced_plate(plate), align="center", size="big", bold=True)
-    out += [TicketLine("rule")]
     out.append(TicketLine("row", ticket_label("entry", lang), document.entry_time))
     if document.show_gate:
         out.append(TicketLine("row", ticket_label("gate", lang), document.entry_gate))
     if document.rate and document.show_rate:
         out.append(TicketLine("row", ticket_label("rate", lang), document.rate))
-    out.append(TicketLine("dashes"))
-    out += text(ticket_label("how", lang).upper(), align="center", bold=True)
-    out += para("pay", align="center")
     if document.qr_payload or document.public_url or document.qr_png:
         out.append(TicketLine("qr"))
     if document.public_reference and document.show_reference:
         ref = ticket_label("ref", lang).upper() + " " + document.public_reference
-        # Double width only when it fits on one line (a 58 mm roll fits 16 characters).
-        out += text(ref, align="center", size="wide" if len(ref) <= half else "", bold=True)
-    out.append(TicketLine("dashes"))
+        out += text(ref, align="center", bold=True)
+    out += para("pay", align="center")
     if document.show_exit_note:
         out += para("valid", align="center")
     if document.help_phone:
@@ -435,10 +434,10 @@ def _spaced_plate(plate: str) -> str:
     return f"{m[1]} {m[2]} {m[3]}" if m else plate
 
 def render_a4_png(document: ReceiptDocument) -> bytes:
-    """The same ticket as a page at 150 dpi, for an office printer."""
+    """The same ticket on an office printer: ticket size, at the top of a page at 200 dpi."""
     from PIL import Image, ImageDraw, ImageFont
 
-    width, height, left, right = 1240, 1754, 220, 1020
+    width, height, left, right = 1654, 2339, 527, 1127
     page = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(page)
     fonts: dict[tuple[int, bool], Any] = {}
@@ -455,19 +454,20 @@ def render_a4_png(document: ReceiptDocument) -> bytes:
                 fonts[points, bold] = ImageFont.load_default(points)
         return fonts[points, bold]
 
-    y = 90
+    y = 80
     for line in ticket_layout(document):
         if line.kind in ("rule", "dashes"):
             draw.line((left, y + 14, right, y + 14), fill="black", width=4 if line.kind == "rule" else 1)
             y += 30
             continue
         if line.kind == "qr":
-            png = _document_qr_png(document)
+            png = _ticket_qr_png(document)
             if png:
-                page.paste(Image.open(BytesIO(png)).convert("RGB").resize((380, 380)), ((width - 380) // 2, y))
-                y += 390
+                code = Image.open(BytesIO(png)).convert("RGB")
+                page.paste(code, ((width - code.width) // 2, y))
+                y += code.height
             continue
-        points = {"big": 72, "wide": 46}.get(line.size, 30)
+        points = {"big": 54, "wide": 34}.get(line.size, 24)
         used = font(points, line.bold)
         if line.align == "center":
             draw.text((width / 2, y), line.text, fill="black", font=used, anchor="ma")

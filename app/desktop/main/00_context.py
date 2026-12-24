@@ -92,8 +92,8 @@ def _receipt_print_html(body, qr_png=b""):
         uri = "data:image/png;base64," + base64.b64encode(qr_png).decode("ascii")
         qr = (
             '<p style="text-align:center;margin:16px 0">'
-            f'<img src="{uri}" width="200" height="200" alt="QR" '
-            'style="border:1px solid #ccc;padding:8px;background:#fff"></p>'
+            f'<img src="{uri}" width="100" height="100" alt="QR" '
+            'style="background:#fff"></p>'
             '<p style="text-align:center;font-size:12px">Scan this QR at the kiosk if the camera cannot read the plate.</p>'
         )
     return (
@@ -115,8 +115,8 @@ def show_printable_receipt(parent, body, path="", qr_url="", qr_payload=""):
         pix = QPixmap(); pix.loadFromData(qr_png)
         if not pix.isNull():
             qr_label = QLabel(); qr_label.setAlignment(Qt.AlignCenter)
-            qr_label.setMinimumHeight(220)
-            qr_label.setPixmap(pix.scaled(220, 220, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            qr_label.setMinimumHeight(140)
+            qr_label.setPixmap(pix.scaled(140, 140, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             layout.addWidget(qr_label)
             tip = QLabel("Scan this QR at the kiosk if the camera cannot read the plate.")
             tip.setWordWrap(True); tip.setAlignment(Qt.AlignCenter); layout.addWidget(tip)
