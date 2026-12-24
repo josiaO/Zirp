@@ -50,6 +50,9 @@ class FixtureApi:
             }
         if path == "/backup":
             return {"offline_due": False, "cloud_due": False, "config": {}}
+        if path.startswith("/dashboard/breakdown?"):
+            from tests.test_desktop_page_layouts import BREAKDOWN
+            return BREAKDOWN
         if path.startswith("/dashboard/summary"):
             hours = [f"{h:02d}" for h in range(24)]
             entries = [0, 0, 0, 0, 1, 3, 8, 14, 18, 12, 9, 10, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -695,7 +698,7 @@ def test_render_operator_workspaces(application, fixture_ui, tmp_path):
         assert window.width() == size[0]
         filename = f"{title.lower().replace(' ', '-')}-{appearance.lower().replace(' ', '-')}.png"
         assert window.grab().save(str(output / filename))
-    assert set(fixture_ui[0].requests) <= {"/dashboard", "/dashboard/summary?period=today", "/backup", "/sessions"}
+    assert set(fixture_ui[0].requests) <= {"/dashboard", "/dashboard/summary?period=today", "/dashboard/breakdown?period=today", "/backup", "/sessions"}
     window.close()
 
 
