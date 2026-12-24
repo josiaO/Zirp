@@ -134,7 +134,7 @@ visible, never silent. See `app/services/evidence.py`.
 | `app/application/` | Lane controllers (entry, exit) that turn a plate read into a decision. |
 | `app/services/` | Everything with I/O: media gateway, recognition runtime, payments, alerts, captures, calibration, backups. |
 | `app/infrastructure/` | Database, hardware adapters (HVX, ONVIF, RTSP), payment providers. |
-| `app/api/` | FastAPI routes. `runtime_parts/` are pieces of one large module, loaded in order. |
+| `app/api/` | FastAPI routes. `runtime_parts/` are pieces of one large module, loaded in order ([plan for real modules](architecture/runtime-parts-plan.md)). |
 | `app/recognition_worker/` | The separate recognition process. |
 | `app/desktop/` | The PySide6 operator app and setup wizard. |
 | `app/migrations/` | Alembic migrations. |
