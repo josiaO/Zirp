@@ -141,4 +141,4 @@ visible, never silent. See `app/services/evidence.py`.
 | `portal/` | Next.js back office and driver pay page. |
 | `tools/` | Camera lab, field tests, soak monitor, HVX SDK host. |
 | `packaging/installer/` | The Windows installer and `zirpctl`. |
-| `research/` | Desktop design previews and the notes of a video performance review. |
+| `research/` | Desktop design previews. |

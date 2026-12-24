@@ -69,6 +69,7 @@ Current_ParkSystem_configs/
 # Study of other vendors' software: kept privately, never in this public repository.
 research/parkwatch/
 research/ocxconfig/
+research/optimization-2026-10-15/
 
 # Static-analysis dumps. These are local evidence, not source.
 research/**/*.asm
