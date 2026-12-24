@@ -162,6 +162,24 @@ certificate isn't valid, e-mail now stops with a message that says so.
 
 Who receives the messages is under Settings > Integrations > Alert recipients.
 
+### Setting up the owner digest
+
+A daily or weekly e-mail with the site's money, cash, cars and open items. Set
+up e-mail first. Then, under Settings > Integrations > Owner digest:
+
+1. Add a recipient and press **Save digest**.
+2. Press **Send a sample now** and look at the e-mail.
+3. Switch on **Every day** or **Every week**, choose the time and save again.
+
+It is about finished days: at 07:00 it tells about yesterday. Whoever is on the
+list sees what the site earned, so Zirp asks for your password and tells the
+alert recipients about every change. The page also says when the next one goes
+out and whether the last one arrived at the mail server.
+
+The link opens only on the site's own network or over its VPN. If phones can't
+find the server by its name, type its network address in "Address of the back
+office", for example `http://192.0.2.10:3000`.
+
 ### Setting up the AI second opinion
 
 Settings > Integrations > AI second opinion. Create a key at

@@ -185,3 +185,23 @@ def test_no_dialog_appears_for_any_of_this(settings_page, monkeypatch):
         fake.answers[path] = RuntimeError("no server")
     window.overview.load(); window.access.load(); window.access.check()
     assert window.overview.status.text() and window.access.status.text()
+
+
+def test_the_owner_digest_is_saved_whole_and_a_sample_goes_to_one_row(settings_page):
+    window, fake = settings_page
+    page = window.digest
+    row = {"channel": "email", "to": "owner@example.com", "name": "Owner", "enabled": True}
+    page.show_data({"daily": True, "weekly": False, "time": "06:45", "weekday": 2, "link": "", "default_link": "http://server:3000", "recipients": [row],
+                    "next": {"daily": "Friday 06:45", "weekly": None}, "last": "None has been sent yet.", "problem": "E-mail is not set up yet"})
+    assert not page.problem.isHidden() and "Friday 06:45" in page.facts.text() and page.recipients.table.isColumnHidden(1)
+    assert not window.al_recipients.table.isColumnHidden(1)
+    page.save()
+    assert fake.calls[-1] == ("patch", "/settings/digest", {"daily": True, "weekly": False, "time": "06:45", "weekday": 2, "link": "",
+                                                            "recipients": [{"to": "owner@example.com", "name": "Owner", "enabled": True}]})
+    page.show_data({"recipients": [row]})
+    fake.answers["/settings/digest/sample"] = {"ok": False, "error": "The mail server refused the address."}
+    page.recipients.table.cellWidget(0, 4).click()
+    assert fake.calls[-1] == ("post", "/settings/digest/sample", {"to": "owner@example.com"}) and "refused the address" in page.status.text()
+    page.recipients.add.click()
+    fake.calls.clear(); page.save()
+    assert fake.calls == [] and "Correct" in page.status.text()
