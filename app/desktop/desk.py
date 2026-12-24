@@ -147,6 +147,8 @@ def format_sheet(sheet: dict | None) -> str:
     if not sheet:
         return "That report is not in this pack."
     lines = [str(sheet.get("title") or "Report"), ""]
+    if sheet.get("note"):
+        lines += [str(sheet["note"]), ""]
     for section in sheet.get("sections") or []:
         lines.append(str(section.get("title") or ""))
         for row in section.get("rows") or []:

@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
-from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import (
@@ -16,12 +15,17 @@ from app.models import (
     ParkingSession,
     PaymentTransaction,
     RegisteredVehicle,
-    User,
     VehicleCapture,
 )
+from app.services import figures
 from app.services.kiosk_lookup import format_stay
 from app.services.simulation import OPEN_STATUSES
-from app.services.site_policy import as_site_local, as_site_utc, site_policy
+from app.services.site_policy import as_site_local, as_site_utc, format_money, site_policy
+
+
+# Payments listed on a screen, and in a file.
+SCREEN_PAYMENTS = 500
+FILE_PAYMENTS = 200_000
 
 
 def _aware(dt: datetime, policy: dict | None = None) -> datetime:
@@ -48,61 +52,26 @@ def parse_range(start: datetime | None, end: datetime | None, policy: dict | Non
     return start_at, end_at
 
 
-def _money(amount: float, currency: str) -> str:
-    return f"{currency} {amount:,.0f}"
+def report_summary(db: Session, start: datetime | None = None, end: datetime | None = None, *,
+                   payments_limit: int = SCREEN_PAYMENTS) -> dict:
+    """Every total is counted by app/services/figures, as on the Dashboard.
 
-
-def report_summary(db: Session, start: datetime | None = None, end: datetime | None = None) -> dict:
+    The list of payments is the newest ``payments_limit`` of them; the totals
+    are of all.
+    """
     policy = site_policy(db)
     start_at, end_at = parse_range(start, end, policy)
-    currency = "TZS"
-    sample = db.scalar(select(ParkingSession.currency).where(ParkingSession.currency != "").limit(1))
-    if sample:
-        currency = sample
+    currency = str(policy.get("currency") or "TZS")
 
-    entries = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.entry_time >= start_at,
-            ParkingSession.entry_time < end_at,
-        )
-    ) or 0
-    exits = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.exit_time >= start_at,
-            ParkingSession.exit_time < end_at,
-        )
-    ) or 0
-    still_inside = db.scalar(
-        select(func.count(ParkingSession.id)).where(ParkingSession.status.in_(tuple(OPEN_STATUSES)))
-    ) or 0
-    unpaid = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.status.in_(tuple(OPEN_STATUSES)),
-            ParkingSession.parker_kind == "CASUAL",
-            ParkingSession.amount_due > ParkingSession.amount_paid,
-        )
-    ) or 0
-
-    paid_rows = db.execute(
-        select(PaymentTransaction.method, func.count(PaymentTransaction.id), func.coalesce(func.sum(PaymentTransaction.amount), 0))
-        .where(
-            PaymentTransaction.status == "SUCCEEDED",
-            PaymentTransaction.confirmed_at >= start_at,
-            PaymentTransaction.confirmed_at < end_at,
-        )
-        .group_by(PaymentTransaction.method)
-    ).all()
-    by_method = []
-    collected = 0.0
-    for method, count, amount in paid_rows:
-        value = float(amount or 0)
-        collected += value
-        by_method.append({
-            "method": method or "UNKNOWN",
-            "count": int(count or 0),
-            "amount": value,
-            "label": _money(value, currency),
-        })
+    entries = figures.entries(db, start_at, end_at)
+    left = figures.exits(db, start_at, end_at)
+    inside = figures.inside_now(db)
+    takings = figures.takings(db, start_at, end_at)
+    collected = float(takings.total.amount)
+    by_method = [{"method": name, "count": part.count, "amount": float(part.amount), "label": format_money(part.amount, policy)}
+                 for name, part in takings.by_method().items()]
+    subscriptions = takings.by_kind()[figures.SUBSCRIPTIONS]
+    reversed_ = figures.reversed_payments(db, start_at, end_at)
 
     payments = [
         {
@@ -115,64 +84,22 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
         }
         for row in db.scalars(
             select(PaymentTransaction)
-            .where(
-                PaymentTransaction.confirmed_at >= start_at,
-                PaymentTransaction.confirmed_at < end_at,
-            )
+            .where(*figures.counted_payments(start_at, end_at))
             .order_by(PaymentTransaction.id.desc())
-            .limit(500)
+            .limit(payments_limit)
         ).all()
     ]
+    average_stay = left.average_stay
 
-    stays = []
-    for row in db.scalars(
-        select(ParkingSession).where(
-            ParkingSession.exit_time >= start_at,
-            ParkingSession.exit_time < end_at,
-            ParkingSession.entry_time.is_not(None),
-        )
-    ).all():
-        start = row.entry_time
-        finish = row.exit_time
-        if start is None or finish is None:
-            continue
-        if start.tzinfo is None:
-            start = start.replace(tzinfo=timezone.utc)
-        if finish.tzinfo is None:
-            finish = finish.replace(tzinfo=timezone.utc)
-        stays.append(max(0, int((finish - start).total_seconds())))
-    average_stay = int(sum(stays) / len(stays)) if stays else 0
-    free_exits = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.exit_time >= start_at,
-            ParkingSession.exit_time < end_at,
-            ParkingSession.amount_due <= 0,
-            ParkingSession.parker_kind == "CASUAL",
-        )
-    ) or 0
-
-    users = {row.id: row.username for row in db.scalars(select(User)).all()}
-    operator_totals: dict[str, dict] = defaultdict(lambda: {"count": 0, "amount": 0.0})
-    day_totals: dict[str, dict] = defaultdict(lambda: {"count": 0, "amount": 0.0})
-    for row in db.scalars(
-        select(PaymentTransaction).where(
-            PaymentTransaction.status == "SUCCEEDED",
-            PaymentTransaction.confirmed_at >= start_at,
-            PaymentTransaction.confirmed_at < end_at,
-        )
-    ).all():
-        name = users.get(row.operator_id) or "No operator (phone or system)"
-        operator_totals[name]["count"] += 1
-        operator_totals[name]["amount"] += float(row.amount or 0)
-        if row.confirmed_at:
-            stamp = as_site_local(row.confirmed_at, policy).date().isoformat()
-            day_totals[stamp]["count"] += 1
-            day_totals[stamp]["amount"] += float(row.amount or 0)
+    day_totals: dict[str, figures.Sum] = {}
+    for slot, part in takings.by(lambda row: row.slot).items():
+        day = as_site_local(figures.slot_time(slot), policy).date().isoformat()
+        day_totals.setdefault(day, figures.Sum()).add(part.count, part.amount)
 
     outstanding_rows = []
     for row in db.scalars(
         select(ParkingSession)
-        .where(ParkingSession.status.in_(tuple(OPEN_STATUSES)))
+        .where(ParkingSession.status.in_(tuple(OPEN_STATUSES)), ParkingSession.simulated.is_not(True))
         .order_by(ParkingSession.entry_time)
     ).all():
         due = float(row.amount_due or 0)
@@ -203,19 +130,25 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
         {
             "title": "Visits",
             "rows": [
-                {"label": "Cars entered", "value": str(int(entries))},
-                {"label": "Cars exited", "value": str(int(exits))},
-                {"label": "Still inside now", "value": str(int(still_inside))},
-                {"label": "Casual visits still unpaid", "value": str(int(unpaid))},
-                {"label": "Average stay of cars that left", "value": format_stay(average_stay) if stays else "—"},
-                {"label": "Casual exits with no fee", "value": str(int(free_exits))},
+                {"label": "Cars entered", "value": str(entries)},
+                {"label": "Cars exited", "value": str(left.count)},
+                {"label": "Still inside now", "value": str(inside.count)},
+                {"label": "Casual visits still unpaid", "value": str(inside.unpaid)},
+                {"label": "Average stay of cars that left", "value": format_stay(average_stay) if average_stay is not None else "—"},
+                {"label": "Casual exits with no fee", "value": str(left.free)},
+                {"label": "Casual exits not fully paid", "value": f"{left.unpaid} · {format_money(left.unpaid_amount, policy)}"},
+                {"label": "Closed by a supervisor", "value": str(left.by_supervisor)},
             ],
         },
         {
             "title": "Money collected",
-            "rows": [{"label": "Total", "value": _money(collected, currency)}] + [
-                {"label": item["method"].replace("_", " ").title(), "value": f"{item['count']} payments · {item['label']}"}
+            "rows": [{"label": "Total", "value": format_money(collected, policy)}] + [
+                {"label": item["method"], "value": f"{item['count']} payments · {item['label']}"}
                 for item in by_method
+            ] + [
+                {"label": label, "value": f"{part.count} payments · {format_money(part.amount, policy)}"}
+                for label, part in (("Subscriptions, part of the total", subscriptions),
+                                    ("Taken back by the provider, not subtracted", reversed_)) if part.count
             ],
         },
         {
@@ -232,7 +165,8 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
             {"key": "amount", "label": "Amount"},
             {"key": "currency", "label": "Currency"},
             {"key": "status", "label": "Status"},
-        ], payments),
+        ], payments, note=None if len(payments) == takings.total.count else
+            f"Only the newest {len(payments):,} of {takings.total.count:,} payments are listed. The totals are of all of them."),
         _sheet("outstanding", "Cars still inside or owing", [
             {"key": "plate", "label": "Plate"},
             {"key": "kind", "label": "Kind"},
@@ -248,16 +182,16 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
             {"key": "count", "label": "Payments"},
             {"key": "amount", "label": "Amount"},
         ], [
-            {"day": day, "count": bucket["count"], "amount": round(bucket["amount"], 2)}
-            for day, bucket in sorted(day_totals.items())
+            {"day": day, "count": part.count, "amount": float(part.amount)}
+            for day, part in sorted(day_totals.items())
         ]),
         _sheet("operators", "Cash by operator", [
             {"key": "operator", "label": "Operator"},
             {"key": "count", "label": "Payments"},
             {"key": "amount", "label": "Amount"},
         ], [
-            {"operator": name, "count": bucket["count"], "amount": round(bucket["amount"], 2)}
-            for name, bucket in sorted(operator_totals.items())
+            {"operator": name, "count": part.count, "amount": float(part.amount)}
+            for name, part in takings.by_taker().items()
         ]),
         _sheet("accuracy", "Plate reading accuracy", [
             {"key": "label", "label": "Measure"},
@@ -282,28 +216,31 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
         "currency": currency,
         "start": start_at.isoformat(),
         "end": end_at.isoformat(),
-        "entries": int(entries),
-        "exits": int(exits),
-        "still_inside": int(still_inside),
-        "unpaid_casual": int(unpaid),
-        "average_stay_seconds": average_stay,
+        "entries": entries,
+        "exits": left.count,
+        "still_inside": inside.count,
+        "unpaid_casual": inside.unpaid,
+        "average_stay_seconds": average_stay or 0,
         "collected": collected,
-        "collected_label": _money(collected, currency),
+        "collected_label": format_money(collected, policy),
         "by_method": by_method,
         "payments": payments,
+        "payments_total": takings.total.count,
         "sections": sections,
         "reports": reports,
         "accuracy": accuracy["rates"],
     }
 
 
-def _sheet(report_id: str, title: str, columns: list[dict], rows: list[dict], sections: list | None = None) -> dict:
+def _sheet(report_id: str, title: str, columns: list[dict], rows: list[dict], sections: list | None = None,
+           note: str | None = None) -> dict:
     return {
         "id": report_id,
         "title": title,
         "columns": columns,
         "rows": rows,
         "sections": sections or [],
+        "note": note or "",
     }
 
 
@@ -447,6 +384,8 @@ def table_csv(report: dict) -> str:
     writer.writerow([column["label"] for column in columns])
     for row in report.get("rows") or []:
         writer.writerow([row.get(column["key"], "") for column in columns])
+    if report.get("note"):
+        writer.writerow([report["note"]])
     return buffer.getvalue()
 
 

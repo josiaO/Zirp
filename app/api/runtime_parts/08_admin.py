@@ -17,8 +17,8 @@ def reports_export(
     db: Session = Depends(get_db),
     _: User = Depends(require_any("dashboard.view", "fees.view", "payments.view")),
 ):
-    from app.services.reports_desk import report_by_id, report_summary, table_csv
-    summary = report_summary(db, start, end)
+    from app.services.reports_desk import FILE_PAYMENTS, report_by_id, report_summary, table_csv
+    summary = report_summary(db, start, end, payments_limit=FILE_PAYMENTS)
     try:
         sheet = report_by_id(summary, kind)
     except KeyError:
@@ -38,8 +38,8 @@ def reports_csv(
     db: Session = Depends(get_db),
     _: User = Depends(require_any("dashboard.view", "fees.view", "payments.view")),
 ):
-    from app.services.reports_desk import report_csv, report_summary
-    summary = report_summary(db, start, end)
+    from app.services.reports_desk import FILE_PAYMENTS, report_csv, report_summary
+    summary = report_summary(db, start, end, payments_limit=FILE_PAYMENTS)
     return Response(
         content=report_csv(summary),
         media_type="text/csv; charset=utf-8",
@@ -145,8 +145,9 @@ def backup_copy_now(db: Session = Depends(get_db), user: User = Depends(require(
 def dashboard_stats(db: Session = Depends(get_db), _: User = Depends(require_any("dashboard.view", "cameras.view"))):
     from app.services.cache import dashboard_cache
     from app.services.runtime import startup_state
-    from app.services.simulation import OPEN_STATUSES
-    from app.services.site_policy import as_site_local, site_policy, format_money
+    from app.services import figures
+    from app.services.dashboard_summary import period_bounds
+    from app.services.site_policy import site_policy, format_money
     from app.services.lane_status import lane_operator_status
 
     cached = dashboard_cache.get("overview")
@@ -157,37 +158,11 @@ def dashboard_stats(db: Session = Depends(get_db), _: User = Depends(require_any
     cams = list(db.scalars(select(Camera)).all())
     connected = sum(1 for c in cams if c.status in ("SDK_CONNECTED", "VIDEO_CONNECTED"))
     offline = sum(1 for c in cams if c.enabled and c.status in ("OFFLINE", "SDK_FAILED", "UNKNOWN"))
-    inside = db.scalar(
-        select(func.count(ParkingSession.id)).where(ParkingSession.status.in_(tuple(OPEN_STATUSES)))
-    ) or 0
     registered = db.scalar(select(func.count(RegisteredVehicle.id)).where(RegisteredVehicle.enabled.is_(True))) or 0
-    # Compute local midnight, then convert it to UTC for indexed DB queries.
-    local_now = as_site_local(datetime.now(timezone.utc), policy)
-    start = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-    entries_today = db.scalar(
-        select(func.count(ParkingSession.id)).where(ParkingSession.entry_time >= start)
-    ) or 0
-    exits_today = db.scalar(
-        select(func.count(ParkingSession.id)).where(ParkingSession.exit_time >= start)
-    ) or 0
-    revenue_today = db.scalar(
-        select(func.coalesce(func.sum(PaymentTransaction.amount), 0)).where(
-            PaymentTransaction.status == "SUCCEEDED",
-            PaymentTransaction.confirmed_at >= start,
-        )
-    ) or 0
-    unpaid_active = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.status.in_(("ACTIVE", "OPEN", "WAITING_RECEIPT")),
-            ParkingSession.parker_kind == "CASUAL",
-        )
-    ) or 0
-    subscribers_inside = db.scalar(
-        select(func.count(ParkingSession.id)).where(
-            ParkingSession.status.in_(tuple(OPEN_STATUSES)),
-            ParkingSession.parker_kind != "CASUAL",
-        )
-    ) or 0
+    today = period_bounds("today", datetime.now(timezone.utc), policy)
+    start, end = today["start"], today["end"]
+    inside = figures.inside_now(db)
+    revenue_today = figures.collected(db, start, end).amount
     review = db.scalar(
         select(func.count(AccessDecision.id)).where(AccessDecision.outcome.in_(("WAITING_RECEIPT", "DENIED_PAYMENT")))
     ) or 0
@@ -201,14 +176,14 @@ def dashboard_stats(db: Session = Depends(get_db), _: User = Depends(require_any
     body = {
         "cameras": len(cams),
         "sdk_connected": connected,
-        "vehicles_inside": int(inside),
+        "vehicles_inside": inside.count,
         "registered_plates": int(registered),
-        "entries_today": int(entries_today),
-        "exits_today": int(exits_today),
+        "entries_today": figures.entries(db, start, end),
+        "exits_today": figures.exits(db, start, end).count,
         "revenue_today": float(revenue_today),
         "revenue_today_label": format_money(revenue_today, policy),
-        "unpaid_active": int(unpaid_active),
-        "subscribers_inside": int(subscribers_inside),
+        "unpaid_active": inside.unpaid,
+        "subscribers_inside": inside.count - inside.casual,
         "alerts": alerts,
         "disk": disk,
         "receipt_policies": list(RECEIPT_POLICIES),
