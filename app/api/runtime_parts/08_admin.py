@@ -254,6 +254,7 @@ async def printer_test(
     # Same roll width and cut as real tickets, so a test print shows whether lines fit and the ticket comes out whole.
     document.paper_width_mm = paper["paper_width_mm"]
     document.cut_feed_mm = paper["cut_feed_mm"]
+    document.ticket_size = paper["ticket_size"]
     adapter = printer_adapter(cfg.get("printer_adapter"), printer_name=cfg.get("printer_name") or "")
     printed = await adapter.print_receipt(document)
 

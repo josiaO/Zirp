@@ -849,6 +849,9 @@ class SettingsPage(QWidget):
         self.ticket_paper=QComboBox()
         for mm, name in ((80, "80 mm roll (48 characters a line)"), (58, "58 mm roll (32 characters a line)")):
             self.ticket_paper.addItem(name, mm)
+        self.ticket_size=QComboBox()
+        for size, name in (("small", "Small"), ("large", "Large")):
+            self.ticket_size.addItem(name, size)
         self.ticket_header=QPlainTextEdit(); self.ticket_header.setFixedHeight(72)
         self.ticket_header.setPlaceholderText("Up to 3 lines under the site name, e.g.\nPlot 12, Ohio Street\nTIN 123-456-789")
         self.ticket_footer=QPlainTextEdit(); self.ticket_footer.setFixedHeight(72)
@@ -862,6 +865,7 @@ class SettingsPage(QWidget):
         form=QFormLayout()
         form.addRow("Language", self.ticket_language)
         form.addRow("Paper", self.ticket_paper)
+        form.addRow("Ticket size", self.ticket_size)
         form.addRow("Blank paper before the cut", self.ticket_cut)
         form.addRow("Lines under the name", self.ticket_header)
         form.addRow("Lines at the bottom", self.ticket_footer)
@@ -892,6 +896,8 @@ class SettingsPage(QWidget):
         self.ticket_footer.setPlainText("\n".join(data.get("footer_lines") or []))
         self.ticket_help.setText(str(data.get("help_phone") or ""))
         self.ticket_cut.setEnabled("cut_feed_mm" in data)       # an older Site Server has no such setting and refuses it
+        self.ticket_size.setEnabled("ticket_size" in data)
+        SettingsPage._set_combo(self.ticket_size, data.get("ticket_size") or "small")
         self.ticket_cut.setValue(int(data.get("cut_feed_mm") or 30))
         self.ticket_show_rate.setChecked(bool(data.get("show_rate", True)))
         self.ticket_show_gate.setChecked(bool(data.get("show_gate", True)))
@@ -907,6 +913,7 @@ class SettingsPage(QWidget):
             "header_lines": lines(self.ticket_header),
             "footer_lines": lines(self.ticket_footer),
             "help_phone": self.ticket_help.text().strip(),
+            **({"ticket_size": self.ticket_size.currentData()} if self.ticket_size.isEnabled() else {}),
             **({"cut_feed_mm": self.ticket_cut.value()} if self.ticket_cut.isEnabled() else {}),
             "show_rate": self.ticket_show_rate.isChecked(),
             "show_gate": self.ticket_show_gate.isChecked(),

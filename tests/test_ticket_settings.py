@@ -89,6 +89,9 @@ def test_validation_rejects_what_would_not_print():
     for feed in (0, 4, 81, "far"):
         with pytest.raises(ValueError):
             validate({"cut_feed_mm": feed})
+    with pytest.raises(ValueError):
+        validate({"ticket_size": "huge"})
+    assert validate({"ticket_size": "large"})["ticket_size"] == "large" and validate({})["ticket_size"] == "small"
     assert validate({"cut_feed_mm": 45})["cut_feed_mm"] == 45 and validate({})["cut_feed_mm"] == 30
     with pytest.raises(ValueError):
         validate({"language": "fr"})

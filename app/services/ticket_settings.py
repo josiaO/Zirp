@@ -22,6 +22,7 @@ PAPER_WIDTHS = (58, 80)
 # Characters per line in font A: what fits on each roll.
 COLUMNS = {58: 32, 80: 48}
 LANGUAGES = ("en", "sw", "both")
+SIZES = ("small", "large")
 MAX_CUSTOM_LINES = 3
 MAX_LINE_CHARS = 48
 # From the print head to the blade: 12 to 20 mm on most ticket printers, more on those built into a gate post.
@@ -33,6 +34,7 @@ def _defaults() -> dict[str, Any]:
     language = str(getattr(settings, "ticket_language", "") or "both").lower()
     return {
         "paper_width_mm": 80,
+        "ticket_size": "small",
         "language": language if language in LANGUAGES else "both",
         # Under the site name: address, phone, TIN… one entry per printed line.
         "header_lines": [],
@@ -79,6 +81,10 @@ def validate(payload: dict[str, Any], current: dict[str, Any] | None = None) -> 
         if width not in PAPER_WIDTHS:
             raise ValueError("paper_width_mm must be 58 or 80.")
         merged["paper_width_mm"] = width
+    if "ticket_size" in payload:
+        if payload["ticket_size"] not in SIZES:
+            raise ValueError("ticket_size must be small or large.")
+        merged["ticket_size"] = payload["ticket_size"]
     if "language" in payload:
         language = str(payload["language"] or "").strip().lower()
         if language not in LANGUAGES:
@@ -141,6 +147,7 @@ def apply_to_document(document, db: Session | None, cfg: dict[str, Any] | None =
     document.footer_lines = list(cfg["footer_lines"])
     document.help_phone = cfg["help_phone"]
     document.cut_feed_mm = cfg["cut_feed_mm"]
+    document.ticket_size = cfg["ticket_size"]
     for field in TOGGLES:
         setattr(document, field, cfg[field])
     return document

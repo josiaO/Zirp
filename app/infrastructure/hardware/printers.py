@@ -38,6 +38,7 @@ class ReceiptDocument:
     show_reference: bool = True
     show_exit_note: bool = True
     cut_feed_mm: int = 30              # paper pushed out after the last line, before the cut
+    ticket_size: str = "small"         # "small" or "large" (taller text and a bigger QR)
 
     @property
     def columns(self) -> int:
@@ -106,7 +107,7 @@ def receipt_html(document: ReceiptDocument) -> str:
         elif line.kind == "qr":
             rows.append(f'<div class="qr"><img src="{_html.escape(uri, quote=True)}" alt="QR"></div>' if uri else "")
         elif line.kind == "row":
-            rows.append(f'<div class="row"><span>{_html.escape(line.text.upper())}</span>'
+            rows.append(f'<div class="row {line.size}"><span>{_html.escape(line.text.upper())}</span>'
                         f'<span>{_html.escape(line.value)}</span></div>')
         else:
             classes = " ".join(c for c in (line.align, line.size, "bold" if line.bold else "") if c)
@@ -124,13 +125,15 @@ def receipt_html(document: ReceiptDocument) -> str:
         "conic-gradient(from 135deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/12px 8px repeat-x}"
         ".paper div{white-space:pre-wrap;word-break:break-word;min-height:1.35em}"
         ".center{text-align:center}.bold{font-weight:700}"
+        ".tall{line-height:1.7;font-weight:600}"
         ".wide{font-size:1.5em;letter-spacing:.06em}"
         ".big{font-size:2.1em;letter-spacing:.08em;line-height:1.2}"
         ".rule{border-top:2px solid #111;margin:6px 0;min-height:0!important}"
         ".dashes{border-top:2px dashed #888;margin:8px 0;min-height:0!important}"
         ".feed{min-height:.6em!important}"
         ".row{display:flex;justify-content:space-between;gap:1ch}.row span:last-child{text-align:right}"
-        ".qr{text-align:center;margin:6px 0}.qr img{width:26mm;image-rendering:pixelated}"
+        f".qr{{text-align:center;margin:6px 0}}.qr img{{width:{40 if document.ticket_size == 'large' else 26}mm;"
+        "image-rendering:pixelated}"
         "@media print{body{background:#fff;padding:0}.paper{box-shadow:none;-webkit-mask:none}}"
         "</style></head><body>"
         f"<div class='paper' aria-label='Parking ticket'>{''.join(rows)}</div>"
@@ -208,12 +211,21 @@ def _prepare_qr_bitmap(png_bytes: bytes, *, max_width: int | None = None):
 # Dots for one square of the ticket's QR: 0.6 mm at 203 dpi, so about 23 mm in all.
 # Smaller squares run together on worn thermal heads and stop scanning.
 QR_DOTS = 5
+QR_DOTS_LARGE = 8
 
 
-def _ticket_qr_png(document: ReceiptDocument) -> bytes:
-    """The QR as it is printed, one pixel per dot, with the four white squares around it that scanners need."""
+def _ticket_qr(document: ReceiptDocument) -> tuple[bytes, int]:
+    """The QR as it is printed, one pixel per dot, with the four white squares around it that scanners need;
+    and the dots for one square. The large one is as large as a 58 mm head can print without shrinking it."""
+    from PIL import Image
+
     payload = (document.qr_payload or document.public_url or "").strip()
-    return qr_png_bytes(payload, box_size=QR_DOTS, border=4) or document.qr_png
+    if document.ticket_size == "large":
+        for dots in range(QR_DOTS_LARGE, QR_DOTS, -1):
+            png = qr_png_bytes(payload, box_size=dots, border=4)
+            if png and Image.open(BytesIO(png)).width <= (_qr_width(document) or int(settings.printer_width_dots or 384)):
+                return png, dots
+    return qr_png_bytes(payload, box_size=QR_DOTS, border=4) or document.qr_png, QR_DOTS
 
 
 def escpos_qr_native(data: str, *, module_size: int = QR_DOTS, error_level: int = 49) -> bytes:
@@ -279,13 +291,13 @@ def escpos_qr_column(png_bytes: bytes, *, max_width: int | None = None) -> bytes
 def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR", max_width: int | None = None) -> bytes:
     """Printable QR block for thermal ESC/POS printers."""
     payload = (document.qr_payload or document.public_url or "").strip()
-    png = _ticket_qr_png(document)
+    png, dots = _ticket_qr(document)
     if not payload and not png:
         return b""
     mode = (settings.printer_qr_mode or "auto").strip().lower()
     block = b""
     if mode == "native":
-        block = escpos_qr_native(payload) if payload else b""
+        block = escpos_qr_native(payload, module_size=dots) if payload else b""
     elif mode == "raster":
         block = escpos_qr_raster(png, max_width=max_width) if png else b""
     elif mode == "column":
@@ -293,7 +305,7 @@ def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR", m
     elif mode == "both":
         parts = []
         if payload:
-            parts.append(escpos_qr_native(payload))
+            parts.append(escpos_qr_native(payload, module_size=dots))
         if png:
             parts.append(escpos_qr_column(png, max_width=max_width) or escpos_qr_raster(png, max_width=max_width))
         block = b"".join(parts)
@@ -302,7 +314,7 @@ def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR", m
         if png:
             block = escpos_qr_column(png, max_width=max_width) or escpos_qr_raster(png, max_width=max_width)
         elif payload:
-            block = escpos_qr_native(payload)
+            block = escpos_qr_native(payload, module_size=dots)
     if not block:
         return b""
     head = b"\n" + caption + b"\n\n" if caption else b""
@@ -327,7 +339,7 @@ class TicketLine:
     text: str = ""
     value: str = ""
     align: str = "left"          # left | center
-    size: str = ""               # "" | wide (double width) | big (double width and height)
+    size: str = ""               # "" | tall (double height) | wide (double width) | big (both)
     bold: bool = False
 
 
@@ -377,13 +389,16 @@ def ticket_layout(document: ReceiptDocument) -> list[TicketLine]:
         out += text(f"{ticket_label('help', lang)}: {document.help_phone}", align="center", bold=True)
     for extra in document.footer_lines:
         out += text(extra, align="center")
+    if document.ticket_size == "large":
+        for line in out:
+            line.size = {"": "tall", "wide": "big"}.get(line.size, line.size)       # same width, so the same line breaks
     return out
 
 
 def escpos_bytes(document: ReceiptDocument) -> bytes:
     """ESC/POS for a 58 or 80 mm thermal printer, from :func:`ticket_layout`."""
     cols = document.columns
-    sizes = {"": b"\x1d!\x00", "wide": b"\x1d!\x10", "big": b"\x1d!\x11"}
+    sizes = {"": b"\x1d!\x00", "tall": b"\x1d!\x01", "wide": b"\x1d!\x10", "big": b"\x1d!\x11"}
     # Thermal code pages have no "·" or "—": print plain ASCII separators.
     enc = lambda value: str(value or "").replace("·", "-").replace("—", "-").encode("utf-8", "replace")  # noqa: E731
     parts = [b"\x1b@"]
@@ -409,8 +424,9 @@ def escpos_bytes(document: ReceiptDocument) -> bytes:
         elif line.kind == "feed":
             parts.append(b"\n")
         elif line.kind == "row":
-            parts.append(_row(line.text, line.value, cols))
-        elif line.size in ("wide", "big"):
+            row = _row(line.text, line.value, cols)
+            parts.append(sizes["tall"] + row + sizes[""] if line.size == "tall" else row)
+        elif line.size:
             parts += [sizes[line.size], enc(line.text) + b"\n", sizes[""]]
         else:
             parts.append(enc(line.text) + b"\n")
@@ -441,6 +457,8 @@ def render_a4_png(document: ReceiptDocument) -> bytes:
     from PIL import Image, ImageDraw, ImageFont
 
     width, height, left, right = 1654, 2339, 527, 1127
+    if document.ticket_size == "large":
+        left, right = 377, 1277
     page = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(page)
     fonts: dict[tuple[int, bool], Any] = {}
@@ -464,13 +482,13 @@ def render_a4_png(document: ReceiptDocument) -> bytes:
             y += 30
             continue
         if line.kind == "qr":
-            png = _ticket_qr_png(document)
+            png, _dots = _ticket_qr(document)
             if png:
                 code = Image.open(BytesIO(png)).convert("RGB")
                 page.paste(code, ((width - code.width) // 2, y))
                 y += code.height
             continue
-        points = {"big": 54, "wide": 34}.get(line.size, 24)
+        points = {"big": 54, "wide": 34, "tall": 36}.get(line.size, 24)
         used = font(points, line.bold)
         if line.align == "center":
             draw.text((width / 2, y), line.text, fill="black", font=used, anchor="ma")

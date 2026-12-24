@@ -1302,4 +1302,9 @@ KISWAHILI: dict[str, str] = {
 
     # ---- Tickets ----------------------------------------------------------
     "Blank paper before the cut": "Karatasi tupu kabla ya kukata",
+
+    # ---- Tickets ----------------------------------------------------------
+    "Ticket size": "Ukubwa wa tiketi",
+    "Small": "Ndogo",
+    "Large": "Kubwa",
 }

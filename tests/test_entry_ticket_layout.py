@@ -113,6 +113,22 @@ def test_the_printed_qr_is_small_square_and_scans(paper):
     assert cv2.QRCodeDetector().detectAndDecode(numpy.array(picture.convert("RGB")))[0] == LINK
 
 
+@pytest.mark.parametrize("paper", [58, 80])
+def test_the_large_ticket_has_a_bigger_qr_that_fits_and_scans(paper):
+    document = _doc("both")
+    document.paper_width_mm, document.qr_payload, document.ticket_size = paper, LINK, "large"
+    data = escpos_bytes(document)
+    picture = _printed_picture(data)
+    black = picture.point(lambda level: 255 - level).getbbox()
+    assert picture.width <= 384 and black[2] - black[0] == black[3] - black[1] >= 30 * 8
+    assert b"\x1d!\x01" in data and data.rstrip(b"\n").endswith(b"\x1dV\x00")
+    assert data.rindex(b"\x1d!\x00") > data.rindex(b"\x1d!\x01")            # back to normal text at the end
+    cv2 = pytest.importorskip("cv2")
+    import numpy
+
+    assert cv2.QRCodeDetector().detectAndDecode(numpy.array(picture.convert("RGB")))[0] == LINK
+
+
 @pytest.mark.parametrize("language, most", [("en", 8), ("sw", 8), ("both", 10)])
 def test_the_ticket_stays_short(language, most):
     document = _doc(language)

@@ -130,6 +130,9 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
                      "Lugha inayochapishwa kwenye tiketi. Chaguo la zote mbili huchapisha Kiingereza na Kiswahili pamoja."),
         "Paper": ("The width of the paper roll in the printer. If lines break or run off the edge, choose the other one.",
                   "Upana wa karatasi kwenye printa. Mistari ikikatika au kutoka nje, chagua nyingine."),
+        "Ticket size": (
+            "Small saves paper. Large prints taller words and a bigger QR code. Both fit a 58 mm and an 80 mm roll.",
+            "Ndogo huokoa karatasi. Kubwa huchapisha maneno marefu zaidi na QR kubwa zaidi. Zote hutosha kwenye karatasi ya mm 58 na ya mm 80."),
         "Blank paper before the cut": (
             "How far the paper is pushed out before it is cut. Raise it when the last words come out on the next car's ticket. Lower it when there "
             "is too much white at the end.",
