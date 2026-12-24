@@ -84,6 +84,59 @@ def test_dashboard_words_lane_states_in_its_own_language(page_api):
     page.close()
 
 
+MONEY = {"value": 3000.0, "label": "TZS 3,000", "count": 2}
+BREAKDOWN = {
+    "period": "today", "people": True, "gates": [{"name": "North", "entries": 9, "exits": 1}, {"name": "South", "entries": 0, "exits": 6}],
+    "money": {"methods": [{"name": "Cash", **MONEY}], "taken_by": [{"name": "asha", **MONEY}], "gates": [{"name": "North", **MONEY}]},
+    "leaks": {"free": {"count": 2, "without_amount": 1, "estimate": {"value": 1000.0, "label": "TZS 1,000"}},
+              "manual": {"count": 3, "owed": {"value": 600.0, "label": "TZS 600"}, "without_amount": 0, "estimate": None},
+              "unpaid": {"count": 1, "owed": {"value": 700.0, "label": "TZS 700"}},
+              "by_person": [{"name": "asha", "count": 3}], "by_reason": [{"name": "Manual open", "count": 3}],
+              "by_gate": [{"name": "South", "free": 2, "manual": 3, "unpaid": 1}],
+              "by_hour": {"free": [0] * 23 + [2], "manual": [3] + [0] * 23, "unpaid": [1] + [0] * 23},
+              "plate_reading": [{"name": "North", "reads": 40, "corrected": 1, "percent": 2.5}]},
+}
+
+
+def _card_table(card):
+    return [[card.table.item(r, c).text() for c in range(card.table.columnCount())] for r in range(card.table.rowCount())]
+
+
+def test_dashboard_shows_every_split_the_back_office_shows(page_api):
+    api = page_api({"/dashboard/breakdown": BREAKDOWN, "/dashboard": {}, "/backup": {}})
+    page = main.Dashboard()
+    page.refresh()
+    assert "/dashboard/breakdown?period=today" in api.requests
+    assert _card_table(page.by_gate) == [["North", "9", "1"], ["South", "0", "6"]]
+    assert page.by_gate.extra.text() == "All gates: 9 in, 7 out"
+    assert _card_table(page.takers) == [["asha", "2", "TZS 3,000"]] and _card_table(page.money_gates) == [["North", "2", "TZS 3,000"]]
+    assert _card_table(page.leaks) == [["Free exits", "2", "—", "1", "TZS 1,000"], ["Opened by hand", "3", "TZS 600", "0", "—"],
+                                       ["Unpaid exits", "1", "TZS 700", "—", "—"]]
+    assert "not money that is known to be missing" in page.leaks.extra.text()
+    assert _card_table(page.leak_gates) == [["South", "2", "3", "1"]] and page.leak_hours.chart.data.series[0].values[0] == 4
+    assert _card_table(page.leak_people) == [["asha", "3"]] and _card_table(page.leak_reasons) == [["Manual open", "3"]]
+    assert _card_table(page.corrections) == [["North", "40", "1", "2.5"]]
+    assert page.takers in page._visible_cards() and page.leak_people in page._visible_cards()
+    before = api.requests.count("/dashboard/breakdown?period=today")
+    page.refresh()
+    assert api.requests.count("/dashboard/breakdown?period=today") == before          # once a minute is enough
+    page.set_period("7d")
+    assert "/dashboard/breakdown?period=7d" in api.requests
+    page.close()
+
+
+def test_dashboard_keeps_people_to_those_who_may_see_them(page_api):
+    page_api({"/dashboard/breakdown": {**BREAKDOWN, "people": False}, "/dashboard": {}, "/backup": {}})
+    page = main.Dashboard()
+    page.refresh()
+    shown = page._visible_cards()
+    assert page.by_gate in shown and page.leak_reasons in shown
+    assert page.takers not in shown and page.leak_people not in shown and page.takers.isHidden()
+    page._breakdown_failed("404 Not Found")         # an older Site Service
+    assert page.by_gate.isHidden() and not page.traffic.isHidden()
+    page.close()
+
+
 def test_dashboard_without_states_shows_the_server_words(page_api):
     page_api({})
     page = main.Dashboard()

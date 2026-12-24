@@ -177,6 +177,43 @@ def test_leaks(db):
     assert leaks["ticket_exits"] == [{"name": "South", "count": 1}]
 
 
+@pytest.mark.parametrize("period", MANAGER_PERIODS)
+def test_entries_and_exits_of_every_gate_add_up(db, period):
+    traffic = manager_view.summary(db, period, now=NOW)["traffic"]
+    for part in ("entries", "exits"):
+        assert sum(row[part] for row in traffic["gates"]) == traffic[part]["value"]
+    gates = {row["name"]: row for row in traffic["gates"]}
+    assert gates["South"]["entries"] == 0 and gates["South"]["exits"] == traffic["exits"]["value"] > 0       # in by North, out by South
+    assert sum(row["count"] for row in traffic["visitors"]) == traffic["entries"]["value"]
+
+
+def test_a_gate_nobody_used_is_listed_and_a_visit_without_a_gate_is_not_lost():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine, expire_on_commit=False)() as db:
+        fill(db)
+        db.add(Site(id=2, name="Second"))
+        db.flush()
+        db.add_all([Gate(id=1, name="Main", site_id=1), Gate(id=2, name="Main", site_id=2), Gate(id=3, name="Closed", site_id=1, enabled=False)])
+        visit(db, 60, at(1), at(2), gate_id=1)              # only the one gate column of older visits
+        db.commit()
+        rows = manager_view.summary(db, now=NOW)["traffic"]["gates"]
+        assert rows == [{"name": "Main, Second", "entries": 0, "exits": 0}, {"name": "Main, Site", "entries": 1, "exits": 1},
+                        {"name": "No gate recorded", "entries": 9, "exits": 5}]
+        assert [row["name"] for row in manager_view.summary(db, site=2, now=NOW)["traffic"]["gates"]] == ["Main, Second"]
+    engine.dispose()
+
+
+def test_the_desk_shows_the_same_splits(db):
+    whole, desk = manager_view.summary(db, "7d", now=NOW), manager_view.breakdown(db, "7d", people=True, now=NOW)
+    assert desk["gates"] == whole["traffic"]["gates"] and desk["leaks"] == whole["leaks"]
+    assert desk["money"] == {split: whole["money"]["period"][split] for split in ("methods", "taken_by", "gates")}
+    assert whole["traffic"]["decisions"] == {**dashboard_summary(db, "7d", now=NOW)["health"]["decisions"], "commands_failed": 0}
+    some = manager_view.breakdown(db, "7d", people=False, now=NOW)
+    assert "taken_by" not in some["money"] and "by_person" not in some["leaks"] and "asha" not in json.dumps(some)
+    assert not any(secret in json.dumps(desk) for secret in SECRETS) and not re.search(r"TEST\d", json.dumps(desk))
+
+
 def test_no_typical_fee_without_twenty_fees(db):
     assert figures.typical_fee(db, NOW - timedelta(days=20)) is None
     assert figures.typical_fee(db, NOW) == 1000

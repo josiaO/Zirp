@@ -51,7 +51,19 @@ def _choices(rows: list[Site], policy: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def gate_names(db: Session) -> dict[int, str]:
-    return dict(db.execute(select(Gate.id, Gate.name)).all())
+    """Two sites may both have a "North gate"; then the site's name is added."""
+    rows = db.execute(select(Gate.id, Gate.name, Site.name).outerjoin(Site, Site.id == Gate.site_id)).all()
+    seen = Counter(name for _id, name, _site in rows)
+    return {number: f"{name}, {site}" if seen[name] > 1 and site else name for number, name, site in rows}
+
+
+def gate_traffic(db: Session, start: datetime, end: datetime, site: int | None, gates: dict[int, str]) -> list[dict[str, Any]]:
+    """Entries and exits of every gate in use, also of one where nobody passed. They add up to the totals."""
+    found = figures.by_gate(db, start, end, site)
+    known = set(db.scalars(select(Gate.id).where(Gate.enabled.is_(True), *(() if site is None else (Gate.site_id == site,)))))
+    rows = [{"name": gates.get(number) or "No gate recorded", "entries": found.get(number, (0, 0))[0], "exits": found.get(number, (0, 0))[1]}
+            for number in known | set(found)]
+    return sorted(rows, key=lambda row: (row["name"] == "No gate recorded", row["name"]))
 
 
 def _iso(when: datetime | None) -> str | None:
@@ -92,6 +104,19 @@ class _Words:
 
 # -------------------------------------------------------------------- money
 
+def _splits(words: _Words, takings: figures.Takings, gates: dict[int, str]) -> dict[str, Any]:
+    def split(parts: dict[Any, figures.Sum]) -> list[dict[str, Any]]:
+        found = sorted(parts.items(), key=lambda item: (-item[1].amount, str(item[0])))
+        return [{"name": str(name), "count": part.count, **words.money(part.amount)} for name, part in found if part.count]
+
+    def gate(row: Any) -> str:
+        if row.kind == figures.SUBSCRIPTIONS:
+            return "Subscriptions"
+        return gates.get(row.gate_id) or "No gate recorded"
+
+    return {"methods": split(takings.by_method()), "taken_by": split(takings.by_taker()), "gates": split(takings.by(gate))}
+
+
 def _money(db: Session, words: _Words, bounds: dict[str, Any], site: int | None, gates: dict[int, str]) -> dict[str, Any]:
     now, policy = words.now, words.policy
 
@@ -110,15 +135,6 @@ def _money(db: Session, words: _Words, bounds: dict[str, Any], site: int | None,
     held = figures.cash_held(db, now, site)
     back = figures.reversed_payments(db, bounds["start"], bounds["end"], site)
 
-    def split(parts: dict[Any, figures.Sum]) -> list[dict[str, Any]]:
-        found = sorted(parts.items(), key=lambda item: (-item[1].amount, str(item[0])))
-        return [{"name": str(name), "count": part.count, **words.money(part.amount)} for name, part in found if part.count]
-
-    def gate(row: Any) -> str:
-        if row.kind == figures.SUBSCRIPTIONS:
-            return "Subscriptions"
-        return gates.get(row.gate_id) or "No gate recorded"
-
     close = db.execute(
         select(CashBoxCollection, KioskDevice.name).join(KioskDevice, KioskDevice.id == CashBoxCollection.kiosk_device_id)
         .where(*(() if site is None else (KioskDevice.site_id == site,))).order_by(CashBoxCollection.counted_at.desc()).limit(1)).first()
@@ -128,7 +144,7 @@ def _money(db: Session, words: _Words, bounds: dict[str, Any], site: int | None,
         "month": {**words.money(month[0]), "before": words.against(*month)},
         "period": {
             **words.money(takings.total.amount), "count": takings.total.count, "before": words.against(takings.total.amount, earlier),
-            "methods": split(takings.by_method()), "taken_by": split(takings.by_taker()), "gates": split(takings.by(gate)),
+            **_splits(words, takings, gates),
             "subscriptions": words.money(takings.by_kind()[figures.SUBSCRIPTIONS].amount),
             "reversed": {"count": back.count, **words.money(back.amount)},
             "failed": figures.failed_payments(db, bounds["start"], bounds["end"], site),
@@ -327,10 +343,28 @@ def summary(db: Session, period: str = "today", site: int | None = None, now: da
             "exits": {"value": left.count, "by_supervisor": left.by_supervisor, **_change(left.count, left_before.count)},
             "average_stay": {"value": left.average_stay, "label": format_stay(left.average_stay) if left.average_stay is not None else None,
                              **_change(left.average_stay or 0, left_before.average_stay or 0)},
+            "gates": gate_traffic(db, start, end, site, gates),
+            "visitors": [{"kind": kind, "count": many} for kind, many in figures.visitors(db, start, end, site).items()],
+            "decisions": figures.decisions(db, start, end, site),
         },
         "leaks": _leaks(db, words, bounds, site, gates),
         "subscriptions": {kind: figures.count(db, Subscription, kinds(kind, start, end, now, site)) for kind in ("active", "new", "ending", "ended")},
     }
+
+
+def breakdown(db: Session, period: str = "today", *, people: bool, now: datetime | None = None) -> dict[str, Any]:
+    """The splits of the home page for the desk's Dashboard, from the same code.
+
+    ``people``: also who took money and who opened by hand. Without it a person
+    could read what is expected of them before they count their cash.
+    """
+    now, policy = now or datetime.now(timezone.utc), site_policy(db)
+    words, gates, bounds = _Words(policy, now), gate_names(db), period_bounds(period, now, policy)
+    start, end = bounds["start"], bounds["end"]
+    money, leaks = _splits(words, figures.takings(db, start, end, gates=True), gates), _leaks(db, words, bounds, None, gates)
+    if not people:
+        del money["taken_by"], leaks["by_person"]
+    return {"period": bounds["period"], "people": people, "gates": gate_traffic(db, start, end, None, gates), "money": money, "leaks": leaks}
 
 
 def trends(db: Session, days: int = 30, site: int | None = None, now: datetime | None = None) -> dict[str, Any]:

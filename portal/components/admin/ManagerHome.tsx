@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { money, when } from "@/lib/format";
-import { hour, listOf, longDay, day, query, type Attention, type Period, type SiteCard, type Summary } from "@/lib/manager";
+import { hour, listOf, longDay, day, query, type Attention, type Period, type SiteCard, type Summary, visitor } from "@/lib/manager";
 import { api } from "@/lib/zirp";
 import Chart from "./Charts";
 import { Fresh } from "./Fresh";
@@ -121,6 +121,17 @@ export default async function ManagerHome({ period, site, mayAnswerApplications 
         <Figure label="Exits by ticket" value={number(leaks.ticket_exits.reduce((sum, row) => sum + row.count, 0))} href={list("ticket_exits")} />
       </div>
       <div className="grid gap-4 lg:grid-cols-3">
+        <Panel title="Entries and exits by gate">
+          <Table empty="No gates are set up." heads={["Entries", "Exits"]} rows={traffic.gates.map((row) => ({ name: row.name, counts: [row.entries, row.exits] }))} total />
+        </Panel>
+        <Panel title="Who parked" note="Entries by kind of visitor">
+          <Bars rows={traffic.visitors.map((row) => ({ name: visitor(row.kind), value: row.count, text: number(row.count) }))} empty="No entries in this period." />
+        </Panel>
+        <Panel title="Gate decisions">
+          <Bars empty="" rows={[["Opened automatically", traffic.decisions.opened_automatically], ["Opened by an operator", traffic.decisions.opened_by_operator],
+            ["Held: not paid, no receipt", traffic.decisions.held], ["Barrier commands failed", traffic.decisions.commands_failed]].map(([name, count]) => (
+            { name: String(name), value: Number(count), text: number(Number(count)) }))} />
+        </Panel>
         {([["By method", cash.period.methods], ["By who took it", cash.period.taken_by], ["By entry gate", cash.period.gates]] as const).map(([title, rows]) => (
           <Panel key={title} title={title}><Bars rows={rows.map((row) => ({ name: row.name, value: row.value, text: row.label }))} empty="No money in this period." /></Panel>
         ))}
@@ -149,16 +160,7 @@ export default async function ManagerHome({ period, site, mayAnswerApplications 
           })} />
         </Panel>
         <Panel title="By gate">
-          {leaks.by_gate.length === 0 ? <p className="py-2 text-sm text-muted">Nothing at any gate.</p> : (
-            <table className="w-full text-sm">
-              <thead className="text-xs text-muted"><tr><th className="py-1 text-left font-normal">Gate</th>{["Free", "By hand", "Unpaid"].map((name) => <th key={name} className="whitespace-nowrap py-1 pl-2 text-right font-normal">{name}</th>)}</tr></thead>
-              <tbody className="divide-y divide-line">
-                {leaks.by_gate.map((row) => (
-                  <tr key={row.name}><th scope="row" className="py-2 text-left font-normal">{row.name}</th>{[row.free, row.manual, row.unpaid].map((count, index) => <td key={index} className="py-2 pl-2 text-right font-semibold tabular-nums">{number(count)}</td>)}</tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          <Table empty="Nothing at any gate." heads={["Free", "By hand", "Unpaid"]} rows={leaks.by_gate.map((row) => ({ name: row.name, counts: [row.free, row.manual, row.unpaid] }))} />
         </Panel>
         <Panel title="Plates corrected by a person" note={<>Many corrections at one gate can mean a dirty or moved camera. <Link href={list("corrections")} prefetch={false} className="font-semibold text-brand-600">Open the list</Link></>}>
           <Bars rows={leaks.plate_reading.map((row) => ({ name: `${row.name}, ${number(row.corrected)} of ${number(row.reads)} reads`, value: row.percent, text: `${row.percent}%` }))} empty="No plates were read." />
@@ -170,6 +172,21 @@ export default async function ManagerHome({ period, site, mayAnswerApplications 
 
 const estimate = (value: { value: number; label: string } | null | undefined) => (value?.value ? `, estimate ${value.label}` : "");
 const counted = (rows: { name: string; count: number }[]) => rows.map((row) => ({ name: row.name, value: row.count, text: number(row.count) }));
+
+/** Counts for every gate, side by side. */
+function Table({ heads, rows, empty, total = false }: { heads: string[]; rows: { name: string; counts: number[] }[]; empty: string; total?: boolean }) {
+  if (!rows.length) return <p className="py-2 text-sm text-muted">{empty}</p>;
+  const cells = (counts: number[]) => counts.map((count, index) => <td key={index} className="py-2 pl-2 text-right font-semibold tabular-nums">{number(count)}</td>);
+  return (
+    <table className="w-full text-sm">
+      <thead className="text-xs text-muted"><tr><th className="py-1 text-left font-normal">Gate</th>{heads.map((name) => <th key={name} className="whitespace-nowrap py-1 pl-2 text-right font-normal">{name}</th>)}</tr></thead>
+      <tbody className="divide-y divide-line">
+        {rows.map((row) => <tr key={row.name}><th scope="row" className="py-2 text-left font-normal">{row.name}</th>{cells(row.counts)}</tr>)}
+        {total && rows.length > 1 && <tr><th scope="row" className="py-2 text-left font-semibold">All gates</th>{cells(heads.map((_, index) => rows.reduce((sum, row) => sum + row.counts[index], 0)))}</tr>}
+      </tbody>
+    </table>
+  );
+}
 
 function SiteStatus({ card, several }: { card: SiteCard; several: boolean }) {
   const own = several ? card.id : null;

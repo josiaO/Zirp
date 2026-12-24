@@ -297,12 +297,12 @@ class MeterList(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.rows: list[tuple[str, float, str, str | None]] = []
+        self.rows: list[tuple[str, float, str, str | int | None]] = []
         self.whole: float | None = None
         self.setMinimumHeight(60)
 
     def set_rows(self, rows, whole: float | None = None):
-        """rows: (name, value, figure text, optional status colour)."""
+        """rows: (name, value, figure text, optional status colour or number of a series colour)."""
         self.rows = list(rows)
         self.whole = whole
         self.setMinimumHeight(max(60, 30 * len(self.rows) + 8))
@@ -335,7 +335,7 @@ class MeterList(QWidget):
             painter.drawRoundedRect(track, 4, 4)
             filled = QRectF(track.left(), track.top(), max(0.0, track.width() * min(1.0, value / largest)), track.height())
             if filled.width() > 0:
-                painter.setBrush(QColor(colour) if colour else series_colour(self, 1))
+                painter.setBrush(QColor(colour) if isinstance(colour, str) else series_colour(self, colour or 1))
                 painter.drawRoundedRect(filled, 4, 4)
             painter.setPen(text_colour(self))
             painter.drawText(QRectF(name_w + bar_w + 8, y, figure_w - 8, 24),

@@ -225,6 +225,25 @@ def dashboard_summary_route(
     return dashboard_cache.set(f"summary:{period}", dashboard_summary(db, period), ttl=3.0 if period == "today" else 30.0)
 
 
+@app.get("/dashboard/breakdown")
+def dashboard_breakdown_route(
+    period: str = "today",
+    db: Session = Depends(get_db),
+    user: User = Depends(require_any("dashboard.view", "cameras.view")),
+):
+    """The period by gate, by reason and by hour, as in the back office; by person only for who may approve cash or see the Manager view."""
+    from app.security import user_permissions
+    from app.services.cache import dashboard_cache
+    from app.services.dashboard_summary import PERIODS
+    from app.services.manager_view import breakdown
+
+    if period not in PERIODS:
+        raise HTTPException(422, f"period must be one of {', '.join(PERIODS)}")
+    people = bool(user_permissions(user) & {"*", "cash.approve", "manager.view"})
+    key = f"breakdown:{period}:{people}"
+    return dashboard_cache.get(key) or dashboard_cache.set(key, breakdown(db, period, people=people), ttl=20.0 if period == "today" else 60.0)
+
+
 @app.get("/printers/status")
 async def printer_status(
     db: Session = Depends(get_db),

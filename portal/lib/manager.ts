@@ -42,6 +42,9 @@ export type Summary = {
     entries: Change & { value: number };
     exits: Change & { value: number; by_supervisor: number };
     average_stay: Change & { value: number | null; label: string | null };
+    gates: { name: string; entries: number; exits: number }[];
+    visitors: { kind: string; count: number }[];
+    decisions: Record<"opened_automatically" | "opened_by_operator" | "held" | "commands_failed", number>;
   };
   leaks: {
     free: Way; manual: Way; unpaid: Way; typical_fee: Money | null; estimate_note: string;
@@ -99,6 +102,9 @@ export function query(values: Record<string, string | number | null | undefined>
   const found = Object.entries(values).filter(([key, value]) => value && !(key === "period" && value === "today") && !(key === "page" && String(value) === "1"));
   return found.length ? `?${new URLSearchParams(found.map(([key, value]) => [key, String(value)]))}` : "";
 }
+
+/** "VIP" stays as it is; "SUBSCRIBER" becomes "Subscriber". */
+export const visitor = (kind: string) => (/^V+IP$/.test(kind) ? kind : `${kind.slice(0, 1).toUpperCase()}${kind.slice(1).toLowerCase().replaceAll("_", " ")}`);
 
 export const listOf = (kind: string, period?: string, site?: number | null) => `/admin/details${query({ kind, period, site })}`;
 

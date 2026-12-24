@@ -4,7 +4,7 @@ import Chart from "@/components/admin/Charts";
 import { Fresh } from "@/components/admin/Fresh";
 import { Bars, Compared, Figure, Panel, SiteTabs } from "@/components/admin/ManagerParts";
 import { money } from "@/lib/format";
-import { asNumber, day, hour, listOf, longDay, query, stay, type Trends } from "@/lib/manager";
+import { asNumber, day, hour, listOf, longDay, query, stay, type Trends, visitor } from "@/lib/manager";
 import { ApiError, api } from "@/lib/zirp";
 
 export const dynamic = "force-dynamic";
@@ -68,7 +68,7 @@ export default async function TrendsPage({ searchParams }: { searchParams: Promi
         </Panel>
         <Panel title="Visitors" note="By entries in these days">
           <Bars empty="No entries yet." rows={all.visitors.filter((row) => row.count).map((row) => (
-            { name: `${row.kind.slice(0, 1).toUpperCase()}${row.kind.slice(1).toLowerCase().replaceAll("_", " ")}, ${number(row.count)}`, value: row.count, text: `${Math.round((100 * row.count) / visitors)}%` }))} />
+            { name: `${visitor(row.kind)}, ${number(row.count)}`, value: row.count, text: `${Math.round((100 * row.count) / visitors)}%` }))} />
         </Panel>
       </div>
 

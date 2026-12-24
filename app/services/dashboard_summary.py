@@ -11,11 +11,10 @@ is defined in app/services/figures.
 
 from __future__ import annotations
 
-from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -103,18 +102,15 @@ def dashboard_summary(db: Session, period: str = "today", now: datetime | None =
             revenue[i] += float(bucket.amount)
 
     # ---- Gates and health ----------------------------------------------------
-    decisions = {"opened_automatically": 0, "opened_by_operator": 0, "held": 0}
+    decisions = figures.decisions(db, start, end)
+    failed_commands = decisions.pop("commands_failed")
     latency_sum = [0] * n
     latency_count = [0] * n
     slot = figures.slot_of(AccessDecision.created_at).label("slot")
-    timed = AccessDecision.latency_ms > 0
-    for at, opened, automatic, count, timed_count, timed_sum in db.execute(
-        select(slot, AccessDecision.barrier_opened, AccessDecision.automatic, func.count(AccessDecision.id),
-               func.sum(case((timed, 1), else_=0)), func.sum(case((timed, AccessDecision.latency_ms), else_=0)))
-        .where(AccessDecision.created_at >= start, AccessDecision.created_at < end)
-        .group_by(slot, AccessDecision.barrier_opened, AccessDecision.automatic)
+    for at, timed_count, timed_sum in db.execute(
+        select(slot, func.count(AccessDecision.id), func.sum(AccessDecision.latency_ms))
+        .where(AccessDecision.created_at >= start, AccessDecision.created_at < end, AccessDecision.latency_ms > 0).group_by(slot)
     ).all():
-        decisions[("opened_automatically" if automatic else "opened_by_operator") if opened else "held"] += count
         i = find(at)
         if i is not None:
             latency_sum[i] += int(timed_sum or 0)
@@ -122,13 +118,8 @@ def dashboard_summary(db: Session, period: str = "today", now: datetime | None =
     decision_ms = [
         (round(latency_sum[i] / latency_count[i]) if latency_count[i] else None) for i in range(n)
     ]
-    commands: Counter[str] = Counter()
-    for state, ok, count in db.execute(
-        select(GateCommandRecord.state, GateCommandRecord.ok, func.count(GateCommandRecord.id)).where(
-            GateCommandRecord.created_at >= start, GateCommandRecord.created_at < end,
-            GateCommandRecord.dry_run.is_(False)).group_by(GateCommandRecord.state, GateCommandRecord.ok)
-    ).all():
-        commands["worked" if ok or state == "ACCEPTED" else "failed"] += count
+    sent = int(db.scalar(select(func.count(GateCommandRecord.id)).where(
+        GateCommandRecord.created_at >= start, GateCommandRecord.created_at < end, GateCommandRecord.dry_run.is_(False))) or 0)
     cameras = list(db.scalars(select(Camera).where(Camera.enabled.is_(True))).all())
     cameras_online = sum(1 for c in cameras if c.status in CONNECTED_CAMERA_STATES)
 
@@ -174,7 +165,7 @@ def dashboard_summary(db: Session, period: str = "today", now: datetime | None =
         "health": {
             "decisions": decisions,
             "decision_ms": decision_ms,
-            "gate_commands": {"worked": commands["worked"], "failed": commands["failed"]},
+            "gate_commands": {"worked": sent - failed_commands, "failed": failed_commands},
             "manual_opens": figures.manual_opens(db, start, end),
             "cameras": {"online": cameras_online, "enabled": len(cameras)},
         },

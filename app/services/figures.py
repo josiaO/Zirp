@@ -31,7 +31,7 @@ from sqlalchemy.sql.functions import FunctionElement
 from app.domain.parking_engine import ENTRY_CANCELLED
 from app.domain.site import DEFAULT_SITE_ID
 from app.domain.subscriptions import ACTIVE as SUBSCRIBED
-from app.models import (AuditLog, CashBoxCollection, Gate, KioskDevice, ManualOpenEvent, ParkingSession, PaymentIntent, PaymentTransaction,
+from app.models import (AccessDecision, AuditLog, CashBoxCollection, Gate, GateCommandRecord, KioskDevice, ManualOpenEvent, ParkingSession, PaymentIntent, PaymentTransaction,
                         Subscription, User, VehicleCapture)
 from app.services.simulation import OPEN_STATUSES
 
@@ -450,6 +450,30 @@ def visitors(db: Session, start: datetime, end: datetime, site: int | None = Non
     kind = _KIND.label("kind")
     found = db.execute(select(kind, func.count(ParkingSession.id)).where(*entered(start, end, site)).group_by(kind)).all()
     return dict(sorted(((what, int(count)) for what, count in found), key=lambda item: (-item[1], item[0])))
+
+
+def by_gate(db: Session, start: datetime, end: datetime, site: int | None = None) -> dict[int | None, tuple[int, int]]:
+    """Entries by the gate a car came in by, and exits by the gate it left by. None: no gate was recorded."""
+    found: dict[int | None, list[int]] = {}
+    for place, gate, conditions in ((0, _GATE, entered(start, end, site)), (1, _EXIT_GATE, left(start, end, site))):
+        for number, count in db.execute(select(gate, func.count(ParkingSession.id)).where(*conditions).group_by(gate)).all():
+            found.setdefault(number, [0, 0])[place] = int(count)
+    return {number: (came, gone) for number, (came, gone) in found.items()}
+
+
+def decisions(db: Session, start: datetime, end: datetime, site: int | None = None) -> dict[str, int]:
+    """What the gates decided, and the barrier commands that failed."""
+    here = lambda model: () if site is None else (model.gate_id.in_(select(Gate.id).where(Gate.site_id == site)),)  # noqa: E731
+    out = {"opened_automatically": 0, "opened_by_operator": 0, "held": 0}
+    for opened, automatic, count in db.execute(
+        select(AccessDecision.barrier_opened, AccessDecision.automatic, func.count(AccessDecision.id))
+        .where(AccessDecision.created_at >= start, AccessDecision.created_at < end, *here(AccessDecision))
+        .group_by(AccessDecision.barrier_opened, AccessDecision.automatic)).all():
+        out[("opened_automatically" if automatic else "opened_by_operator") if opened else "held"] += int(count)
+    failed_commands = db.scalar(select(func.count(GateCommandRecord.id)).where(
+        GateCommandRecord.created_at >= start, GateCommandRecord.created_at < end, GateCommandRecord.dry_run.is_(False),
+        GateCommandRecord.ok.is_not(True), GateCommandRecord.state != "ACCEPTED", *here(GateCommandRecord)))
+    return {**out, "commands_failed": int(failed_commands or 0)}
 
 
 def stays(db: Session, start: datetime, end: datetime, site: int | None = None) -> dict[int, tuple[int, int]]:

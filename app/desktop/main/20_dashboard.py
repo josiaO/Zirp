@@ -82,11 +82,29 @@ class Dashboard(QWidget):
         self.decision_time=ChartCard("Gate decision time", LineChart(), "average per hour")
         self.gates=ChartCard("Gate decisions", MeterList())
         self.visitors=ChartCard("Who parked", MeterList())
-        self.cards=[self.traffic, self.occupancy, self.revenue, self.methods, self.decision_time, self.gates, self.visitors]
-        for card in (self.methods, self.gates, self.visitors):
-            card.chart.setMinimumHeight(110)
-        # Alone on its row, the list is only as tall as its rows.
-        self.visitors.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        # The same splits as the back office's home page (/dashboard/breakdown).
+        self.by_gate=ChartCard("Entries and exits by gate", MeterList())
+        self.takers=ChartCard("By who took it", MeterList())
+        self.money_gates=ChartCard("Money by entry gate", MeterList())
+        self.leaks=ChartCard("Where money could leak", MeterList())
+        self.leak_gates=ChartCard("Leaks by gate", MeterList(), "free, by hand, unpaid")
+        self.leak_people=ChartCard("Opened by hand, by person", MeterList())
+        self.leak_reasons=ChartCard("Opened by hand, by reason", MeterList())
+        self.leak_hours=ChartCard("Leaks by hour of the day", ColumnChart(), "free, by hand and unpaid together")
+        self.corrections=ChartCard("Plates corrected by a person", MeterList())
+        self.breakdown_cards=[self.by_gate, self.takers, self.money_gates, self.leaks, self.leak_gates, self.leak_people,
+                              self.leak_reasons, self.leak_hours, self.corrections]
+        self.people_cards=[self.takers, self.leak_people]
+        self.money_cards=[self.revenue, self.methods, self.takers, self.money_gates, self.leaks, self.leak_gates]
+        self._people=False              # until the server says this person may see them
+        self._breakdown_supported=True
+        self._breakdown_loading=False
+        self.cards=[self.traffic, self.by_gate, self.occupancy, self.visitors, self.revenue, self.methods, self.takers, self.money_gates,
+                    self.leaks, self.leak_gates, self.leak_people, self.leak_reasons, self.leak_hours, self.corrections,
+                    self.decision_time, self.gates]
+        for card in self.cards:
+            if isinstance(card.chart, MeterList):
+                card.chart.setMinimumHeight(110)
         self.charts=QGridLayout(); self.charts.setSpacing(10)
         self.layout.addLayout(self.charts)
         self._columns=0
@@ -138,12 +156,15 @@ class Dashboard(QWidget):
     def _money_shown(self):
         return "revenue" in self.tiles
     def _visible_cards(self):
-        if self._money_shown():
-            return self.cards
-        return [c for c in self.cards if c not in (self.revenue, self.methods)]
-    def _place_cards(self):
+        hidden=[] if self._money_shown() else list(self.money_cards)
+        if not self._breakdown_supported:
+            hidden+=self.breakdown_cards
+        elif not self._people:
+            hidden+=self.people_cards
+        return [c for c in self.cards if c not in hidden]
+    def _place_cards(self, again=False):
         columns=2 if self.width() >= TWO_COLUMNS_FROM else 1
-        if columns==self._columns:
+        if columns==self._columns and not again:
             return
         self._columns=columns
         for card in self.cards:
@@ -183,6 +204,7 @@ class Dashboard(QWidget):
         for key, button in self.period_buttons.items():
             button.setChecked(key==period)
         self._load_summary()
+        self._load_breakdown()
     def refresh(self, summary=True):
         if not self._loading:
             self._loading=True
@@ -193,6 +215,30 @@ class Dashboard(QWidget):
             self._keep(w); w.start()
         if summary:
             self._load_summary()
+        # Longer to work out and slower to change: once a minute.
+        if time.monotonic() - getattr(self, "_breakdown_at", -DASHBOARD_PERIOD_REFRESH_MS) >= DASHBOARD_PERIOD_REFRESH_MS / 1000:
+            self._load_breakdown()
+    def _load_breakdown(self):
+        if self._breakdown_loading or not self._breakdown_supported or not self._summary_supported:
+            return
+        self._breakdown_loading=True
+        self._breakdown_at=time.monotonic()
+        period=self.period
+        def finished():
+            self._breakdown_loading=False
+            if period != self.period:
+                self._load_breakdown()          # another period was chosen meanwhile
+        w=Worker(lambda: api.get(f"/dashboard/breakdown?period={period}", timeout=30))
+        w.done.connect(lambda data, p=period: self._apply_breakdown(data, p))
+        w.failed.connect(self._breakdown_failed)
+        w.finished.connect(finished)
+        self._keep(w); w.start()
+    def _breakdown_failed(self, error):
+        if "404" in str(error) or "Not Found" in str(error):    # an older Site Service
+            self._breakdown_supported=False
+            self._place_cards(again=True)
+            return
+        self.updated.setText(f"Not updated: {error}")
     def _load_summary(self):
         if self._summary_loading or not self._summary_supported:
             return
@@ -201,7 +247,11 @@ class Dashboard(QWidget):
         w=Worker(lambda: api.get(f"/dashboard/summary?period={period}", timeout=20))
         w.done.connect(lambda data, p=period: self._apply_summary(data, p))
         w.failed.connect(self._summary_failed)
-        w.finished.connect(lambda: setattr(self, "_summary_loading", False))
+        def finished():
+            self._summary_loading=False
+            if period != self.period:
+                self._load_summary()            # another period was chosen meanwhile
+        w.finished.connect(finished)
         self._keep(w); w.start()
     def _summary_failed(self, error):
         # An older Site Service has no summary: keep the live figures and lanes.
@@ -336,6 +386,55 @@ class Dashboard(QWidget):
                                        str(v.get("count", 0)), None) for v in visitors])
         self.visitors.fill_table(["Kind", "Entries"], [[screen_language.tr(VISITOR_KINDS.get(v.get("kind"), v.get("kind"))), v.get("count")] for v in visitors])
         self.updated.setText(screen_language.tr("Updated {}").format(QTime.currentTime().toString("HH:mm:ss")))
+
+    # ---- the splits (/dashboard/breakdown) -------------------------------
+    def _apply_breakdown(self, data, period):
+        if period != self.period or not isinstance(data, dict) or "gates" not in data:
+            return
+        tr=screen_language.tr
+        people=bool(data.get("people"))
+        if people != self._people:
+            self._people=people
+            self._place_cards(again=True)
+        money=data.get("money") or {}
+        leaks=data.get("leaks") or {}
+        gates=data.get("gates") or []
+        self.by_gate.chart.set_rows([(f"{row['name']}, {tr(word).lower()}", row[key], str(row[key]), slot)
+                                     for row in gates for key, word, slot in (("entries", "Entries", 1), ("exits", "Exits", 2))])
+        self.by_gate.fill_table(["Gate", "Entries", "Exits"], [[row["name"], row["entries"], row["exits"]] for row in gates])
+        self.by_gate.set_extra(tr("All gates: {} in, {} out").format(sum(r["entries"] for r in gates), sum(r["exits"] for r in gates)))
+        for card, rows, heading in ((self.takers, money.get("taken_by"), "Taken by"), (self.money_gates, money.get("gates"), "Gate")):
+            rows=rows or []
+            card.chart.set_rows([(row["name"], row["value"], f"{row['label']} · {row['count']}", None) for row in rows])
+            card.fill_table([heading, "Payments", "Amount"], [[tr(row["name"]), row["count"], row["label"]] for row in rows])
+        ways=(("free", "Free exits"), ("manual", "Opened by hand"), ("unpaid", "Unpaid exits"))
+        found=[(word, leaks.get(key) or {}) for key, word in ways]
+        self.leaks.chart.set_rows([(word, way.get("count", 0), str(way.get("count", 0)), None) for word, way in found])
+        dash=lambda part: (part or {}).get("label") or "—"
+        self.leaks.fill_table(["Kind", "Count", "Owed", "Without an amount", "Estimate"],
+                              [[tr(word), way.get("count", 0), dash(way.get("owed")), way.get("without_amount", "—"), dash(way.get("estimate"))] for word, way in found])
+        notes=[tr("{} owed: {}").format(tr(word), way["owed"]["label"]) for word, way in found if (way.get("owed") or {}).get("value")]
+        notes+=[tr("{} without an amount: {}, estimate {}").format(tr(word), way["without_amount"], way["estimate"]["label"])
+                for word, way in found if (way.get("estimate") or {}).get("value")]
+        if len(notes) and any((way.get("estimate") or {}).get("value") for _word, way in found):
+            notes.append(tr("An estimate counts each case with the site's typical fee. It is not money that is known to be missing."))
+        self.leaks.set_extra("\n".join(notes))
+        rows=leaks.get("by_gate") or []
+        self.leak_gates.chart.set_rows([(row["name"], row["free"] + row["manual"] + row["unpaid"], f"{row['free']} · {row['manual']} · {row['unpaid']}", None) for row in rows])
+        self.leak_gates.fill_table(["Gate", *(word for _key, word in ways)], [[tr(row["name"]), row["free"], row["manual"], row["unpaid"]] for row in rows])
+        for card, rows, heading in ((self.leak_people, leaks.get("by_person"), "Person"), (self.leak_reasons, leaks.get("by_reason"), "Reason")):
+            rows=rows or []
+            card.chart.set_rows([(row["name"], row["count"], str(row["count"]), None) for row in rows])
+            card.fill_table([heading, "Count"], [[tr(row["name"]), row["count"]] for row in rows])
+        hours=leaks.get("by_hour") or {}
+        parts=[hours.get(key) or [0]*24 for key, _word in ways]
+        names=[f"{hour:02d}" for hour in range(24)]
+        self.leak_hours.chart.set_data(ChartData(names, [Series("Leaks", [sum(values) for values in zip(*parts)], 1)]))
+        self.leak_hours.fill_table(["Time", *(word for _key, word in ways)], [[f"{names[i]}:00", *(values[i] for values in parts)] for i in range(24)])
+        rows=leaks.get("plate_reading") or []
+        self.corrections.chart.set_rows([(row["name"], row["percent"], f"{row['percent']}% · {row['corrected']} / {row['reads']}", None) for row in rows])
+        self.corrections.fill_table(["Gate", "Reads", "Corrected", "%"], [[tr(row["name"]), row["reads"], row["corrected"], row["percent"]] for row in rows])
+        self.corrections.set_extra(tr("Many corrections at one gate can mean a dirty or moved camera.") if rows else "")
 
     # ---- backup reminder -----------------------------------------------------
     def _load_backup(self):
