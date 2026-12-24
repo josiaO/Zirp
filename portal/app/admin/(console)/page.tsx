@@ -1,12 +1,16 @@
 import Link from "next/link";
 import { headers } from "next/headers";
-import { api, secureCookies, type Dashboard, type PaymentsHealth, type Transaction } from "@/lib/zirp";
+import { redirect } from "next/navigation";
+import { api, secureCookies, type Dashboard, type Me, type PaymentsHealth, type Transaction } from "@/lib/zirp";
 import { money, when } from "@/lib/format";
 import { Badge, PageTitle, Stat } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function Overview() {
+  // A Manager or an Owner reads the reports; this page is the desk's.
+  const me = await api<Me>("/auth/me", { auth: true });
+  if (!me.permissions.some((p) => ["*", "dashboard.view", "cameras.view"].includes(p))) redirect("/admin/reports");
   const [dash, health, payments] = await Promise.all([
     api<Dashboard>("/dashboard", { auth: true }),
     api<PaymentsHealth>("/payments/health", { auth: true }).catch(() => null),

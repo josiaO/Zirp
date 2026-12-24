@@ -238,6 +238,11 @@ DEFAULT_ROLES = {
         "payments.view", "payments.create", "payments.cash_exceptions", "settings.view", "alerts.view",
         "exits.confirm", "exits.reconcile", "visitors.manage",
     ]),
+    # They look and change nothing. Permissions of their own, because the older
+    # *.view ones also let a person correct a plate or answer a kiosk.
+    # A Manager may open one item with its plate and photo; an Owner may not.
+    "Manager": ",".join(["manager.view", "manager.plates", "reports.view"]),
+    "Owner": ",".join(["manager.view", "reports.view"]),
     "Developer": ",".join([
         "dashboard.view", "cameras.view", "cameras.connect", "gates.view",
         "gates.open", "hardware.view", "fees.view", "simulation.run",

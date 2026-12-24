@@ -248,7 +248,7 @@ MODULES: dict[str, ModuleDefinition] = {
     "reports": ModuleDefinition(
         id="reports",
         name="Reports",
-        permissions=("dashboard.view",),
+        permissions=("dashboard.view", "reports.view"),
         navigation_items=("reports",),
     ),
     "notifications": ModuleDefinition(
@@ -291,7 +291,7 @@ NAVIGATION: tuple[NavItem, ...] = (
     NavItem("payments", "Payments", "payments.core", "payments.view", "payments", "Operations"),
     NavItem("fees", "Tariffs & Schedules", "parking.tariffs", "fees.view", "fees", "Management",
             profile_labels={PROFILE_LPR_ONLY: "Reports", PROFILE_SECURITY: "Reports"}),
-    NavItem("reports", "Reports", "reports", "dashboard.view", "reports", "Management"),
+    NavItem("reports", "Reports", "reports", ("dashboard.view", "reports.view"), "reports", "Management"),
     NavItem("gates", "Gates", "access.gates", "gates.view", "gates", "System"),
     NavItem("users", "Users & Roles", "core.identity", "users.view", "users", "System"),
     NavItem("hardware", "Hardware Lab", "core.devices", "hardware.view", "hardware", "System"),

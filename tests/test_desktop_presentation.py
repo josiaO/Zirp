@@ -304,6 +304,19 @@ def test_navigation_filter_preserves_lazy_page_indexes(application, fixture_ui):
     assert fixture_api.requests == ["/backup"]
 
 
+def test_a_manager_sees_the_reports_and_no_page_of_the_operators(application, fixture_ui, monkeypatch):
+    fixture_api, _settings = fixture_ui
+    held = {"manager.view", "manager.plates", "reports.view"}
+    monkeypatch.setattr(fixture_api, "can", lambda permission: permission in held)
+    monkeypatch.setattr(fixture_api, "nav_page", lambda page: page == "reports")
+    window = main.MainWindow()
+    assert [window.nav.item(index).text() for index in range(window.nav.count())] == ["Reports"]
+    window._show_page(0)
+    page = window.pages[0]
+    assert isinstance(page, desk.ReportsPage) and page.backup_status.parentWidget().isHidden()
+    assert "/backup" not in fixture_api.requests            # not asked for what the server would refuse
+
+
 def test_shared_toolbar_action_uses_existing_refresh_dispatch(application, fixture_ui, monkeypatch):
     window = main.MainWindow()
     calls = []

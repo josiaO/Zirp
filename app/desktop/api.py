@@ -305,6 +305,8 @@ class ApiClient:
             return self.can("payments.view") or self.can("fees.view")
         if page == "health":
             return self.can("hardware.view")
+        if page == "reports":
+            return self.can("dashboard.view") or self.can("reports.view")
         return bool(perm and self.can(perm))
 
     def nav_label(self, page: str, default: str) -> str:

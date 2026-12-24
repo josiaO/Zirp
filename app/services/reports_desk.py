@@ -26,6 +26,7 @@ from app.services.site_policy import as_site_local, as_site_utc, format_money, s
 # Payments listed on a screen, and in a file.
 SCREEN_PAYMENTS = 500
 FILE_PAYMENTS = 200_000
+HIDDEN = "Hidden"
 
 
 def _aware(dt: datetime, policy: dict | None = None) -> datetime:
@@ -53,11 +54,12 @@ def parse_range(start: datetime | None, end: datetime | None, policy: dict | Non
 
 
 def report_summary(db: Session, start: datetime | None = None, end: datetime | None = None, *,
-                   payments_limit: int = SCREEN_PAYMENTS) -> dict:
+                   payments_limit: int = SCREEN_PAYMENTS, plates: bool = True) -> dict:
     """Every total is counted by app/services/figures, as on the Dashboard.
 
     The list of payments is the newest ``payments_limit`` of them; the totals
-    are of all.
+    are of all. Without ``plates`` no plate leaves here, and neither does what
+    people typed about a manual action, which may name one.
     """
     policy = site_policy(db)
     start_at, end_at = parse_range(start, end, policy)
@@ -125,6 +127,11 @@ def report_summary(db: Session, start: datetime | None = None, end: datetime | N
     accuracy = _accuracy(db, start_at, end_at)
     exceptions = _exceptions(db, start_at, end_at)
     seasons = _seasons(db)
+    if not plates:
+        for row in (*outstanding_rows, *seasons):
+            row["plate"] = HIDDEN
+        for row in exceptions:
+            row["detail"] = HIDDEN
 
     sections = [
         {

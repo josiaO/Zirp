@@ -1,12 +1,23 @@
+# Staff who work with the cars themselves see plates in the reports.
+_PLATE_READERS = ("dashboard.view", "fees.view", "payments.view")
+REPORT_READERS = (*_PLATE_READERS, "reports.view")
+
+
+def _report_plates(user: User) -> bool:
+    """A Manager or an Owner reads the same figures without plates."""
+    from app.security import user_permissions
+    return bool(user_permissions(user) & {"*", *_PLATE_READERS})
+
+
 @app.get("/reports/summary")
 def reports_summary(
     start: datetime | None = None,
     end: datetime | None = None,
     db: Session = Depends(get_db),
-    _: User = Depends(require_any("dashboard.view", "fees.view", "payments.view")),
+    user: User = Depends(require_any(*REPORT_READERS)),
 ):
     from app.services.reports_desk import report_summary
-    return report_summary(db, start, end)
+    return report_summary(db, start, end, plates=_report_plates(user))
 
 
 @app.get("/reports/export.csv")
@@ -15,10 +26,10 @@ def reports_export(
     start: datetime | None = None,
     end: datetime | None = None,
     db: Session = Depends(get_db),
-    _: User = Depends(require_any("dashboard.view", "fees.view", "payments.view")),
+    user: User = Depends(require_any(*REPORT_READERS)),
 ):
     from app.services.reports_desk import FILE_PAYMENTS, report_by_id, report_summary, table_csv
-    summary = report_summary(db, start, end, payments_limit=FILE_PAYMENTS)
+    summary = report_summary(db, start, end, payments_limit=FILE_PAYMENTS, plates=_report_plates(user))
     try:
         sheet = report_by_id(summary, kind)
     except KeyError:
@@ -36,10 +47,10 @@ def reports_csv(
     start: datetime | None = None,
     end: datetime | None = None,
     db: Session = Depends(get_db),
-    _: User = Depends(require_any("dashboard.view", "fees.view", "payments.view")),
+    user: User = Depends(require_any(*REPORT_READERS)),
 ):
     from app.services.reports_desk import FILE_PAYMENTS, report_csv, report_summary
-    summary = report_summary(db, start, end, payments_limit=FILE_PAYMENTS)
+    summary = report_summary(db, start, end, payments_limit=FILE_PAYMENTS, plates=_report_plates(user))
     return Response(
         content=report_csv(summary),
         media_type="text/csv; charset=utf-8",

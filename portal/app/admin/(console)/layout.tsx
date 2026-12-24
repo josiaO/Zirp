@@ -22,6 +22,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
     );
   }
   // New applications waiting for review, shown as a count on the tab.
+  const may = (...wanted: string[]) => me.permissions.some((p) => p === "*" || wanted.includes(p));
   const waiting = await api<unknown[]>("/subscription-applications?status=SUBMITTED", { auth: true })
     .then((rows) => rows.length).catch(() => 0);
   const name = me.full_name || me.username;
@@ -34,12 +35,12 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
             <span className="hidden sm:inline">{siteName()}</span>
           </Link>
           <AdminNav items={[
-            { href: "/admin", label: "Overview" },
-            { href: "/admin/applications", label: "Applications", count: waiting },
-            { href: "/admin/sessions", label: "Sessions" },
-            { href: "/admin/payments", label: "Payments" },
-            { href: "/admin/reports", label: "Reports" },
-            ...(me.permissions.some((p) => p === "*" || p === "settings.manage") ? [{ href: "/admin/integrations", label: "Integrations" }] : []),
+            ...(may("dashboard.view", "cameras.view") ? [{ href: "/admin", label: "Overview" }] : []),
+            ...(may("subscribers.view") ? [{ href: "/admin/applications", label: "Applications", count: waiting }] : []),
+            ...(may("sessions.view", "fees.view") ? [{ href: "/admin/sessions", label: "Sessions" }] : []),
+            ...(may("payments.view", "fees.view") ? [{ href: "/admin/payments", label: "Payments" }] : []),
+            ...(may("dashboard.view", "fees.view", "payments.view", "reports.view") ? [{ href: "/admin/reports", label: "Reports" }] : []),
+            ...(may("settings.manage") ? [{ href: "/admin/integrations", label: "Integrations" }] : []),
           ]} />
           <form action={logout} className="flex shrink-0 items-center gap-3">
             <span className="hidden items-center gap-2 text-xs text-white/75 md:flex">

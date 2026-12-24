@@ -58,7 +58,8 @@ for operators and supervisors.
 | | Manager | Owner |
 |---|---|---|
 | Manager view, trends, reports, exports | Yes | Yes |
-| Plates and photos, one item at a time | Yes, audited | Hidden everywhere, exports too |
+| Plates and photos, one item at a time | Yes, audited | No |
+| Plates in reports and their files | Hidden | Hidden |
 | Any change, settings, users, gates, payments | No | No |
 
 Both still change their own password and two-step sign-in. A test calls **every**
@@ -126,7 +127,7 @@ kiosk's part of this.
 | `GET /manager/items?kind=&period=&site=&page=` | `manager.view` | The list behind a number, without plates |
 | `GET /manager/items/{kind}/{id}` | `manager.plates` | One item with plate and photo; audited |
 | `GET /reports/daily-close`, `/reports/monthly` with `format=csv\|pdf` | `reports.view` | The two new reports |
-| `GET /reports/summary`, `/reports/*.csv` | also `reports.view` | Existing, with gate, person and method filters; plates hidden without `manager.plates` for these two roles |
+| `GET /reports/summary`, `/reports/*.csv` | also `reports.view` | Existing, with gate, person and method filters; plates, and what people typed about a manual action, hidden for these two roles |
 | `GET /cash-closes`, `POST /cash-closes` | `payments.create` (own) | See and enter a count |
 | `POST /cash-closes/{id}/approve`, `/correct` | new `cash.approve` | Supervisor and Admin |
 | `GET`, `PATCH /settings/digest`, `POST /settings/digest/sample` | `settings.manage` | New recipients need the password again |
@@ -161,6 +162,10 @@ Each step is usable alone and gets its own commits and tests.
 6. **Reports** as CSV and PDF, with a test that all totals agree to the cent.
 7. **Digest.**
 8. **Desktop** Manager page.
+
+**Step 2 is done:** `tests/test_view_only_roles.py` tries every route with both
+roles. If a site already made its own role called Manager or Owner, that role
+stays as the site made it.
 
 **Step 1 is done.** These figures changed on the desk Dashboard and in the reports:
 

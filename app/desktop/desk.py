@@ -243,6 +243,11 @@ class ReportsPage(QWidget):
         self.body.setPlaceholderText("Choose a report and date range, then select Show report.")
         self.body.setReadOnly(True)
         layout.addWidget(self.body, 1)
+        # Backup is the desk's work: someone who only reads reports does not see it.
+        backup = QWidget()
+        layout.addWidget(backup)
+        layout = QVBoxLayout(backup)
+        layout.setContentsMargins(0, 0, 0, 0)
         backup_title = QLabel("Backup")
         backup_title.setStyleSheet("font-size:18px;font-weight:700")
         layout.addWidget(backup_title)
@@ -299,7 +304,9 @@ class ReportsPage(QWidget):
         layout.addLayout(actions)
         self.pack = None
         self.backup_type = "dump"
-        self._load_backup()
+        backup.setVisible(api.can("dashboard.view") or manage)
+        if api.can("dashboard.view") or manage:
+            self._load_backup()
 
     def _range(self) -> str:
         start = self.start.text().strip()
