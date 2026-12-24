@@ -261,7 +261,15 @@ async def printer_test(
         db.commit()
 
     await run_db(_finish)
-    return printed.__dict__
+    said = dict(printed.__dict__)
+    if adapter.id == "simulated":
+        said["message"] = "Saved as a file only. No printer is chosen, so no paper comes out."
+    elif printed.status in ("ARCHIVED", "FAILED"):
+        said["message"] = "The test ticket did not print. " + printed.message.split("physical printer send failed: ", 1)[-1]
+    elif printed.status == "PRINTED":
+        said["message"] = "Sent to the printer. If no paper came out, check its paper, its cover and that it is switched on."
+    said["printed"] = printed.status == "PRINTED"
+    return said
 
 
 @app.get("/access-plans")

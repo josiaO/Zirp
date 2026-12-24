@@ -236,6 +236,21 @@ the changes you haven't saved yet and opens it in the browser, laid out line
 for line like the thermal print. Parking rules → **Print test ticket** prints
 one on the real printer at the chosen paper width.
 
+**Which printer.** Settings → Parking rules → *Ticket and receipt printer*
+lists what is connected to the **Site Server** computer; a printer plugged
+into a lane PC is not there. After plugging one in, press **Look again**.
+
+| Printer | How the ticket is sent |
+| --- | --- |
+| USB ticket printer (58 or 80 mm, ESC/POS) without a Windows driver | Straight to the USB port. It is listed as "USB printer" with its port |
+| Ticket printer that Windows has a printer for | ESC/POS through Windows |
+| Office printer (A4, Letter) | One page through its own driver. It cannot cut, and has no roll |
+| Network ticket printer | Its address is under Settings → Integrations |
+
+A USB printer that is not listed at all is not seen by Windows either: try
+another cable or socket, and look in Device Manager. A few cheap models show
+up as a serial (COM) port; those need their maker's Windows driver.
+
 The same settings are on the API: `GET`/`PATCH /settings/ticket`, and
 `GET /settings/ticket/preview` (saved) or `POST` with a draft.
 

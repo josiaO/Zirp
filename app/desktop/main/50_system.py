@@ -796,7 +796,11 @@ class SettingsPage(QWidget):
         pf.addRow("Wait for car to pass barrier", self.passage)
         pf.addRow("Clear unfinished entries after", self.stranded)
         pf.addRow("Text on the exit display", self.prompt)
-        pf.addRow("Ticket and receipt printer", self.printer)
+        chooser=QWidget(); line=QHBoxLayout(chooser); line.setContentsMargins(0, 0, 0, 0); line.addWidget(self.printer, 1)
+        self.printer_again=QPushButton("Look again"); self.printer_again.setObjectName("secondary"); self.printer_again.clicked.connect(self.find_printers)
+        line.addWidget(self.printer_again)
+        pf.addRow("Ticket and receipt printer", chooser)
+        self.printer_note=self._note(""); pf.addRow("", self.printer_note)
         add_help(pf, SETTINGS_HELP["parking"])
         v.addLayout(pf)
         self.park_fixed=self._note(""); self.park_fixed.hide(); v.addWidget(self.park_fixed)
@@ -1268,9 +1272,9 @@ class SettingsPage(QWidget):
         def fetch():
             data=api.get("/settings/parking")
             try:
-                status=api.get("/printers/status")
-            except Exception:
-                status={}
+                status=api.get("/printers/status", timeout=15)
+            except Exception as exc:
+                status={"not_read": friendly_error(exc)}        # the rules are still worth showing; the note says what is missing
             return data, status
         run_task(self, fetch, lambda pair: self._show_parking(*pair),
                  on_error=lambda message, _e: self.park_status.setText(message))
@@ -1288,27 +1292,44 @@ class SettingsPage(QWidget):
         self.park_fixed.setVisible(bool(fixed))
         self.park_fixed.setText("Grey rules are always on at an installed site, so that nobody drives in without a ticket or out without paying. "
                                 "Staff can still open a barrier by hand and give the reason.")
+        network=str(data.get("printer_adapter") or "").lower() in ("escpos", "network")
+        self._show_printers(status, NETWORK_PRINTER if network else str(data.get("printer_name") or status.get("printer_name") or ""))
+        self.park_status.setText("")
+    def find_printers(self):
+        """After plugging one in: look again without losing what is typed above."""
+        run_task(self, lambda: api.get("/printers/status", timeout=15), lambda status: self._show_printers(status or {}, self.printer.currentData() or ""),
+                 buttons=self.printer_again, busy_text="Looking…",
+                 on_error=lambda message, _e: self._show_printers({"not_read": message}, self.printer.currentData() or ""))
+    def _show_printers(self, status, chosen):
         self.printer.clear()
         self.printer.addItem("File only (no paper)", "")
         self.printer.addItem("Network printer (address under Integrations)", NETWORK_PRINTER)
-        network=str(data.get("printer_adapter") or "").lower() in ("escpos", "network")
-        chosen=NETWORK_PRINTER if network else str(data.get("printer_name") or status.get("printer_name") or "")
-        found=network
+        found=chosen==NETWORK_PRINTER
+        usb=False
         for row in status.get("printers") or []:
             name=str(row.get("name") or "")
             if not name: continue
-            label=name
+            label=str(row.get("label") or name)
             extras=[]
-            if row.get("is_usb"): extras.append("USB")
+            if row.get("is_usb"): extras.append("USB"); usb=True
+            if row.get("offline"): extras.append(screen_language.tr("switched off or not connected"))
             if row.get("is_default"): extras.append("default")
-            if extras: label=f"{name}  ({', '.join(extras)})"
+            if extras: label=f"{label}  ({', '.join(extras)})"
             self.printer.addItem(label, name)
             if name==chosen: found=True
         if chosen and not found:
-            self.printer.addItem(chosen, chosen)
+            missing=screen_language.tr("USB printer") if chosen.startswith("usb://") else chosen
+            self.printer.addItem(f"{missing}  ({screen_language.tr('not found now')})", chosen)
         idx=self.printer.findData(chosen)
         self.printer.setCurrentIndex(idx if idx>=0 else 0)
-        self.park_status.setText("")
+        if status.get("not_read"):
+            text=screen_language.tr("The list of printers could not be read: {}").format(screen_language.tr(status["not_read"]))
+        elif not usb:
+            text=screen_language.tr("No USB printer is found on the Site Server computer. Plug it into that computer, switch it on and press Look again. "
+                                    "A printer plugged into another computer cannot be used here.")
+        else:
+            text=screen_language.tr("Pick the printer, press Print test ticket, then save.")
+        self.printer_note.setText(text)
     def _parking_payload(self):
         return {
             "receipt_policy": self.policy.currentData() or self.policy.currentText(),

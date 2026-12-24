@@ -114,9 +114,8 @@ class HardwareReceiptPrinter:
 
     async def get_status(self) -> PrinterStatus:
         health = await self._inner.health()
-        printers = health.get("printers") or []
-        offline = any(row.get("offline") for row in printers if isinstance(row, dict))
-        online = bool(health.get("ok", True)) and not offline
+        # The chosen printer's own state: an office printer elsewhere that is off says nothing about it.
+        online = bool(health.get("ok", True)) and not health.get("offline")
         return PrinterStatus(
             online=online,
             # Unknown, not measured. Keep the compatibility field true while the
