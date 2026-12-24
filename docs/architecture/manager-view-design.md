@@ -96,6 +96,7 @@ includes its start but not its end. Test visits and test payments never count.
 | Cash at risk | Cash taken since that person's or kiosk's last approved close. |
 | Expected cash | Attended desk: cash payments since the last close. Kiosk: face value of the notes, with the change owed by the attendant shown apart. |
 | Cash difference | Counted minus expected. |
+| Failed payments | Mobile prompts sent in the period that brought no money: refused, not answered in time, or a wrong amount. |
 | Waiting payments | Mobile prompts still open after 15 minutes, amounts that did not match, and kiosk cash cases to solve. |
 | Plate corrections | Reads corrected by a person ÷ all reads, by gate. Kept 180 days, like the reads. |
 | QR exits | Exits opened by scanning the ticket. Counted from the day this is installed. |
@@ -161,8 +162,36 @@ Each step is usable alone and gets its own commits and tests.
 7. **Digest.**
 8. **Desktop** Manager page.
 
-Step 1 can change figures you see today (decisions 2 and 3). Before it ships,
-the report will list each old and new definition side by side.
+**Step 1 is done.** These figures changed on the desk Dashboard and in the reports:
+
+| Figure | Before | Now | Effect |
+|---|---|---|---|
+| Money collected | Test payments included | Left out | Lower on a site that used them |
+| Entries | Cancelled entries and test visits included | Left out | Lower or the same |
+| Exits, cars inside | Test visits included | Left out | Lower or the same |
+| Unpaid inside, Dashboard | Casual cars not marked paid | Also those that paid and then stayed longer | Higher or the same |
+| Unpaid inside, reports | Only cars whose fee was already fixed | Every casual car not fully paid | Higher; now equal to the Dashboard |
+| Average stay | Visits closed by a supervisor included | Left out | Usually shorter |
+| Failed payments | Always 0: it looked where failures are never written | Counts the failed prompts | Higher |
+| Method | Office sales had their own names; reports used the raw codes | Cash, Mobile money, Card, Bank, Other | Same money, clearer names |
+| Cash taken by a kiosk | Under the kiosk's service account | Under the kiosk's name | Same money |
+| Payments list and CSV | Newest 500, silently cut | 500 on screen, 200,000 in a file; a cut list says so | The file adds up to the total |
+
+Test payments made earlier in the mobile provider's own test mode were never
+marked, so they cannot be recognised and still count. New ones are marked.
+
+Measured with 1 million visits and 1 million payments over a year, first call,
+without the cache. "Before" is the old code without the new indexes.
+
+| | Before | Now |
+|---|---|---|
+| Dashboard, today | 3.7 s | 0.4 s |
+| Dashboard, 30 days | 7.8 s | 1.4 s |
+| Report, 1 day | 2.5 s | 0.2 s |
+| Report, 30 days | 9.9 s | 1.0 s |
+
+These reports had no plate reads in the test data; the plate accuracy part is
+still counted one read at a time and is moved to the database in step 3.
 
 ## Not included
 
