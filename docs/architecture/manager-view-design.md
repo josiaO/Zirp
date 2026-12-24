@@ -163,6 +163,23 @@ Each step is usable alone and gets its own commits and tests.
 7. **Digest.**
 8. **Desktop** Manager page.
 
+**Step 8 is done:** `app/desktop/manager.py`, the page **Manager** in the desktop
+app. It reads `GET /manager/summary`, `/manager/trends` and `/manager/items`,
+the routes of the back office, so the numbers cannot differ. What the building
+settled:
+
+- **A Manager or Owner sees two pages**, Manager and Reports, and none of the
+  operator's commands in the menu or on the keyboard. An Admin sees Manager as
+  one more page; the operator's Dashboard is unchanged.
+- **What each number counts** is one list of texts in `app/services/manager_items.py`.
+  The desktop shows it as help on the number; the back office, where a phone has
+  no hover text, under "What each number counts".
+- **An item** is asked for once each time it is opened, so there is one line in
+  the audit log for each look. Its plate and photo are cleared when it closes.
+- **When the Site Server does not answer**, the old numbers stay with their time
+  and a red line says that they were not updated.
+- It reads again every minute while it is on the screen, and is in Kiswahili too.
+
 **Step 7 is done:** `app/services/digest.py`, `app/api/digest.py`, migration
 0032, and **Owner digest** under Integrations on the desktop and in the back
 office. It is off until an administrator adds a recipient. What the building

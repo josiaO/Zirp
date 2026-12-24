@@ -37,6 +37,7 @@ Tests: `tests/test_one_source_of_truth.py`.
 | Web page or control | Desktop |
 |---|---|
 | Dashboard, Live Gates, Detections, Sessions, Payments ledger, Vehicles (incl. bulk import and delete), Reports and CSV export, Setup Wizard, Gates, Users & Roles, Kiosk devices, System Health, Settings, Hardware Lab, Testing & Simulation, camera add, edit and calibration, camera-to-gate assignment, plate correction, admit without receipt, kiosk receipt payment | ✓ |
+| Manager home, the list behind each number, one item, trends (back office) | ✓ (Manager) |
 | Tariffs & Schedules: edit tariff | ✓ (Settings → Tariffs) |
 | Tariffs: **quote a stay** (`/fees/quote`) | **added** (Settings → Tariffs → Try the tariff) |
 | **Lane assignment: Edge Node → gate** (`/nodes`, `/nodes/{id}/assignments`) | **added** (Settings → Lanes & modules). Also added: unassign, and revoke a node, which the API already supported. |
