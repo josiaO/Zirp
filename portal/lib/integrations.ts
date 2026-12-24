@@ -1,4 +1,4 @@
-/** What the Site Service sends for the Integrations page (app/api/{public_access,payment_settings,control_center,alerts}.py). */
+/** What the Site Service sends for the Integrations page (app/api/{public_access,payment_settings,control_center,alerts,digest}.py). */
 
 export type MoneyBadge = { id: "live" | "test" | "off"; label: string };
 export type Card = { id: string; title: string; state: "ready" | "attention" | "off"; text: string; badge?: MoneyBadge };
@@ -30,6 +30,11 @@ export type Control = { groups: SettingGroup[]; fields: SettingField[] };
 
 export type Recipient = { channel: "sms" | "email" | "webhook"; to: string; name: string; enabled?: boolean };
 export type AlertSettings = { enabled: boolean; notify_zero_fee: boolean; notify_failed_commands: boolean; recipients: Recipient[] };
+
+export type Digest = {
+  daily: boolean; weekly: boolean; time: string; weekday: number; recipients: Recipient[]; link: string; default_link: string;
+  next: { daily: string | null; weekly: string | null }; last: string; problem: string;
+};
 
 export type CheckResult = { ok: boolean | null; message: string; rows: { name: string; ok: boolean | null; text: string }[] };
 export type PublicAccess = {

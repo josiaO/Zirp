@@ -51,7 +51,7 @@ def test_everything_is_on_one_page(settings_page):
     assert "Integrations" in tabs and "Mobile money" not in tabs and "Alerts" not in tabs
     center = window.integrations
     center.show_data({"groups": [{"id": "sms", "area": "integrations", "title": "SMS", "note": "", "test": "", "test_to": ""}], "fields": []})
-    assert names(center) == ["Overview", "Mobile money", "Internet access", "Alert recipients", "SMS"]
+    assert names(center) == ["Overview", "Mobile money", "Internet access", "Alert recipients", "Owner digest", "SMS"]
 
 
 def test_the_badge_stays_on_screen_in_every_section(settings_page):

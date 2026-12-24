@@ -12,6 +12,8 @@ const JOBS = {
   testSettings: ["POST", "/settings/control/test"],
   saveAlerts: ["PUT", "/settings/alerts"],
   testAlert: ["POST", "/settings/alerts/test"],
+  saveDigest: ["PATCH", "/settings/digest"],
+  sampleDigest: ["POST", "/settings/digest/sample"],
   saveAddress: ["PATCH", "/settings/site"],
   lockAddress: ["POST", "/settings/public-access/lock"],
   checkAddress: ["POST", "/settings/public-access/check"],

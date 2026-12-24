@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { run, type Job, type Outcome } from "@/app/admin/integration-actions";
 import { PageTitle } from "@/components/ui";
 import {
-  recipientFault, type AlertSettings, type Card, type CheckResult, type Control, type MoneyBadge, type PaymentSettings, type PublicAccess,
+  recipientFault, type AlertSettings, type Card, type CheckResult, type Control, type Digest, type MoneyBadge, type PaymentSettings, type PublicAccess,
   type Recipient, type SettingField, type SettingGroup, type Step, type Value,
 } from "@/lib/integrations";
 
@@ -343,8 +343,73 @@ function Alerts({ data }: { data: AlertSettings }) {
   );
 }
 
-export default function Integrations({ cards, payments, control, alerts, access }: {
-  cards: Card[]; payments: PaymentSettings; control: Control; alerts: AlertSettings; access: PublicAccess;
+// --------------------------------------------------------------- owner digest
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+function OwnerDigest({ data }: { data: Digest }) {
+  const { call, busy, panel } = useCalls();
+  const [rows, setRows] = useState<Recipient[]>(data.recipients);
+  const faults = rows.map((row, i) => recipientFault({ ...row, channel: "email" })
+    || (rows.slice(0, i).some((r) => r.to.trim().toLowerCase() === row.to.trim().toLowerCase()) ? "This one is already on the list." : ""));
+  const put = (at: number, part: Partial<Recipient>) => setRows(rows.map((row, i) => (i === at ? { ...row, ...part } : row)));
+  const saved = (row: Recipient) => data.recipients.some((r) => r.to === row.to.trim());
+  return (
+    <Section id="digest" title="Owner digest"
+      note="A short e-mail with the money, the cash, the cars and what needs attention. It has no plates and no photos. The daily one is about the day before, the weekly one about the seven days before.">
+      {data.problem && <p className="text-sm font-medium text-amber-800">{data.problem}</p>}
+      <form className="space-y-4" onSubmit={(e) => {
+        e.preventDefault();
+        const f = new FormData(e.currentTarget);
+        call("saveDigest", {
+          daily: f.get("daily") === "on", weekly: f.get("weekly") === "on", time: String(f.get("time") || "07:00").slice(0, 5), weekday: Number(f.get("weekday")),
+          link: String(f.get("link") || "").trim(), recipients: rows.map((r) => ({ to: r.to.trim(), name: r.name, enabled: r.enabled !== false })),
+        });
+      }}>
+        <Check name="daily" checked={data.daily}>Every day</Check>
+        <Check name="weekly" checked={data.weekly}>Every week</Check>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className={label}>Send at, by the site&apos;s clock<input name="time" type="time" className="input mt-1" defaultValue={data.time} required /></label>
+          <label className={label}>Day of the weekly one
+            <select name="weekday" className="input mt-1" defaultValue={data.weekday}>{WEEKDAYS.map((day, i) => <option key={day} value={i}>{day}</option>)}</select>
+          </label>
+          <label className={`${label} sm:col-span-2`}>Address of the back office, for the link in the e-mail
+            <input name="link" className="input mt-1" defaultValue={data.link} placeholder={data.default_link} />
+          </label>
+        </div>
+        <ul className="space-y-3">
+          {rows.map((row, i) => (
+            <li key={i} className="grid gap-2 rounded-xl border border-line p-3 sm:grid-cols-[auto_1fr_1fr_auto] sm:items-start">
+              <label className="flex items-center gap-2 text-sm sm:pt-3"><input type="checkbox" checked={row.enabled !== false} onChange={(e) => put(i, { enabled: e.target.checked })} />On</label>
+              <div>
+                <input className="input" aria-label={`Digest recipient ${i + 1}: e-mail address`} placeholder="owner@example.com" aria-invalid={!!faults[i]} value={row.to} onChange={(e) => put(i, { to: e.target.value })} />
+                {faults[i] && <p className="mt-1 text-xs font-medium text-rose-700">{faults[i]}</p>}
+              </div>
+              <input className="input" aria-label={`Digest recipient ${i + 1}: name`} placeholder="Who it is" maxLength={80} value={row.name} onChange={(e) => put(i, { name: e.target.value })} />
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="btn-ghost px-3" disabled={busy || !!faults[i] || !saved(row)} title={saved(row) ? undefined : "Save first"}
+                  onClick={() => call("sampleDigest", { to: row.to.trim() }, tested)}>Send a sample now</button>
+                <button type="button" className="btn-ghost px-3" onClick={() => setRows(rows.filter((_, at) => at !== i))}>Remove</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-ghost" onClick={() => setRows([...rows, { channel: "email", to: "", name: "", enabled: true }])}>Add recipient</button>
+          <button className="btn-ghost" disabled={busy || faults.some(Boolean)}>Save digest</button>
+        </div>
+      </form>
+      {panel}
+      <div className="text-sm text-muted">
+        {data.next.daily && <p>Next daily one: {data.next.daily}</p>}
+        {data.next.weekly && <p>Next weekly one: {data.next.weekly}</p>}
+        <p>{data.last}</p>
+      </div>
+    </Section>
+  );
+}
+
+export default function Integrations({ cards, payments, control, alerts, access, digest }: {
+  cards: Card[]; payments: PaymentSettings; control: Control; alerts: AlertSettings; access: PublicAccess; digest: Digest;
 }) {
   return (
     <>
@@ -366,6 +431,7 @@ export default function Integrations({ cards, payments, control, alerts, access 
         <Access data={access} />
         {control.groups.map((g) => <Settings key={g.id} group={g} fields={control.fields.filter((f) => f.group === g.id)} />)}
         <Alerts data={alerts} />
+        <OwnerDigest data={digest} />
       </div>
     </>
   );

@@ -212,6 +212,30 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
             "Nani anapokea ujumbe. Chagua njia, kisha andika namba au anwani na jina. Zima mstari ili kuusitisha bila kuufuta. "
             "Jaribio hutumia kilichoandikwa kwenye mstari. Watu hawa pia huarifiwa kuhusu maombi mapya ya uanachama."),
     },
+    "digest": {
+        "Every day": (
+            "One e-mail a day about the day before. If the server is off at the chosen time, it goes out later the same day.",
+            "Barua pepe moja kwa siku kuhusu siku iliyotangulia. Seva ikiwa imezimwa kwa wakati uliochaguliwa, hutumwa baadaye siku hiyo hiyo."),
+        "Every week": (
+            "One e-mail a week about the seven days before, compared with the seven days before those.",
+            "Barua pepe moja kwa wiki kuhusu siku saba zilizotangulia, ikilinganishwa na siku saba kabla ya hizo."),
+        "Send at": (
+            "By the clock of your site. The morning is best: the day before is then finished and counted.",
+            "Kwa saa ya eneo lako. Asubuhi ni bora: siku iliyotangulia imekwisha na imehesabiwa."),
+        "Day of the weekly one": (
+            "Monday gives you the week from Monday to Sunday.",
+            "Jumatatu hukupa wiki kuanzia Jumatatu hadi Jumapili."),
+        "Address of the back office": (
+            "Used for the link in the e-mail. Empty: this server's name. Type its network address if phones cannot find it by name. "
+            "The link opens on the site's own network or over its VPN, not from the internet.",
+            "Hutumika kwa kiungo kilicho kwenye barua pepe. Tupu: jina la seva hii. Andika anwani yake ya mtandao kama simu haziipati kwa jina. "
+            "Kiungo hufunguka kwenye mtandao wa eneo au VPN yake, si kutoka intaneti."),
+        "Digest recipients": (
+            "Whoever is on this list sees what the site earned. Save first, then send a sample to look at. "
+            "Zirp asks for your password, and tells the alert recipients that this list changed.",
+            "Yeyote kwenye orodha hii huona mapato ya eneo. Hifadhi kwanza, kisha tuma mfano wa kuangalia. "
+            "Zirp huomba nenosiri lako, na huwaarifu wapokeaji wa tahadhari kwamba orodha imebadilika."),
+    },
     "access": {
         "Public address": (
             "The internet name of your payment pages, starting with https://. Tickets and payment links use it. Leave it as it is when drivers only pay "

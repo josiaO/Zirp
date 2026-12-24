@@ -163,6 +163,27 @@ Each step is usable alone and gets its own commits and tests.
 7. **Digest.**
 8. **Desktop** Manager page.
 
+**Step 7 is done:** `app/services/digest.py`, `app/api/digest.py`, migration
+0032, and **Owner digest** under Integrations on the desktop and in the back
+office. It is off until an administrator adds a recipient. What the building
+settled:
+
+- **It covers finished days:** the daily one the day before, the weekly one the
+  seven days before. Its numbers come from the code of the daily-close report,
+  and a test compares them. Open items and the state of the site are of the
+  moment it is made.
+- **Once:** `staff_notifications.dedupe_key` is unique in the database. A second
+  server, a restart or another chosen time on the same day sends no second one.
+- **Late:** a daily one is made up for on the same day, a weekly one until the
+  next. While e-mail fails, Zirp keeps trying for 16 hours, longer than for alerts.
+- **Switched on after the chosen time**, it begins at the next one.
+- **Every change needs the password again**, not only new recipients, and the
+  alert recipients are told. A sample goes only to a saved recipient.
+- **Staff do not see it** in their list of notifications: it holds the site's money.
+- The e-mail is plain text and, for programs that show it, the same words with
+  tables. The text has lines and no columns, because phones do not keep them straight.
+- **The link** uses the server's name, or the address typed in the settings.
+
 **Step 6 is done:** `app/services/site_reports.py` (the tables), `report_pdf.py`
 (the PDF, with ReportLab 5.2.0) and `app/api/report_routes.py` (all report
 routes), with the page **Reports** on the desktop and in the back office. What

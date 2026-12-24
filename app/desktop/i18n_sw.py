@@ -205,6 +205,18 @@ KISWAHILI: dict[str, str] = {
     "Highlight colour (Cyber)": "Rangi ya msisitizo (Cyber)",
     "The highlight colour of the Cyber appearance": "Rangi ya msisitizo ya mwonekano wa Cyber",
     "Integrations": "Miunganisho",
+    "Owner digest": "Muhtasari wa mmiliki",
+    "A short e-mail with the money, the cash, the cars and what needs attention. It has no plates and no photos. It is about finished days: the daily one about the day before, the weekly one about the seven days before.":
+        "Barua pepe fupi yenye mapato, taslimu, magari na yanayohitaji kushughulikiwa. Haina namba za magari wala picha. Inahusu siku zilizokwisha: ya kila siku kuhusu siku iliyotangulia, ya kila wiki kuhusu siku saba zilizotangulia.",
+    "Every day": "Kila siku",
+    "Every week": "Kila wiki",
+    "Send at": "Tuma saa",
+    "Day of the weekly one": "Siku ya ile ya wiki",
+    "Address of the back office": "Anwani ya ofisi ya nyuma",
+    "Digest recipients": "Wapokeaji wa muhtasari",
+    "Send a sample now": "Tuma mfano sasa",
+    "Save digest": "Hifadhi muhtasari",
+    "Owner digest saved.": "Muhtasari wa mmiliki umehifadhiwa.",
     # ---- Setup checklist ----------------------------------------------------
     "Setup checklist": "Orodha ya ukaguzi",
     "What works on this site, what is still to do, and a safe barrier test.":

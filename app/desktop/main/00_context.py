@@ -35,7 +35,7 @@ from app.desktop.kiosk_setup import NO_CODE, SetupCodeDialog, open_kiosk_network
 from app.desktop.control_center import ControlCenter, provider_test_text
 from app.desktop.checklist import ChecklistPage
 from app.desktop.daily_close import DailyClose
-from app.desktop.integrations import CopyLine, InternetAccess, MoneyBadge, Overview, RecipientTable
+from app.desktop.integrations import CopyLine, InternetAccess, MoneyBadge, Overview, OwnerDigest, RecipientTable
 from app.desktop.fold_help import add_help, all_help_button, with_help
 from app.desktop.settings_help import HELP as SETTINGS_HELP
 from app.desktop.cyber import ACCENTS, NAME as CYBER

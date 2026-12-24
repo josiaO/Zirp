@@ -989,11 +989,13 @@ class SettingsPage(QWidget):
         self.money_badge=MoneyBadge()
         self.overview=Overview(lambda key: self.integrations.open_section(key), self.money_badge.show_badge)
         self.access=InternetAccess(self._public_address_saved)
+        self.digest=OwnerDigest()
         self.integrations=ControlCenter("integrations", top=self.money_badge, extras=(
             ("overview", "Overview", self._scroll(self.overview)),
             ("payments-setup", "Mobile money", self._build_payments()),
             ("access", "Internet access", self._scroll(self.access)),
-            ("alerts", "Alert recipients", self._build_alerts())))
+            ("alerts", "Alert recipients", self._build_alerts()),
+            ("digest", "Owner digest", self._scroll(self.digest))))
         self.tabs.addTab(self.integrations, "Integrations")
 
     def _public_address_saved(self, address):
@@ -1175,7 +1177,7 @@ class SettingsPage(QWidget):
             if hasattr(self, "rec_save"):
                 self.load_recognition()
             if hasattr(self, "integrations"):
-                self.integrations.load(); self.overview.load(); self.access.load(); self.advanced.load(); self.kiosk_site.load()
+                self.integrations.load(); self.overview.load(); self.access.load(); self.digest.load(); self.advanced.load(); self.kiosk_site.load()
             if hasattr(self, "dev_save"):
                 self.load_developer()
                 self.dev_data.refresh()

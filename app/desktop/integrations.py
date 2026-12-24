@@ -9,16 +9,16 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTime
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QTableWidget,
-    QVBoxLayout, QWidget,
+    QTimeEdit, QVBoxLayout, QWidget,
 )
 
 from app.desktop.api import api
 from app.desktop.common import run_task, show_status
-from app.desktop.fold_help import add_help
+from app.desktop.fold_help import add_help, with_help
 from app.desktop.settings_help import HELP
 from app.services.recipient_check import checked_address
 
@@ -129,9 +129,9 @@ class RecipientTable(QWidget):
     """Who receives alerts: one row each, checked while typing, with its own test."""
     COLUMNS = ("Use", "Send by", "Address", "Name", "", "")
 
-    def __init__(self, send_test: Callable[[dict, QPushButton], None]):
+    def __init__(self, send_test: Callable[[dict, QPushButton], None], *, channels=CHANNELS, test: str = "Send test", use: str = "Send alerts to this recipient"):
         super().__init__()
-        self.send_test = send_test
+        self.send_test, self.channels, self.test_label, self.use = send_test, channels, test, use
         box = QVBoxLayout(self); box.setContentsMargins(0, 0, 0, 0)
         self.table = QTableWidget(0, len(self.COLUMNS)); self.table.setHorizontalHeaderLabels(list(self.COLUMNS))
         self.table.setAccessibleName("Recipients"); self.table.verticalHeader().hide()
@@ -142,22 +142,23 @@ class RecipientTable(QWidget):
         for column in (2, 3):
             head.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
         self.table.setMinimumHeight(200)
+        self.table.setColumnHidden(1, len(channels) == 1)
         box.addWidget(self.table)
         self.problem = words(); self.problem.setAccessibleName("Recipients to correct"); self.problem.hide(); box.addWidget(self.problem)
         self.add = QPushButton("Add recipient"); self.add.setObjectName("secondary")
-        self.add.clicked.connect(lambda: self.add_row({"channel": "sms"}, focus=True))
+        self.add.clicked.connect(lambda: self.add_row({"channel": self.channels[0][0]}, focus=True))
         box.addWidget(self.add, 0, Qt.AlignmentFlag.AlignLeft)
 
     def add_row(self, row: dict, *, focus: bool = False):
         at = self.table.rowCount(); self.table.insertRow(at)
-        use = QCheckBox("On"); use.setChecked(row.get("enabled", True)); use.setAccessibleName("Send alerts to this recipient")
+        use = QCheckBox("On"); use.setChecked(row.get("enabled", True)); use.setAccessibleName(self.use)
         channel = QComboBox()
-        for value, label in CHANNELS:
+        for value, label in self.channels:
             channel.addItem(label, value)
         channel.setCurrentIndex(max(0, channel.findData(row.get("channel") or "sms"))); channel.setAccessibleName("Send by")
         to = QLineEdit(str(row.get("to") or "")); to.setAccessibleName("Address")
         name = QLineEdit(str(row.get("name") or "")); name.setAccessibleName("Name"); name.setMaxLength(80); name.setPlaceholderText("Who it is")
-        test = QPushButton("Send test"); test.setObjectName("secondary")
+        test = QPushButton(self.test_label); test.setObjectName("secondary")
         remove = QPushButton("Remove"); remove.setObjectName("secondary")
         for column, widget in enumerate((use, channel, to, name, test, remove)):
             self.table.setCellWidget(at, column, widget)
@@ -228,6 +229,75 @@ class RecipientTable(QWidget):
                 faults.append(f"Recipient {at + 1}: {fault}")
         self.problem.setText("\n".join(faults)); self.problem.setVisible(bool(faults))
         return not faults
+
+
+class OwnerDigest(QWidget):
+    """The summary e-mail for owners: who gets it, when, and a sample to look at (app/services/digest.py)."""
+    DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+    def __init__(self):
+        super().__init__()
+        box = QVBoxLayout(self)
+        box.addWidget(words("A short e-mail with the money, the cash, the cars and what needs attention. It has no plates and no photos. "
+                            "It is about finished days: the daily one about the day before, the weekly one about the seven days before.", muted=True))
+        self.problem = words(); self.problem.setAccessibleName("Owner digest: to do first"); self.problem.hide(); box.addWidget(self.problem)
+        self.daily = QCheckBox("Every day"); self.weekly = QCheckBox("Every week")
+        for switch in (self.daily, self.weekly):
+            box.addWidget(with_help(switch, switch.text(), HELP["digest"]))
+        form = QFormLayout()
+        self.time = QTimeEdit(); self.time.setDisplayFormat("HH:mm")
+        self.weekday = QComboBox()
+        for number, name in enumerate(self.DAYS):
+            self.weekday.addItem(name, number)
+        self.link = QLineEdit(); self.link.setMinimumWidth(320)
+        for editor in (self.time, self.weekday):           # scrolling the page must not change them
+            editor.setFocusPolicy(Qt.FocusPolicy.StrongFocus); editor.wheelEvent = lambda event: event.ignore()
+        form.addRow("Send at", self.time); form.addRow("Day of the weekly one", self.weekday); form.addRow("Address of the back office", self.link)
+        add_help(form, HELP["digest"]); box.addLayout(form)
+        box.addWidget(with_help(QLabel("Digest recipients"), "Digest recipients", HELP["digest"]))
+        self.recipients = RecipientTable(self.sample, channels=(("email", "E-mail"),), test="Send a sample now", use="Send the digest to this recipient")
+        box.addWidget(self.recipients)
+        self.save_button = QPushButton("Save digest"); self.save_button.clicked.connect(self.save)
+        box.addWidget(self.save_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.status = words(); box.addWidget(self.status)
+        self.facts = words(muted=True); box.addWidget(self.facts); box.addStretch(1)
+
+    def load(self):
+        run_task(self, lambda: api.get("/settings/digest"), self.show_data, on_error=lambda message, _e: self.status.setText(message))
+
+    def show_data(self, data: dict | None):
+        data = data or {}
+        self.daily.setChecked(bool(data.get("daily"))); self.weekly.setChecked(bool(data.get("weekly")))
+        self.time.setTime(QTime.fromString(str(data.get("time") or "07:00"), "HH:mm"))
+        self.weekday.setCurrentIndex(max(0, self.weekday.findData(data.get("weekday") or 0)))
+        self.link.setText(data.get("link") or ""); self.link.setPlaceholderText(data.get("default_link") or "")
+        self.recipients.show_rows(data.get("recipients"))
+        self.problem.setText(data.get("problem") or ""); self.problem.setVisible(bool(data.get("problem")))
+        following = data.get("next") or {}
+        self.facts.setText("\n".join([*(f"Next {kind} one: {following[kind]}" for kind in ("daily", "weekly") if following.get(kind)),
+                                      str(data.get("last") or "")]))
+
+    def save(self):
+        if not self.recipients.check():
+            self.status.setText("Correct the marked recipients first."); return
+        change = {"daily": self.daily.isChecked(), "weekly": self.weekly.isChecked(), "time": self.time.time().toString("HH:mm"),
+                  "weekday": self.weekday.currentData(), "link": self.link.text().strip(),
+                  "recipients": [{key: row[key] for key in ("to", "name", "enabled")} for row in self.recipients.rows()]}
+        self.status.setText("Saving…")
+
+        def done(data):
+            self.show_data(data); self.status.setText("Owner digest saved."); show_status(self, "Owner digest saved.")
+
+        run_task(self, lambda: api.patch("/settings/digest", change), done, buttons=self.save_button, busy_text="Saving…",
+                 on_error=lambda message, _e: self.status.setText(message))
+
+    def sample(self, recipient: dict, button: QPushButton):
+        from app.desktop.control_center import provider_test_text
+
+        self.status.setText(f"Sending a sample to {recipient['to']}…")
+        run_task(self, lambda: api.post("/settings/digest/sample", {"to": recipient["to"]}, timeout=60),
+                 lambda result: self.status.setText(provider_test_text(result)), buttons=button, busy_text="Sending…",
+                 on_error=lambda message, _e: self.status.setText(message))
 
 
 def check_text(result: dict | None) -> str:
