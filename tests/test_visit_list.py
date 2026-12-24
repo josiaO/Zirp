@@ -98,3 +98,29 @@ def test_limits_stay_bounded(client):
 
 def test_browsing_still_needs_the_permission(client):
     assert client.get("/sessions?open_only=true&photos=false", headers={"Authorization": ""}).status_code == 401
+
+
+def test_the_sign_in_check_asks_the_database_twice_not_four_times():
+    """It runs before every request of every screen: the sign-in, then the person with the roles."""
+    from sqlalchemy import event
+
+    from app.security import _token_hash, load_user_from_token, user_permissions
+    from app.models import AuthSession
+
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        roles = [Role(name="A", permissions_csv="sessions.view"), Role(name="B", permissions_csv="fees.view")]
+        user, nobody = User(username="two", password_hash="x"), User(username="none", password_hash="x")
+        db.add_all([*roles, user, nobody])
+        db.flush()
+        db.add_all([UserRole(user_id=user.id, role_id=role.id) for role in roles])
+        db.add_all([AuthSession(user_id=who.id, token_hash=_token_hash(who.username), expires_at=NOW + timedelta(hours=12)) for who in (user, nobody)])
+        db.commit()
+    asked = []
+    event.listen(engine, "before_cursor_execute", lambda _c, _cur, statement, *_a: asked.append(statement))
+    with Session(engine) as db:
+        assert user_permissions(load_user_from_token(db, "two")) == {"sessions.view", "fees.view"}
+        assert len(asked) == 2
+        assert user_permissions(load_user_from_token(db, "none")) == set()
+    engine.dispose()

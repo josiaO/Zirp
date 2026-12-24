@@ -13,7 +13,7 @@ from argon2.exceptions import InvalidHash, VerificationError, VerifyMismatchErro
 from fastapi import Depends, HTTPException, Query, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .db import get_db, short_session
 from .models import AuthSession, Node, Role, User, UserRole, UserStatus
@@ -267,11 +267,12 @@ def _user_for_session(db: Session, row: AuthSession | None, *, password_change_d
     if expires_at < datetime.now(timezone.utc):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
     _renew_session_in_use(db, row, expires_at)
-    user = db.scalar(
+    # Every signed-in request comes through here: the person and the roles in one question, not three.
+    user = db.scalars(
         select(User)
-        .options(selectinload(User.roles).selectinload(UserRole.role))
+        .options(joinedload(User.roles).joinedload(UserRole.role))
         .where(User.id == row.user_id)
-    )
+    ).unique().one_or_none()
     if not user or user.status != UserStatus.ACTIVE.value:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account unavailable")
     if user.must_change_password and not password_change_due:
