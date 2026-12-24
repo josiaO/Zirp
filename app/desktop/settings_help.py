@@ -49,6 +49,12 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
         "Support contact": (
             "A phone number or e-mail address shown on the driver's payment page under \"Need help?\". The ticket has its own help phone under Tickets.",
             "Namba ya simu au barua pepe inayoonekana kwenye ukurasa wa malipo wa dereva chini ya \"Unahitaji msaada?\". Tiketi ina simu yake ya msaada chini ya Tiketi."),
+        "Parking spaces": (
+            "How many cars fit. The Manager view then shows how full the site is. Not set: only the number of cars inside. It never stops a car.",
+            "Magari mangapi yanatosha. Mwonekano wa Meneja huonyesha eneo limejaa kiasi gani. Bila kuwekwa: idadi ya magari tu. Haizuii gari kamwe."),
+        "Long stay after": (
+            "A paying visitor's car inside longer than this is listed for the manager as \"entry without exit\". Nothing happens to the visit itself.",
+            "Gari la mgeni anayelipa likikaa ndani zaidi ya muda huu huorodheshwa kwa meneja kama \"kuingia bila kutoka\". Ziara yenyewe haibadiliki."),
     },
     "parking": {
         "Entry receipt": (

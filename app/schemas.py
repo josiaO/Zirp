@@ -293,6 +293,8 @@ class SitePolicyUpdate(BaseModel):
     branding: str | None = None
     support_contacts: str | None = None
     public_base_url: str | None = None
+    capacity: int | None = Field(default=None, ge=0, le=100_000)
+    long_stay_hours: int | None = Field(default=None, ge=1, le=720)
 
 
 class MigrationFlagsUpdate(BaseModel):

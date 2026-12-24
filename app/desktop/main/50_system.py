@@ -747,6 +747,10 @@ class SettingsPage(QWidget):
         form.addRow("Plate validation", self.plate_validation)
         form.addRow("Public receipt URL (QR scans)", self.public_base_url)
         form.addRow("Support contact", self.support_contacts)
+        self.capacity=QSpinBox(); self.capacity.setRange(0, 100_000); self.capacity.setSpecialValueText("Not set")
+        self.long_stay=QSpinBox(); self.long_stay.setRange(1, 720); self.long_stay.setSuffix(" h"); self.long_stay.setValue(24)
+        form.addRow("Parking spaces", self.capacity)
+        form.addRow("Long stay after", self.long_stay)
         add_help(form, SETTINGS_HELP["site"])
         v.addLayout(form)
         self.site_save=QPushButton("Save site settings"); self.site_save.clicked.connect(self.save_site)
@@ -756,7 +760,7 @@ class SettingsPage(QWidget):
             # settings.view users can correct the site clock/display locale,
             # but cannot change fee currency, plate policy, or public QR host.
             for field in (self.site_name, self.currency, self.currency_precision, self.plate_validation,
-                          self.public_base_url, self.support_contacts):
+                          self.public_base_url, self.support_contacts, self.capacity, self.long_stay):
                 field.setEnabled(False)
             self.timezone.setPlaceholderText("Africa/Dar_es_Salaam or UTC")
         self.site_status=self._status_label(); v.addWidget(self.site_status)
@@ -1209,6 +1213,9 @@ class SettingsPage(QWidget):
         if getattr(self, "support_contacts", None) is not None:
             contacts=data.get("support_contacts")
             self.support_contacts.setText(contacts if isinstance(contacts, str) else "")
+        if getattr(self, "capacity", None) is not None:
+            self.capacity.setValue(int(data.get("capacity") or 0))
+            self.long_stay.setValue(int(data.get("long_stay_hours") or 24))
         self.site_status.setText(
             f"Server clock (UTC): {clock.get('server_time_utc', '—')} · "
             f"Site clock ({clock.get('timezone', data.get('timezone') or 'UTC')}): {clock.get('site_time', '—')}"
@@ -1236,6 +1243,8 @@ class SettingsPage(QWidget):
                 payload["currency_precision"]=self.currency_precision.value()
             if getattr(self, "support_contacts", None) is not None:
                 payload["support_contacts"]=self.support_contacts.text().strip()
+            if getattr(self, "capacity", None) is not None:
+                payload.update({"capacity": self.capacity.value(), "long_stay_hours": self.long_stay.value()})
         if getattr(self, "date_format", None) is not None:
             payload["date_format"]=self.date_format.currentText().strip()
         if getattr(self, "time_format", None) is not None:
