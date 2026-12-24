@@ -13,6 +13,9 @@ cryptography
 shiboken6
 PySide6_Essentials
 pillow
+# Reports as PDF (app/services/report_pdf.py), made on the Site Server itself.
+reportlab
+charset-normalizer
 numpy
 opencv-python-headless>=4.9.0.80,<5
 # Pin the Windows CPU provider to the field-tested build.  Newer unpinned

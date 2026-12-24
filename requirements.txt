@@ -9,6 +9,7 @@ argon2-cffi-bindings==26.1.0
 argon2-cffi==25.1.0
 certifi==2026.7.22
 cffi==2.1.1
+charset-normalizer==3.5.3
 cryptography==51.0.1
 click==8.4.2
 fast-alpr==0.4.0
@@ -31,7 +32,7 @@ onnxruntime==1.29.0
 open-image-models==0.6.0
 opencv-python-headless==4.14.0.94
 packaging==26.3
-pillow==12.3.0
+pillow==13.0.0
 pluggy==1.6.0
 protobuf==7.36.0
 psycopg[binary]==3.3.6
@@ -49,6 +50,7 @@ python-multipart==0.0.32
 PyYAML==6.0.3
 qrcode==8.2
 pyserial==3.5
+reportlab==5.2.0
 rich==15.0.0
 shiboken6==6.11.2
 SQLAlchemy==2.0.52

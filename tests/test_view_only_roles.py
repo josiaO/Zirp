@@ -23,7 +23,7 @@ OWN_SIGN_IN = {
 }
 MAY_READ = {
     "/auth/me", "/auth/second-factor", "/modules/navigation",
-    "/reports/summary", "/reports/export.csv", "/reports/payments.csv",
+    "/reports/summary", "/reports/export.csv", "/reports/export.pdf", "/reports/payments.csv", "/reports/options", "/reports/daily-close", "/reports/monthly",
     "/manager/summary", "/manager/trends", "/manager/items",
 }
 ONLY_MANAGER = {"/manager/items/{kind}/{number}"}       # one item with its plate and photo
@@ -140,7 +140,7 @@ def test_routes_without_a_sign_in_are_all_known(site):
 def test_reports_without_plates(site, role):
     _app, client, tokens = site
     for path in ("/reports/summary", "/reports/export.csv?kind=outstanding", "/reports/export.csv?kind=seasons",
-                 "/reports/export.csv?kind=exceptions", "/reports/payments.csv"):
+                 "/reports/export.csv?kind=exceptions", "/reports/payments.csv", "/reports/daily-close", "/reports/monthly"):
         answer = client.get(path, headers=tokens[role])
         assert answer.status_code == 200, path
         assert not re.search(r"TEST00\d", answer.text), path

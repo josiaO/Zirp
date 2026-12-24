@@ -193,6 +193,27 @@ def _names(db: Session) -> tuple[dict[int, str], dict[int, str]]:
             {number: name or "Kiosk" for number, name in db.execute(select(KioskDevice.id, KioskDevice.name)).all()})
 
 
+def between(db: Session, start: datetime, end: datetime, site: int | None = None, *more: Any) -> tuple[list[CashClose], set[int], set[int]]:
+    """Every count made in a period, the ids of those that count, and the ids nobody corrected.
+
+    A correction belongs to the moment of the count it corrects. Until it is approved, the approved one before it counts.
+    """
+    rows = list(db.scalars(select(CashClose).where(
+        *more, *(() if site is None else (CashClose.site_id == site,)), CashClose.closed_at >= start, CashClose.closed_at < end)
+        .order_by(CashClose.closed_at, CashClose.root_id.is_not(None), CashClose.id)))
+    chains: dict[int, list[CashClose]] = {}
+    for row in rows:
+        chains.setdefault(row.root_id or row.id, []).append(row)
+    valid = {(next((row for row in reversed(chain) if row.state == APPROVED), None) or chain[-1]).id for chain in chains.values()}
+    return rows, valid, {chain[-1].id for chain in chains.values()}
+
+
+def namer(db: Session) -> tuple[Any, dict[int, str]]:
+    """(the name of whose cash a close is, every person's name)"""
+    people, kiosks = _names(db)
+    return lambda row: (kiosks.get(row.kiosk_device_id, "Kiosk") if row.kiosk_device_id else people.get(row.user_id, "") or figures.NO_OPERATOR), people
+
+
 def report(db: Session, user: User, day: date | None = None, *, site: int | None = None, now: datetime | None = None) -> dict[str, Any]:
     """One day's closes, what waits for approval, and who took cash and has not counted it.
 
@@ -210,23 +231,18 @@ def report(db: Session, user: User, day: date | None = None, *, site: int | None
         start, end = first.astimezone(timezone.utc), (first + timedelta(days=1)).astimezone(timezone.utc)
     except OverflowError as exc:
         raise _error(400, "bad_day", "There is no such day.") from exc
-    people, kiosks = _names(db)
+    name, people = namer(db)
     several = len(rows) > 1
     site_names = {row.id: row.name for row in rows}
 
     mine = () if all_of_it else (CashClose.user_id == me,)
     here = () if site is None else (CashClose.site_id == site,)
-    of_day = list(db.scalars(select(CashClose).where(*mine, *here, CashClose.closed_at >= start, CashClose.closed_at < end)
-                             .order_by(CashClose.closed_at, CashClose.root_id.is_not(None), CashClose.id)))
+    of_day, valid, newest = between(db, start, end, site, *mine)
     later = aliased(CashClose)
     waiting = list(db.scalars(select(CashClose).where(
         *mine, *here, CashClose.state == COUNTED, or_(CashClose.closed_at < start, CashClose.closed_at >= end),
         ~select(later.id).where(later.corrects_id == CashClose.id).exists()).order_by(CashClose.closed_at.desc()).limit(WAITING_SHOWN)))
-    chains: dict[int, list[CashClose]] = {}
-    for row in of_day:
-        chains.setdefault(row.root_id or row.id, []).append(row)
-    valid = {(next((row for row in reversed(chain) if row.state == APPROVED), None) or chain[-1]).id for chain in chains.values()}
-    newest = {chain[-1].id for chain in chains.values()} | {row.id for row in waiting}
+    newest |= {row.id for row in waiting}
 
     money = lambda amount: {"value": float(amount), "label": format_money(amount, policy)}  # noqa: E731
 
@@ -235,7 +251,7 @@ def report(db: Session, user: User, day: date | None = None, *, site: int | None
         open_row = row.state == COUNTED and row.id in newest
         status = "waiting" if open_row else "approved" if row.id in valid else "corrected"
         return {
-            "id": row.id, "who": _key(row.user_id, row.kiosk_device_id), "name": _name(row.user_id, row.kiosk_device_id),
+            "id": row.id, "who": _key(row.user_id, row.kiosk_device_id), "name": name(row),
             "site": site_names.get(row.site_id) if several else None, "state": row.state, "status": status, "counts": row.id in valid, "corrects": row.corrects_id,
             "since_label": format_when(row.period_start, policy) if row.period_start else None, "until_label": format_when(row.closed_at, policy),
             "payments": row.payments_count, "expected": money(row.expected_amount), "counted": money(row.counted_amount),
@@ -244,9 +260,6 @@ def report(db: Session, user: User, day: date | None = None, *, site: int | None
             "approved_by": people.get(row.approved_by) or "", "approved_label": format_when(row.approved_at, policy) if row.approved_at else None,
             "may_approve": all_of_it and open_row and _refusal(user, row) is None, "refusal": _refusal(user, row) if all_of_it and open_row else None,
             "may_correct": all_of_it and row.id in newest and row.user_id != me}
-
-    def _name(person: int | None, kiosk: int | None) -> str:
-        return kiosks.get(kiosk, "Kiosk") if kiosk else people.get(person, "") or figures.NO_OPERATOR
 
     uncounted = []
     for place in rows:

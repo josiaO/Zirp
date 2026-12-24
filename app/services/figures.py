@@ -177,8 +177,28 @@ def collected(db: Session, start: datetime, end: datetime, site: int | None = No
     return Sum(int(count or 0), _money(amount))
 
 
-def takings(db: Session, start: datetime, end: datetime, site: int | None = None, *, gates: bool = False) -> Takings:
-    """With ``gates`` each row has the gate its visit came in by (None without a visit) in place of its time."""
+def chosen(db: Session, *, gate: int | None = None, taker: str | None = None, method: str | None = None) -> tuple:
+    """Payments of one entry gate, one person or kiosk ("person:5", "kiosk:2", "nobody") and one of the five methods."""
+    out: list[Any] = []
+    if gate is not None:
+        visits = aliased(ParkingSession)
+        out.append(PaymentTransaction.session_id.in_(select(visits.id).where(func.coalesce(visits.entry_gate_id, visits.gate_id) == gate)))
+    if taker:
+        kind, _, number = taker.partition(":")
+        in_kiosk = func.coalesce(PaymentTransaction.provider_id, "") == "kiosk_cash"
+        if kind == "kiosk":
+            out += [in_kiosk, PaymentTransaction.extra["device_id"].as_string() == (db.scalar(select(KioskDevice.device_id).where(KioskDevice.id == int(number))) or "")]
+        else:
+            out += [~in_kiosk, PaymentTransaction.operator_id.is_(None) if kind == "nobody" else PaymentTransaction.operator_id == int(number)]
+    if method:
+        written = func.upper(func.trim(func.coalesce(PaymentTransaction.method, "")))
+        codes = [prefix + code for code, name in _METHODS.items() if method == OTHER or name == method for prefix in ("", "DESK_")]
+        out.append(written.not_in(codes) if method == OTHER else written.in_(codes))
+    return tuple(out)
+
+
+def takings(db: Session, start: datetime, end: datetime, site: int | None = None, *, gates: bool = False, more: tuple = ()) -> Takings:
+    """With ``gates`` each row has the gate its visit came in by (None without a visit) in place of its time. ``more``: see ``chosen``."""
     slot = (_GATE if gates else slot_of(PaymentTransaction.confirmed_at)).label("slot")
     kind = PaymentTransaction.extra["kind"].as_string().label("kind")
     kiosk = case((PaymentTransaction.provider_id == "kiosk_cash",
@@ -187,20 +207,42 @@ def takings(db: Session, start: datetime, end: datetime, site: int | None = None
     query = select(func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount), *groups)
     if gates:
         query = query.outerjoin(ParkingSession, ParkingSession.id == PaymentTransaction.session_id)
-    found = db.execute(query.where(*counted_payments(start, end, site)).group_by(*groups)).all()
-    people = dict(db.execute(select(User.id, User.username)).all()) if found else {}
-    kiosks = dict(db.execute(select(KioskDevice.device_id, KioskDevice.name)).all()) if found else {}
-
-    def taker(operator_id: int | None, device: str | None) -> str:
-        if device is not None:
-            return kiosks.get(device) or device or "Kiosk"
-        return people.get(operator_id) or NO_OPERATOR
-
+    found = db.execute(query.where(*counted_payments(start, end, site), *more).group_by(*groups)).all()
+    taker = _takers(db)
     return Takings(
         _Row(0 if gates else int(at), method_name(method), SUBSCRIPTIONS if what == SUBSCRIPTIONS else PARKING,
              taker(operator_id, device), int(count), _money(amount), at if gates else None)
         for count, amount, at, method, what, operator_id, device in found
     )
+
+
+def _takers(db: Session) -> Callable[[int | None, str | None], str]:
+    people = dict(db.execute(select(User.id, User.username)).all())
+    kiosks = dict(db.execute(select(KioskDevice.device_id, KioskDevice.name)).all())
+
+    def name(operator_id: int | None, device: str | None) -> str:
+        """The kiosk for its own cash, else the person who was signed in."""
+        if device is not None:
+            return kiosks.get(device) or device or "Kiosk"
+        return people.get(operator_id) or NO_OPERATOR
+    return name
+
+
+def cash_by_close(db: Session, start: datetime, end: datetime, site: int | None = None) -> dict[str, tuple[Decimal, Decimal, Decimal]]:
+    """The cash collected in a period by who took it: not counted, counted and waiting, in an approved close.
+
+    A correction keeps the payments with the first count, so any approved row of the chain makes them approved.
+    """
+    approved = select(func.coalesce(CashClose.root_id, CashClose.id)).where(CashClose.state == CLOSE_APPROVED)
+    state = case((CashClosePayment.close_id.is_(None), 0), (CashClosePayment.close_id.in_(approved), 2), else_=1).label("state")
+    kiosk = case((_IN_KIOSK, func.coalesce(PaymentTransaction.extra["device_id"].as_string(), "")), else_=None).label("kiosk")
+    name, found = _takers(db), {}
+    for person, device, place, amount in db.execute(
+            select(PaymentTransaction.operator_id, kiosk, state, func.sum(PaymentTransaction.amount))
+            .outerjoin(CashClosePayment, CashClosePayment.transaction_id == PaymentTransaction.id)
+            .where(*counted_payments(start, end, site), _IS_CASH).group_by(PaymentTransaction.operator_id, kiosk, state)).all():
+        found.setdefault(name(person, device), [Decimal("0.00")] * 3)[place] += _money(amount)
+    return {who: tuple(parts) for who, parts in found.items()}
 
 
 def taken_back(start: datetime, end: datetime, site: int | None = None) -> tuple:
@@ -209,10 +251,10 @@ def taken_back(start: datetime, end: datetime, site: int | None = None) -> tuple
             *_of_site(PaymentTransaction, site, bought=Subscription.transaction_id))
 
 
-def reversed_payments(db: Session, start: datetime, end: datetime, site: int | None = None) -> Sum:
+def reversed_payments(db: Session, start: datetime, end: datetime, site: int | None = None, *, more: tuple = ()) -> Sum:
     """Money the provider reported as taken back, by the time of that report. Not subtracted from ``collected``."""
     count, amount = db.execute(
-        select(func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount)).where(*taken_back(start, end, site))
+        select(func.count(PaymentTransaction.id), func.sum(PaymentTransaction.amount)).where(*taken_back(start, end, site), *more)
     ).one()
     return Sum(int(count or 0), _money(amount))
 
@@ -391,16 +433,18 @@ _UNPAID = and_(_CASUAL, _OWES)
 _STAY = _epoch(ParkingSession.exit_time) - _epoch(ParkingSession.entry_time)
 
 
-def _visits_of(site: int | None) -> tuple:
-    return () if site is None else (ParkingSession.site_id == site,)
+def _visits_of(site: int | None, gate: int | None = None, passed=None) -> tuple:
+    """``passed``: which gate is meant, the one of the entry unless told otherwise."""
+    return (*(() if site is None else (ParkingSession.site_id == site,)),
+            *(() if gate is None else ((_GATE if passed is None else passed) == gate,)))
 
 
-def entered(start: datetime, end: datetime, site: int | None = None) -> tuple:
-    return (*_REAL, ParkingSession.entry_time >= start, ParkingSession.entry_time < end, *_visits_of(site))
+def entered(start: datetime, end: datetime, site: int | None = None, gate: int | None = None) -> tuple:
+    return (*_REAL, ParkingSession.entry_time >= start, ParkingSession.entry_time < end, *_visits_of(site, gate))
 
 
-def left(start: datetime, end: datetime, site: int | None = None) -> tuple:
-    return (*_REAL, ParkingSession.exit_time >= start, ParkingSession.exit_time < end, *_visits_of(site))
+def left(start: datetime, end: datetime, site: int | None = None, gate: int | None = None) -> tuple:
+    return (*_REAL, ParkingSession.exit_time >= start, ParkingSession.exit_time < end, *_visits_of(site, gate, _EXIT_GATE))
 
 
 def left_free(start: datetime, end: datetime, site: int | None = None) -> tuple:
@@ -411,8 +455,8 @@ def left_unpaid(start: datetime, end: datetime, site: int | None = None) -> tupl
     return (*left(start, end, site), _UNPAID)
 
 
-def inside(site: int | None = None) -> tuple:
-    return (_OPEN, *_REAL, *_visits_of(site))
+def inside(site: int | None = None, gate: int | None = None) -> tuple:
+    return (_OPEN, *_REAL, *_visits_of(site, gate))
 
 
 def inside_unpaid(site: int | None = None) -> tuple:
@@ -424,8 +468,8 @@ def no_exit(now: datetime, hours: int, site: int | None = None) -> tuple:
     return (*inside(site), _CASUAL, ParkingSession.entry_time < now - timedelta(hours=hours))
 
 
-def entries(db: Session, start: datetime, end: datetime, site: int | None = None, *, casual: bool = False) -> int:
-    return int(db.scalar(select(func.count(ParkingSession.id)).where(*entered(start, end, site), *([_CASUAL] if casual else []))) or 0)
+def entries(db: Session, start: datetime, end: datetime, site: int | None = None, *, casual: bool = False, gate: int | None = None) -> int:
+    return int(db.scalar(select(func.count(ParkingSession.id)).where(*entered(start, end, site, gate), *([_CASUAL] if casual else []))) or 0)
 
 
 @dataclass(frozen=True)
@@ -438,7 +482,7 @@ class Exits:
     average_stay: int | None    # seconds, without the visits a supervisor closed
 
 
-def exits(db: Session, start: datetime, end: datetime, site: int | None = None) -> Exits:
+def exits(db: Session, start: datetime, end: datetime, site: int | None = None, *, gate: int | None = None) -> Exits:
     by_supervisor, stay, unpaid = ParkingSession.closed_by_supervisor.is_(True), _STAY, _UNPAID
 
     def many(condition):
@@ -449,7 +493,7 @@ def exits(db: Session, start: datetime, end: datetime, site: int | None = None) 
                many(unpaid),
                func.sum(case((unpaid, ParkingSession.amount_due - ParkingSession.amount_paid), else_=0)),
                func.avg(case((and_(ParkingSession.closed_by_supervisor.is_not(True), stay >= 0), stay), else_=None)))
-        .where(*left(start, end, site))
+        .where(*left(start, end, site, gate))
     ).one()
     return Exits(int(count or 0), int(closed), int(free), int(owing), _money(amount),
                  int(average) if average is not None else None)
@@ -462,10 +506,10 @@ class Inside:
     unpaid: int      # casual and not fully paid; the fee may not be fixed yet
 
 
-def inside_now(db: Session, site: int | None = None) -> Inside:
+def inside_now(db: Session, site: int | None = None, *, gate: int | None = None) -> Inside:
     count, casual, unpaid = db.execute(
         select(func.count(ParkingSession.id), func.sum(case((_CASUAL, 1), else_=0)),
-               func.sum(case((_NOT_PAID, 1), else_=0))).where(*inside(site))
+               func.sum(case((_NOT_PAID, 1), else_=0))).where(*inside(site, gate))
     ).one()
     return Inside(int(count or 0), int(casual or 0), int(unpaid or 0))
 
@@ -642,8 +686,8 @@ def _text(*path: str):
     return func.upper(func.trim(func.coalesce(cast(field.as_string(), String), "")))
 
 
-def reads(start: datetime, end: datetime, site: int | None = None) -> tuple:
-    return (VehicleCapture.created_at >= start, VehicleCapture.created_at < end,
+def reads(start: datetime, end: datetime, site: int | None = None, gate: int | None = None) -> tuple:
+    return (VehicleCapture.created_at >= start, VehicleCapture.created_at < end, *(() if gate is None else (VehicleCapture.gate_id == gate,)),
             *(() if site is None else (VehicleCapture.gate_id.in_(select(Gate.id).where(Gate.site_id == site)),)))
 
 
@@ -668,7 +712,7 @@ class Accuracy:
     held: int
 
 
-def accuracy(db: Session, start: datetime, end: datetime, site: int | None = None) -> Accuracy:
+def accuracy(db: Session, start: datetime, end: datetime, site: int | None = None, *, gate: int | None = None) -> Accuracy:
     camera = func.coalesce(func.nullif(_text("fusion", "native_plate"), ""), _text("native_plate"))
     zirp = func.coalesce(func.nullif(_text("fusion", "local_plate"), ""), _text("local_plate"))
     yes = lambda *path: _text(*path).in_(("TRUE", "1"))  # noqa: E731
@@ -678,7 +722,7 @@ def accuracy(db: Session, start: datetime, end: datetime, site: int | None = Non
         func.count(VehicleCapture.id), many(both), many(and_(both, camera == zirp)),
         many(or_(and_(both, camera != zirp), and_(~both, yes("fusion", "disagreed")))),
         many(_text("operator_plate") != ""), many(or_(yes("needs_review"), yes("pending_confirmation"))),
-    ).where(*reads(start, end, site))).one()
+    ).where(*reads(start, end, site, gate))).one()
     return Accuracy(*(int(value or 0) for value in row))
 
 

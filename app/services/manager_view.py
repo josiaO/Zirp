@@ -48,7 +48,7 @@ def only(rows: list[Site], site: int | None) -> int | None:
 
 def _choices(rows: list[Site], policy: dict[str, Any]) -> list[dict[str, Any]]:
     """Every site, for the page's filter: also those the filter leaves out now."""
-    return [{"id": row.id, "name": _name(row, policy)} for row in rows]
+    return [{"id": row.id, "name": site_name(row, policy)} for row in rows]
 
 
 def gate_names(db: Session) -> dict[int, str]:
@@ -71,7 +71,7 @@ def _iso(when: datetime | None) -> str | None:
     return None if when is None else (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).isoformat()
 
 
-def _name(row: Site, policy: dict[str, Any]) -> str:
+def site_name(row: Site, policy: dict[str, Any]) -> str:
     return str(policy.get("name") or row.name) if row.id == int(policy.get("site_id") or DEFAULT_SITE_ID) else row.name
 
 
@@ -90,7 +90,7 @@ def _day_names(start: datetime, count: int) -> list[str]:
     return [(start + timedelta(days=index)).date().isoformat() for index in range(count)]
 
 
-class _Words:
+class Words:
     """Money, times and changes in the site's own way of writing."""
 
     def __init__(self, policy: dict[str, Any], now: datetime) -> None:
@@ -105,7 +105,7 @@ class _Words:
 
 # -------------------------------------------------------------------- money
 
-def _splits(words: _Words, takings: figures.Takings, gates: dict[int, str]) -> dict[str, Any]:
+def _splits(words: Words, takings: figures.Takings, gates: dict[int, str]) -> dict[str, Any]:
     def split(parts: dict[Any, figures.Sum]) -> list[dict[str, Any]]:
         found = sorted(parts.items(), key=lambda item: (-item[1].amount, str(item[0])))
         return [{"name": str(name), "count": part.count, **words.money(part.amount)} for name, part in found if part.count]
@@ -118,7 +118,7 @@ def _splits(words: _Words, takings: figures.Takings, gates: dict[int, str]) -> d
     return {"methods": split(takings.by_method()), "taken_by": split(takings.by_taker()), "gates": split(takings.by(gate))}
 
 
-def _money(db: Session, words: _Words, bounds: dict[str, Any], site: int | None, gates: dict[int, str]) -> dict[str, Any]:
+def _money(db: Session, words: Words, bounds: dict[str, Any], site: int | None, gates: dict[int, str]) -> dict[str, Any]:
     now, policy = words.now, words.policy
 
     def so_far(period: str) -> tuple[Decimal, Decimal]:
@@ -164,7 +164,7 @@ def _money(db: Session, words: _Words, bounds: dict[str, Any], site: int | None,
     }
 
 
-def _line(db: Session, words: _Words, site: int | None) -> dict[str, Any]:
+def _line(db: Session, words: Words, site: int | None) -> dict[str, Any]:
     """Money of the last 30 days, and which finished days were unusual for their weekday."""
     count = LINE_DAYS + 28
     start, edges = _days(words.now, words.policy, count)
@@ -192,7 +192,7 @@ def _free_seconds(db: Session, site: int | None) -> int:
     return max(int(rules.get("free_day_seconds") or 0), int(rules.get("free_night_seconds") or 0))
 
 
-def _leaks(db: Session, words: _Words, bounds: dict[str, Any], site: int | None, gates: dict[int, str]) -> dict[str, Any]:
+def leaks(db: Session, words: Words, bounds: dict[str, Any], site: int | None, gates: dict[int, str]) -> dict[str, Any]:
     start, end = bounds["start"], bounds["end"]
     free, unpaid = figures.left_split(db, start, end, site, free_seconds=_free_seconds(db, site))
     ways = {"free": free, "manual": figures.opened_by_hand_split(db, start, end, site), "unpaid": unpaid}
@@ -254,7 +254,7 @@ def _gates_of(db: Session, site: int | None) -> list[int] | None:
 
 # ---------------------------------------------------------------- attention
 
-def _attention(db: Session, words: _Words, health: site_health.Health, rows: list[Site], site: int | None, hours: int) -> list[dict[str, Any]]:
+def _attention(db: Session, words: Words, health: site_health.Health, rows: list[Site], site: int | None, hours: int) -> list[dict[str, Any]]:
     """The most serious first: a site that is down, then money, then the rest."""
     now, lines = words.now, []
 
@@ -275,7 +275,7 @@ def _attention(db: Session, words: _Words, health: site_health.Health, rows: lis
         for row in shown:
             for problem in health.sites.get(row.id, []):
                 if problem.down is down:
-                    text = f"{_name(row, words.policy)}: {problem.text}" if several else problem.text
+                    text = f"{site_name(row, words.policy)}: {problem.text}" if several else problem.text
                     add("site", text, problem.who, {"page": "site", "site": row.id}, problem.since)
 
     problems(True)
@@ -302,7 +302,7 @@ def _attention(db: Session, words: _Words, health: site_health.Health, rows: lis
 def summary(db: Session, period: str = "today", site: int | None = None, now: datetime | None = None) -> dict[str, Any]:
     """Everything on the home page. ``site``: one of several sites in this database."""
     now, policy = now or datetime.now(timezone.utc), site_policy(db)
-    words, rows, gates = _Words(policy, now), sites(db), gate_names(db)
+    words, rows, gates = Words(policy, now), sites(db), gate_names(db)
     site = only(rows, site)
     bounds = period_bounds(period, now, policy)
     start, end, before, until = bounds["start"], bounds["end"], bounds["previous_start"], bounds["previous_until"]
@@ -317,7 +317,7 @@ def summary(db: Session, period: str = "today", site: int | None = None, now: da
         found, present = health.of(row.id), figures.inside_now(db, row.id if len(rows) > 1 else None)
         spaces = _capacity(row.id, policy)
         cards.append({
-            "id": row.id, "name": _name(row, policy), "status": site_health.level(found), "reason": found[0].text if found else "Everything works",
+            "id": row.id, "name": site_name(row, policy), "status": site_health.level(found), "reason": found[0].text if found else "Everything works",
             "reasons": [problem.text for problem in found], "inside": present.count, "unpaid_inside": present.unpaid,
             "capacity": spaces or None, "full_percent": round(100 * present.count / spaces) if spaces else None,
             "stale": health.stale.get(row.id, [])})
@@ -350,7 +350,7 @@ def summary(db: Session, period: str = "today", site: int | None = None, now: da
             "visitors": [{"kind": kind, "count": many} for kind, many in figures.visitors(db, start, end, site).items()],
             "decisions": figures.decisions(db, start, end, site),
         },
-        "leaks": _leaks(db, words, bounds, site, gates),
+        "leaks": leaks(db, words, bounds, site, gates),
         "subscriptions": {kind: figures.count(db, Subscription, kinds(kind, start, end, now, site)) for kind in ("active", "new", "ending", "ended")},
     }
 
@@ -362,18 +362,18 @@ def breakdown(db: Session, period: str = "today", *, people: bool, now: datetime
     could read what is expected of them before they count their cash.
     """
     now, policy = now or datetime.now(timezone.utc), site_policy(db)
-    words, gates, bounds = _Words(policy, now), gate_names(db), period_bounds(period, now, policy)
+    words, gates, bounds = Words(policy, now), gate_names(db), period_bounds(period, now, policy)
     start, end = bounds["start"], bounds["end"]
-    money, leaks = _splits(words, figures.takings(db, start, end, gates=True), gates), _leaks(db, words, bounds, None, gates)
+    money, lost = _splits(words, figures.takings(db, start, end, gates=True), gates), leaks(db, words, bounds, None, gates)
     if not people:
-        del money["taken_by"], leaks["by_person"]
-    return {"period": bounds["period"], "people": people, "gates": gate_traffic(db, start, end, None, gates), "money": money, "leaks": leaks}
+        del money["taken_by"], lost["by_person"]
+    return {"period": bounds["period"], "people": people, "gates": gate_traffic(db, start, end, None, gates), "money": money, "leaks": lost}
 
 
 def trends(db: Session, days: int = 30, site: int | None = None, now: datetime | None = None) -> dict[str, Any]:
     """Day by day, with the busiest hour and weekday. Today is in the lines, and not in what is compared."""
     now, policy = now or datetime.now(timezone.utc), site_policy(db)
-    words, rows = _Words(policy, now), sites(db)
+    words, rows = Words(policy, now), sites(db)
     site = only(rows, site)
     # Money goes back a month further, for the usual weekdays; entries only as far as two months, to compare them.
     count, first_entry = days + 31, days + 31 - max(days, 61)

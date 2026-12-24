@@ -14,7 +14,7 @@ numpy==2.5.2
 onnxruntime==1.29.0
 open-image-models==0.6.0
 opencv-python-headless==4.14.0.94
-pillow==12.3.0
+pillow==13.0.0
 psycopg[binary]==3.3.6
 pydantic==2.13.4
 pydantic-settings==2.15.0
@@ -24,6 +24,7 @@ python-dotenv==1.2.3
 python-multipart==0.0.32
 PyYAML==6.0.3
 qrcode==8.2
+reportlab==5.2.0
 SQLAlchemy==2.0.52
 starlette==1.6.0
 tzdata==2026.6

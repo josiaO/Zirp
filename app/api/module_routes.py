@@ -32,7 +32,7 @@ def modules_for_route(path: str) -> tuple[str, ...]:
         if parts[-1] == "pay":
             return ("parking.sessions", "payments.core", "payments.kiosk")
         return ("parking.sessions",)
-    if path == "/reports/payments.csv":
+    if path in {"/reports/payments.csv", "/reports/daily-close", "/reports/monthly"}:
         return ("reports", "payments.core")
     if root == "cameras":
         if "barrier" in parts or "led" in parts:

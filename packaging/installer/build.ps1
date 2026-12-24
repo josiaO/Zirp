@@ -281,7 +281,7 @@ Step "Smoke test of the staged runtime"
 $probe = @'
 import sys, importlib
 mods = ["fastapi", "uvicorn", "sqlalchemy", "alembic", "psycopg", "pydantic_settings", "numpy", "cv2",
-        "onnxruntime", "PySide6.QtCore", "PySide6.QtWidgets", "fast_alpr", "argon2", "qrcode", "PIL"]
+        "onnxruntime", "PySide6.QtCore", "PySide6.QtWidgets", "fast_alpr", "argon2", "qrcode", "PIL", "reportlab.platypus"]
 for m in mods:
     importlib.import_module(m)
 import onnxruntime as ort
@@ -290,7 +290,7 @@ import app.api_main  # the whole Site Service imports
 import app.desktop.launch
 # Every split module (source or compiled parts) and the migration chain.
 for m in ["app.site_service", "app.media_service", "app.recognition_worker", "app.services.media_gateway",
-          "app.services.captures", "app.services.alpr", "app.services.simulation", "app.desktop.main",
+          "app.services.captures", "app.services.alpr", "app.services.report_pdf", "app.services.simulation", "app.desktop.main",
           "app.desktop.setup", "app.release_tool", "app.cli"]:
     importlib.import_module(m)
 from app.migrations.runner import head_revision
