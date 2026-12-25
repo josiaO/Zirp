@@ -5,6 +5,7 @@ Zirp takes payment in three ways:
 - **Cash** at a cashier desk or an attended kiosk
 - **Mobile money** (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa) through **ClickPesa**,
   our only mobile-money provider
+- **Bank**: a control number from ClickPesa that the driver pays at the bank
 - **Pay page**: the driver scans the QR code on the receipt and pays from their
   phone
 
@@ -76,6 +77,33 @@ SMARTPARK_PUBLIC_BASE_URL=https://pay.your-site.co.tz
 ClickPesa needs to reach the webhook, so the pay page and
 `/api/webhooks/clickpesa` must be reachable from the internet through
 `SMARTPARK_PUBLIC_BASE_URL`. Everything else stays on the LAN.
+
+### Trying it without money: test money
+
+**Settings → Integrations → Mobile money → Test money** runs the whole payment
+page on the Site Server. ClickPesa is not used, no phone gets a prompt and
+nobody is charged; the keys stay saved for later. A phone payment is confirmed
+after about 5 seconds, a bank payment after about 20. Test payments are marked
+as tests and left out of every total, **but the exit opens as if they were
+real**, so choose ClickPesa again before drivers use the site. A ClickPesa
+request that was still open when test money was chosen is followed until it is
+settled or runs out: that money is real.
+
+The driver cannot choose the provider; the page always uses the site's choice.
+
+### Bank payment (control number)
+
+Tick **Offer bank payment with a control number**. The pay page then has a
+*Bank* choice that gives a 12-digit number for exactly what is owed (ClickPesa
+BillPay). According to ClickPesa it can be paid at CRDB (SimBanking, internet
+banking, Wakala, branch).
+
+- Your ClickPesa account must have BillPay. There is no test server at
+  ClickPesa: pay one small amount yourself before you offer it to drivers.
+- Zirp shows the same number again while the amount is the same. When the fee
+  has grown, the driver pays by phone, or 30 minutes pass, the number is closed
+  at ClickPesa. Money that was already on its way is still credited.
+- Subscriptions are paid by phone or at the office, not by control number.
 
 ### Making the pay page and the callback reachable
 

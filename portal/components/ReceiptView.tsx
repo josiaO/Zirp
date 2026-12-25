@@ -11,7 +11,8 @@ import { money, normaliseTzPhone, prettyPhone, when } from "@/lib/format";
  * period and shows the session QR as an exit pass for the exit scanner.
  */
 
-type Flow = "idle" | "sending" | "waiting" | "success" | "failed" | "expired" | "mismatch";
+// "choosing": the driver left an open control number to pay another way.
+type Flow = "idle" | "choosing" | "sending" | "waiting" | "success" | "failed" | "expired" | "mismatch";
 
 // ids are sent with the payment request; ClickPesa finds the network from the number itself.
 const NETWORKS = [
@@ -37,6 +38,12 @@ function flowFromIntent(r: Receipt): Flow {
     default:
       return "idle";
   }
+}
+
+/** A control number the driver can still pay. */
+function openBankIntent(r: Receipt) {
+  const i = r.intent;
+  return i && i.method === "BANK" && i.status === "PENDING" && i.control_number ? i : null;
 }
 
 /** T626DXW -> "T 626 DXW"; anything else is shown as read. */
@@ -80,6 +87,7 @@ export default function ReceiptView({ initial, siteName, supportPhone }: { initi
     return f === "failed" || f === "expired" ? "idle" : f;      // an old failure is not shown on reopen
   });
   const [phone, setPhone] = useState("");
+  const [method, setMethod] = useState<"MOBILE_MONEY" | "BANK">(() => (openBankIntent(initial) ? "BANK" : "MOBILE_MONEY"));
   const [network, setNetwork] = useState(NETWORKS[0].id);
   const [error, setError] = useState("");
   const [sentTo, setSentTo] = useState("");
@@ -127,26 +135,29 @@ export default function ReceiptView({ initial, siteName, supportPhone }: { initi
   }, [flow, refresh]);
 
   const normalised = useMemo(() => normaliseTzPhone(phone), [phone]);
-  const testMode = ["MOCK", "SIMULATED"].includes(String(receipt.payment_mode || ""));
+  const testMode = receipt.payment_mode === "MOCK" || (receipt.payment_mode === "SIMULATED" && receipt.online_payment_available);
+  const bankReady = (receipt.pay_methods || []).includes("BANK");
+  const bankIntent = openBankIntent(receipt);
   const mobileReady = receipt.online_payment_available && String(receipt.pay_endpoint || "").startsWith("/api/public/");
   const noFee = receipt.paid && receipt.amount_due <= 0;
   const done = flow === "success" || receipt.paid;
   const busy = flow === "sending" || flow === "waiting";
 
-  async function pay(e?: React.FormEvent) {
+  async function pay(e?: React.FormEvent, how = method) {
     e?.preventDefault();
-    if (!normalised) {
+    const bank = how === "BANK";
+    if (!bank && !normalised) {
       setError(t.phoneInvalid);
       return;
     }
     setError("");
     setFlow("sending");
-    window.localStorage.setItem("zirp-phone", phone);
+    if (!bank) window.localStorage.setItem("zirp-phone", phone);
     try {
       const res = await fetch("/api/public/payment-intents", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token: receipt.token, phone: normalised, network }),
+        body: JSON.stringify(bank ? { token: receipt.token, method: "BANK" } : { token: receipt.token, phone: normalised, network }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.status === 429) {
@@ -165,6 +176,7 @@ export default function ReceiptView({ initial, siteName, supportPhone }: { initi
         return;
       }
       startedIntent.current = body.intent?.id ?? null;
+      if (bank) setReceipt((r) => ({ ...r, intent: body.intent }));
       setSentTo(prettyPhone(phone));
       setFlow("waiting");
     } catch {
@@ -206,9 +218,16 @@ export default function ReceiptView({ initial, siteName, supportPhone }: { initi
           <ExitCard t={t} receipt={receipt} noFee={noFee} onRefresh={refresh} />
         ) : (
           <>
+            <p role="note" className="rounded-xl border-2 border-red-600 bg-red-50 px-3 py-2 text-[13px] font-extrabold leading-snug text-red-700">⚠ {t.pinWarning}</p>
+            {testMode && <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800">{t.testBanner}</p>}
             <AmountBar t={t} receipt={receipt} open={showFees} onToggle={() => setShowFees((v) => !v)} />
 
-            {flow === "waiting" ? (
+            {flow === "waiting" && bankIntent ? (
+              <BankCard t={t} number={bankIntent.control_number || ""} amount={money(bankIntent.amount, bankIntent.currency)} test={testMode}
+                changed={Number(bankIntent.amount) !== Number(receipt.amount_remaining)} error={error}
+                onNew={() => { setMethod("BANK"); void pay(undefined, "BANK"); }}
+                onPhone={() => { setMethod("MOBILE_MONEY"); setError(""); startedIntent.current = null; setFlow("choosing"); }} />
+            ) : flow === "waiting" ? (
               <WaitingCard t={t} phone={sentTo || receipt.intent?.phone || "—"} amount={money(receipt.amount_remaining, receipt.currency)} />
             ) : (
               <section className="card space-y-2.5 p-3.5">
@@ -221,6 +240,16 @@ export default function ReceiptView({ initial, siteName, supportPhone }: { initi
 
                 {mobileReady ? (
                   <form onSubmit={pay} className="space-y-2.5">
+                    {bankReady && (
+                      <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1" role="tablist">
+                        {([["MOBILE_MONEY", t.mobile], ["BANK", t.bank]] as const).map(([id, name]) => (
+                          <button type="button" key={id} role="tab" aria-selected={method === id} disabled={busy}
+                            onClick={() => { setMethod(id); setError(""); }}
+                            className={`rounded-lg py-2 text-xs font-bold ${method === id ? "bg-white text-navy shadow" : "text-muted"}`}>{name}</button>
+                        ))}
+                      </div>
+                    )}
+                    {method !== "BANK" && (<>
                     <div>
                       <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted">{t.payWith}</div>
                       <div className="grid grid-cols-2 gap-2">
@@ -243,9 +272,10 @@ export default function ReceiptView({ initial, siteName, supportPhone }: { initi
                         placeholder="07XX XXX XXX" value={phone} disabled={busy}
                         onChange={(e) => { setPhone(e.target.value); setError(""); }} />
                     </div>
+                    </>)}
                     {error && <p className="rounded-lg bg-rose-50 px-3 py-1.5 text-[11px] text-rose-700">{error}</p>}
-                    <button className="btn-primary py-2.5" disabled={busy || !phone}>
-                      {flow === "sending" ? t.sending : `${t.proceed} · ${money(receipt.amount_remaining, receipt.currency)}`}
+                    <button className="btn-primary py-2.5" disabled={busy || (method !== "BANK" && !phone)}>
+                      {flow === "sending" ? t.sending : `${method === "BANK" ? t.getNumber : t.proceed} · ${money(receipt.amount_remaining, receipt.currency)}`}
                     </button>
                   </form>
                 ) : (
@@ -331,6 +361,41 @@ function AmountBar({ t, receipt, open, onToggle }: { t: Strings; receipt: Receip
           ))}
         </div>
       )}
+    </section>
+  );
+}
+
+function BankCard({ t, number, amount, test, changed, error, onNew, onPhone }: {
+  t: Strings; number: string; amount: string; test: boolean; changed: boolean; error: string; onNew: () => void; onPhone: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(number);
+      setCopied(true);
+    } catch {
+      /* no clipboard on this phone: the number can be selected */
+    }
+  };
+  return (
+    <section className="card space-y-3 p-4 text-center">
+      {changed ? (
+        <>
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">{t.bankChanged}</p>
+          <button type="button" className="btn-primary py-2.5" onClick={onNew}>{t.getNumber}</button>
+        </>
+      ) : (
+        <>
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-muted">{t.controlNumber}</div>
+            <div className="select-all font-mono text-2xl font-extrabold tracking-wider text-navy">{number}</div>
+            <button type="button" className="btn-ghost mt-1 px-4 py-1 text-xs" onClick={copy}>{copied ? t.copied : t.copy}</button>
+          </div>
+          <p className="text-left text-xs leading-relaxed text-ink">{test ? t.bankTestSteps : fill(t.bankSteps, { amount })}</p>
+        </>
+      )}
+      {error && <p className="rounded-lg bg-rose-50 px-3 py-1.5 text-[11px] text-rose-700">{error}</p>}
+      <button type="button" className="w-full text-xs font-semibold text-brand-500" onClick={onPhone}>{t.payByPhone}</button>
     </section>
   );
 }

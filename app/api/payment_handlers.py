@@ -142,6 +142,7 @@ def _driver_portal_redirect(request: Request, db: Session, token: str):
 
 
 def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
+    from app.services import mobile_payments
     from app.services.public_pay import public_session_payload, session_by_public_token
     from app.services.public_ingress import privacy_headers
     from app.services.public_pay_i18n import PAY_PAGE_STRINGS, pay_page_language
@@ -228,6 +229,11 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
             '<label class="method"><input type="radio" name="payment-method" value="MOBILE_MONEY" checked>'
             f'<span class="method-icon">M</span><span>{i18n("mobile", "b")}{i18n("mobile_hint", "small")}</span></label>'
         )
+        if "BANK" in (data.get("pay_methods") or []):
+            method_options += (
+                '<label class="method"><input type="radio" name="payment-method" value="BANK">'
+                f'<span class="method-icon">B</span><span>{i18n("bank", "b")}{i18n("bank_hint", "small")}</span></label>'
+            )
     else:
         disabled = "" if online else " disabled"
         cls = "method" if online else "method method-disabled"
@@ -240,14 +246,19 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
             f'<span class="method-icon">▤</span><span>{i18n("card", "b")}{i18n(hint_c, "small")}</span></label>'
         )
     phone_field = ""
+    number_label = i18n("control_number", "span", ' class="detail-label"')
     if external_pay:
         phone_field = (
+            f'<div id="bank-box" class="bank-box" hidden>{number_label}'
+            '<b id="bank-number"></b><p id="bank-steps"></p></div><div id="phone-box">'
             f'<label class="field-label" for="phone" data-i18n="phone">{t("phone")}</label>'
             f'<input id="phone" type="tel" inputmode="tel" autocomplete="tel" data-i18n-placeholder="phone_placeholder" '
             f'placeholder="{t("phone_placeholder")}" aria-describedby="phone-hint">'
-            f'<p class="field-hint" id="phone-hint" data-i18n="phone_hint">{t("phone_hint")}</p>'
+            f'<p class="field-hint" id="phone-hint" data-i18n="phone_hint">{t("phone_hint")}</p></div>'
         )
     pay_disabled = "" if data.get("payable") and online else 'disabled style="display:none"'
+    test_money = external_pay and mobile_payments.active_provider_mode() == "MOCK"
+    test_banner = i18n("test_banner", "div", ' class="pin-warning test-banner"') if test_money else ""
     page_strings = json.dumps(PAY_PAGE_STRINGS, ensure_ascii=False).replace("</", "<\\/")
 
     html = f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8"><title>{display_plate} · {display_site}</title>
@@ -307,7 +318,14 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
       .amount-box .paid{{font-size:13px;color:var(--muted);text-align:right}}
       .notice{{border:1px solid #cfe0ff;background:#f1f6ff;color:#35527e;border-radius:10px;padding:12px 13px;font-size:14px;margin-bottom:18px}}
       .notice b{{color:var(--navy)}}
+      .pin-warning{{border:2px solid var(--red);background:#fdecea;color:var(--red);border-radius:10px;padding:12px 14px;margin-bottom:16px;font-weight:800;font-size:15px;line-height:1.4}}
+      .test-banner{{border-color:var(--amber);background:var(--amber-bg);color:var(--amber)}}
+      .bank-box{{border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px;text-align:center}}
+      .bank-box b{{display:block;font-size:26px;letter-spacing:.06em;color:var(--navy);user-select:all;overflow-wrap:anywhere}}
+      .bank-box p{{margin:8px 0 0;font-size:14px;text-align:left}}
+      [hidden]{{display:none!important}}
       .methods{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}}
+      @media(max-width:480px){{.methods{{grid-template-columns:1fr}}}}
       .methods:has(.method:only-child){{grid-template-columns:1fr}}
       .method{{min-width:0;display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:10px;padding:12px;background:#fff;cursor:pointer;min-height:56px}}
       .method:has(input:checked){{border-color:#86a9ff;background:#f5f8ff;box-shadow:0 0 0 2px rgba(31,94,255,.09)}}
@@ -402,6 +420,7 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
         <section class="card" id="pay-card"><div class="card-head"><div>{i18n("pay_title", "h2")}{i18n("pay_sub", "p")}</div></div>
           <div class="card-body">
             <div class="notice">{i18n("check_first", "b")} {i18n("check_first_body")}</div>
+            {i18n("pin_warning", "div", ' class="pin-warning" role="note"')}{test_banner}
             <div class="methods" role="radiogroup">{method_options}</div>
             {phone_field}
             <button class="btn" id="pay-mobile" type="button" {pay_disabled}></button>
@@ -418,6 +437,7 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
       let lang = {json.dumps(lang)};
       const token = {json.dumps(str(token))};
       const externalPay = {'true' if external_pay else 'false'};
+      const testMoney = {'true' if test_money else 'false'};
       let last = {json.dumps({k: data.get(k) for k in ("currency", "amount_remaining", "amount_paid", "amount_due", "paid", "payable", "online_payment_available", "payment_stage", "can_exit", "still_inside")}, default=str)};
       let msgState = null;   // [key, className] so the message follows a language switch
       const $ = id => document.getElementById(id);
@@ -440,17 +460,30 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
         if (n.startsWith("0")) n = n.slice(1);
         return /^[67]\\d{{8}}$/.test(n) ? "255" + n : null;
       }}
+      const bankIntent = d => d.intent && d.intent.status === "PENDING" && d.intent.method === "BANK" && d.intent.control_number ? d.intent : null;
       function render() {{
         const d = last, cur = d.currency || "TZS";
         $("due").textContent = money(cur, d.amount_remaining);
         $("paid-of").textContent = t("paid_of", {{paid: money(cur, d.amount_paid), due: money(cur, d.amount_due)}});
         const amount = money(cur, d.amount_remaining);
         payBtn.textContent = !d.online_payment_available ? t("btn_off")
+          : selectedMethod() === "BANK" ? t("btn_bank", {{amount}})
           : externalPay ? t("btn_send", {{amount}})
           : t(selectedMethod() === "CARD_SIMULATED" ? "btn_sim_card" : "btn_sim_mobile", {{amount}});
         // Nothing to press when mobile money is off: the message says so, and on phones the
         // button floats over the page.
         payBtn.style.display = d.payable && d.online_payment_available ? "block" : "none";
+        if (externalPay) {{
+          const bank = selectedMethod() === "BANK", open = bankIntent(d);
+          const current = open && Number(open.amount) === Number(d.amount_remaining);
+          $("phone-box").hidden = bank;
+          $("bank-box").hidden = !(bank && open);
+          if (bank && open) {{
+            $("bank-number").textContent = open.control_number;
+            $("bank-steps").textContent = !current ? t("bank_changed") : testMoney ? t("bank_test_steps") : t("bank_steps", {{amount: money(cur, open.amount)}});
+            if (current) payBtn.style.display = "none";
+          }}
+        }}
         const status = $("status");
         const chip = d.paid ? "chip_paid" : (Number(d.amount_remaining) <= 0 ? "chip_free" : "chip_due");
         status.dataset.i18n = chip; status.textContent = t(chip);
@@ -504,10 +537,14 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
           return;
         }}
         if (offline) {{ offline = false; say(null); }}
+        if (!last.intent && bankIntent(data)) {{          // reopened page: show the number again
+          const choice = document.querySelector('input[name="payment-method"][value="BANK"]');
+          if (choice && !pendingSince) choice.checked = true;
+        }}
         last = data;
         render();
         const intent = data.intent || null;
-        const waiting = externalPay && intent && intent.status === "PENDING" && !data.paid;
+        const waiting = externalPay && intent && intent.status === "PENDING" && intent.method !== "BANK" && !data.paid;
         payBtn.disabled = !data.payable || !data.online_payment_available || waiting;
         if (!data.payable) {{
           if (data.pay_blocked_reason) sayText(data.pay_blocked_reason, "muted");
@@ -523,7 +560,8 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
       }}
       payBtn.addEventListener("click", async () => {{
         let phone = null;
-        if (externalPay) {{
+        const bank = externalPay && selectedMethod() === "BANK";
+        if (externalPay && !bank) {{
           phone = tzPhone(phoneInput && phoneInput.value);
           phoneInput.setAttribute("aria-invalid", phone ? "false" : "true");
           if (!phone) {{ say(phoneInput.value.trim() ? "phone_invalid" : "enter_phone", "error"); phoneInput.focus(); return; }}
@@ -532,15 +570,15 @@ def public_receipt(token: str, request: Request, db: Session = Depends(get_db)):
         try {{
           let res, data;
           if (externalPay) {{
-            say("sending");
+            say(bank ? "making_number" : "sending");
             res = await fetch("/api/public/payment-intents", {{
               method: "POST", headers: {{"Content-Type": "application/json"}},
-              body: JSON.stringify({{token: token, phone: phone}}),
+              body: JSON.stringify(bank ? {{token: token, method: "BANK"}} : {{token: token, phone: phone}}),
             }});
             data = await res.json().catch(() => ({{}}));
             if (!res.ok) {{ sayText(apiError(data, "start_failed")); payBtn.disabled = false; return; }}
             if (data.already_paid) say("already_paid", "ok");
-            else {{ pendingSince = Date.now(); say("approve"); }}
+            else {{ pendingSince = Date.now(); say(bank ? null : "approve"); }}
           }} else {{
             say("confirming");
             res = await fetch("/p/" + encodeURIComponent(token) + "/pay", {{
@@ -641,7 +679,7 @@ async def public_receipt_pay(token: str, payload: PaymentConfirm = PaymentConfir
 
 
 async def public_payment_intent(payload: PublicPaymentIntentRequest, db: Session = Depends(get_db)):
-    """Start a mobile-money collection for a receipt token.
+    """Start a mobile-money collection, or give a bank control number, for a receipt token.
 
     Creates a PENDING PaymentIntent and asks the provider to push a USSD
     prompt. Nothing is marked paid here; verification happens server-side.
@@ -653,7 +691,9 @@ async def public_payment_intent(payload: PublicPaymentIntentRequest, db: Session
     row = await run_db(session_by_public_token, db, payload.token)
     if not row:
         raise HTTPException(404, "Receipt not found")
-    provider_id = (payload.provider or "").strip().lower() or mobile_payments.active_mobile_provider_id()
+    provider_id = mobile_payments.active_mobile_provider_id()       # the site's choice, never the caller's
+    if (payload.provider or provider_id).strip().lower() != provider_id:
+        raise HTTPException(409, "This payment provider is not active on this site.")
     if provider_id not in mobile_payments.external_provider_ids():
         raise HTTPException(409, "No external mobile-money provider is active on this site.")
     import math
@@ -661,9 +701,12 @@ async def public_payment_intent(payload: PublicPaymentIntentRequest, db: Session
     from app.services.payment_prompt_guard import PaymentPromptCooldown
 
     try:
-        result = await mobile_payments.start_mobile_payment(
-            db, row, phone=payload.phone, provider_id=provider_id, network=payload.network, amount=payload.amount,
-        )
+        if (payload.method or "").strip().upper() == mobile_payments.BANK:
+            result = await mobile_payments.start_bank_payment(db, row)
+        else:
+            result = await mobile_payments.start_mobile_payment(
+                db, row, phone=payload.phone, provider_id=provider_id, network=payload.network, amount=payload.amount,
+            )
     except PaymentPromptCooldown as exc:
         seconds = str(int(math.ceil(exc.retry_after)))
         return JSONResponse(

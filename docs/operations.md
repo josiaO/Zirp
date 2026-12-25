@@ -256,6 +256,24 @@ A USB printer that is not listed at all is not seen by Windows either: try
 another cable or socket, and look in Device Manager. A few cheap models show
 up as a serial (COM) port; those need their maker's Windows driver.
 
+### Opening the gate when the ticket is taken
+
+The rule *Print, wait until the driver takes it, then open* needs a printer that
+reports a taken ticket. Not every ticket printer has that sensor. To find out:
+
+1. Settings → Parking rules, choose the printer, press **Print test ticket**.
+2. Leave the ticket in the printer until **Ticket-taken signal** says *Take the
+   ticket now*, then pull it out.
+3. *Working* means the gate can wait for it. Some printers need a second test
+   ticket to make sure. *Does not report* means staff would have to let every
+   car in; use *Print and open* with such a printer.
+
+At the gate Zirp has to see the ticket in the printer and then see it gone. A
+printer that is switched off, unplugged, open or out of paper never opens the
+gate. When the ticket is not taken within 3 minutes, or the printer stops
+answering, the gate stays closed and the visit asks for staff in Sessions.
+Test again after changing the printer.
+
 The same settings are on the API: `GET`/`PATCH /settings/ticket`, and
 `GET /settings/ticket/preview` (saved) or `POST` with a draft.
 

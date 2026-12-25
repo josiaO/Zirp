@@ -1337,4 +1337,15 @@ KISWAHILI: dict[str, str] = {
     "This printer has not shown that it can report a taken ticket. With this rule the gate stays closed until staff lets each car in from Sessions.\n\nSave anyway?":
         "Printa hii haijaonyesha kwamba inaweza kuripoti tiketi iliyochukuliwa. Kwa kanuni hii geti hubaki limefungwa hadi mhudumu aruhusu kila gari kwenye Ziara.\n\nUhifadhi hata hivyo?",
     "Not saved. Print a test ticket first.": "Haijahifadhiwa. Chapisha tiketi ya majaribio kwanza.",
+
+    # ---- Test money and bank ----------------------------------------------
+    "Off — no payment by phone or bank": "Imezimwa — hakuna malipo kwa simu au benki",
+    "Test money — nobody is charged, ClickPesa is not used": "Pesa za majaribio — hakuna anayetozwa, ClickPesa haitumiki",
+    "Offer bank payment with a control number": "Ruhusu malipo ya benki kwa namba ya malipo",
+    "Test money is on: the exit opens although nobody pays. Choose ClickPesa before real drivers use this site.":
+        "Pesa za majaribio zimewashwa: geti la kutoka hufunguka ingawa hakuna anayelipa. Chagua ClickPesa kabla ya madereva halisi kutumia kituo hiki.",
+    "TEST MONEY: nobody is charged, the exit still opens": "PESA ZA MAJARIBIO: hakuna anayetozwa, geti la kutoka hufunguka",
+    "Phones can be tried out. Nobody is charged, and the exit still opens.":
+        "Simu zinaweza kujaribiwa. Hakuna anayetozwa, na geti la kutoka bado hufunguka.",
+    "Drivers pay cash or at a kiosk.": "Madereva hulipa taslimu au kwenye kioski.",
 }

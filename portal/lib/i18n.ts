@@ -1,6 +1,17 @@
 export type Lang = "en" | "sw";
 
 const en = {
+  pinWarning: "Never give anyone your PIN or password. Parking staff will never ask for it.",
+  testBanner: "TEST: no real money is taken.",
+  bank: "Bank",
+  getNumber: "Get a control number",
+  controlNumber: "Control number",
+  copy: "Copy",
+  copied: "Copied",
+  bankSteps: "Pay exactly {amount} to this number: CRDB SimBanking, internet banking, a CRDB Wakala or a branch. The company is ClickPesa. This page updates when the money arrives.",
+  bankTestSteps: "TEST: do not pay this number. It is confirmed by itself in a moment.",
+  bankChanged: "The amount has changed. Get a new control number before you pay.",
+  payByPhone: "Pay by phone instead",
   secure: "Secure payment portal",
   eyebrow: "Parking session",
   title: "Review and pay for parking",
@@ -73,7 +84,7 @@ const en = {
   testMode: "Test mode: no real money is charged",
   tooMany: "Please wait {s} seconds before sending another request.",
   offline: "The parking server is not reachable. Please try again in a moment.",
-  footer: "Keep your parking ticket until you have exited. Never share your mobile-money PIN.",
+  footer: "Keep your parking ticket until you have exited.",
   help: "Need help? Call",
   graceTitle: "Time left to exit",
   graceBody: "Drive to the exit before the timer ends. The camera reads your plate and the barrier opens.",
@@ -91,6 +102,17 @@ const en = {
 export type Strings = { [K in keyof typeof en]: string };
 
 const sw: Strings = {
+  pinWarning: "Usimpe mtu yeyote PIN au nenosiri lako. Wahudumu wa maegesho hawataliomba kamwe.",
+  testBanner: "MAJARIBIO: hakuna pesa halisi inayochukuliwa.",
+  bank: "Benki",
+  getNumber: "Pata namba ya malipo",
+  controlNumber: "Namba ya malipo",
+  copy: "Nakili",
+  copied: "Imenakiliwa",
+  bankSteps: "Lipa {amount} kamili kwenye namba hii: CRDB SimBanking, benki mtandaoni, CRDB Wakala au tawi. Kampuni ni ClickPesa. Ukurasa huu utajisasisha pesa zikifika.",
+  bankTestSteps: "MAJARIBIO: usilipe namba hii. Itathibitishwa yenyewe baada ya muda mfupi.",
+  bankChanged: "Kiasi kimebadilika. Pata namba mpya ya malipo kabla ya kulipa.",
+  payByPhone: "Lipa kwa simu badala yake",
   secure: "Malipo salama",
   eyebrow: "Ziara ya maegesho",
   title: "Hakiki na lipa maegesho",
@@ -163,7 +185,7 @@ const sw: Strings = {
   testMode: "Hali ya majaribio: hakuna pesa halisi inayokatwa",
   tooMany: "Tafadhali subiri sekunde {s} kabla ya kutuma ombi jingine.",
   offline: "Seva ya maegesho haipatikani. Jaribu tena baada ya muda mfupi.",
-  footer: "Weka tiketi yako hadi utakapotoka. Usimpe mtu yeyote PIN yako ya pesa kwa simu.",
+  footer: "Weka tiketi yako hadi utakapotoka.",
   help: "Unahitaji msaada? Piga",
   graceTitle: "Muda uliobaki wa kutoka",
   graceBody: "Endesha hadi geti la kutokea kabla muda haujaisha. Kamera itasoma namba ya gari na kizuizi kitafunguka.",

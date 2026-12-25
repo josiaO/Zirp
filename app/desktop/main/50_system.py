@@ -1055,7 +1055,8 @@ class SettingsPage(QWidget):
                                "saved keys are never shown again. Leave a key field empty to keep the stored key."))
         form=QFormLayout()
         self.mm_provider=QComboBox()
-        self.mm_provider.addItem("Off — practice payments only (no real money)", "simulated")
+        self.mm_provider.addItem("Off — no payment by phone or bank", "simulated")
+        self.mm_provider.addItem("Test money — nobody is charged, ClickPesa is not used", "test")
         self.mm_provider.addItem("ClickPesa", "clickpesa")
         self.cp_client=QLineEdit(); self.cp_client.setPlaceholderText("ClickPesa client ID")
         self.cp_key=QLineEdit(); self.cp_key.setEchoMode(QLineEdit.EchoMode.Password); self.cp_key.setPlaceholderText("Not set")
@@ -1073,8 +1074,13 @@ class SettingsPage(QWidget):
         form.addRow("Callback address for ClickPesa", self.cp_callback)
         form.addRow("", self.cp_live)
         form.addRow("", self.cp_confirm)
+        self.cp_bank=QCheckBox("Offer bank payment with a control number")
+        form.addRow("", self.cp_bank)
+        self.mm_test_note=QLabel("Test money is on: the exit opens although nobody pays. Choose ClickPesa before real drivers use this site.")
+        self.mm_test_note.setWordWrap(True); self.mm_test_note.setStyleSheet("font-weight:700;color:#dc2626"); self.mm_test_note.hide()
+        self.mm_provider.currentIndexChanged.connect(lambda _index: self.mm_test_note.setVisible(self.mm_provider.currentData() == "test"))
         add_help(form, SETTINGS_HELP["payments"])
-        v.addLayout(form)
+        v.addWidget(self.mm_test_note); v.addLayout(form)
         row=QHBoxLayout()
         self.pay_save=QPushButton("Save mobile money"); self.pay_save.clicked.connect(self.save_payments)
         self.pay_reload=QPushButton("Reload"); self.pay_reload.setObjectName("secondary"); self.pay_reload.clicked.connect(self.load_payments)
@@ -1468,6 +1474,7 @@ class SettingsPage(QWidget):
         self.cp_url.setText(str(data.get("clickpesa_base_url") or ""))
         self.cp_live.setChecked(bool(data.get("clickpesa_live_enabled")))
         self.cp_confirm.setChecked(bool(data.get("payments_live_provider_confirmed")))
+        self.cp_bank.setChecked(bool(data.get("clickpesa_bank_enabled")))
         mode={"UNCONFIGURED": "not set up", "MOCK": "test server (no real money)", "LIVE": "LIVE — real money",
               "LIVE_DISABLED": "keys saved, real collection switched off"}.get(str(data.get("mode") or ""), str(data.get("mode") or "—"))
         lines=[f"ClickPesa: {mode}."]
@@ -1492,6 +1499,7 @@ class SettingsPage(QWidget):
             "clickpesa_base_url": self.cp_url.text().strip(),
             "clickpesa_live_enabled": self.cp_live.isChecked(),
             "payments_live_provider_confirmed": self.cp_confirm.isChecked(),
+            "clickpesa_bank_enabled": self.cp_bank.isChecked(),
         }
         if self.cp_key.text().strip():
             payload["clickpesa_api_key"]=self.cp_key.text().strip()

@@ -190,8 +190,15 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
     },
     "payments": {
         "Mobile money": (
-            "Off: phones can't pay; cash and kiosks still work. ClickPesa: drivers pay with their phone and Zirp waits for ClickPesa to confirm the money.",
-            "Ikizimwa: simu haziwezi kulipa; fedha taslimu na kioski bado hufanya kazi. ClickPesa: madereva hulipa kwa simu na Zirp husubiri ClickPesa ithibitishe."),
+            "Off: phones can't pay; cash and kiosks still work. Test money: the payment page works but nobody is charged, ClickPesa is not used, "
+            "and the exit still opens. ClickPesa: real money, and Zirp waits for ClickPesa to confirm it.",
+            "Ikizimwa: simu haziwezi kulipa; fedha taslimu na kioski bado hufanya kazi. Pesa za majaribio: ukurasa wa malipo hufanya kazi lakini "
+            "hakuna anayetozwa, ClickPesa haitumiki, na geti la kutoka bado hufunguka. ClickPesa: pesa halisi, na Zirp husubiri ClickPesa ithibitishe."),
+        "Offer bank payment with a control number": (
+            "Drivers can also ask for a control number and pay it at a bank. ClickPesa must have switched on BillPay for your account. "
+            "Pay one small amount yourself first.",
+            "Madereva wanaweza pia kuomba namba ya malipo na kuilipa benki. ClickPesa lazima iwe imewasha BillPay kwenye akaunti yako. "
+            "Lipa kwanza kiasi kidogo wewe mwenyewe."),
         "Client ID": ("From your ClickPesa dashboard, under your application.", "Kutoka kwenye dashibodi yako ya ClickPesa, chini ya programu yako."),
         "API key": ("From the same place at ClickPesa. Kept on the server and never shown again. Empty keeps the saved one.",
                     "Kutoka mahali hapo hapo ClickPesa. Huhifadhiwa kwenye seva na haionyeshwi tena. Ikiwa tupu iliyohifadhiwa hubaki."),

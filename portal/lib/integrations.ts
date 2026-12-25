@@ -10,6 +10,7 @@ export type PaymentSettings = {
   clickpesa_api_key_set: boolean;
   clickpesa_checksum_key_set: boolean;
   clickpesa_live_enabled: boolean;
+  clickpesa_bank_enabled?: boolean;
   payments_live_provider_confirmed: boolean;
   badge: MoneyBadge;
   reason: string;
