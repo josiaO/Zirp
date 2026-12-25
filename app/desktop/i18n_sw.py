@@ -1348,4 +1348,22 @@ KISWAHILI: dict[str, str] = {
     "Phones can be tried out. Nobody is charged, and the exit still opens.":
         "Simu zinaweza kujaribiwa. Hakuna anayetozwa, na geti la kutoka bado hufunguka.",
     "Drivers pay cash or at a kiosk.": "Madereva hulipa taslimu au kwenye kioski.",
+
+    # ---- gate alerts ------------------------------------------------------
+    "A ticket is still in the printer. The driver has not taken it.": "Tiketi bado iko kwenye printa. Dereva hajaichukua.",
+    "A car is waiting at the entry. Its ticket needs staff.": "Gari linasubiri mlango wa kuingia. Tiketi yake inahitaji mhudumu.",
+    "The ticket printer is out of paper. Put in a new roll.": "Printa ya tiketi imeishiwa karatasi. Weka karatasi mpya.",
+    "The ticket printer is open. Close its cover.": "Printa ya tiketi iko wazi. Funga kifuniko chake.",
+    "The ticket printer is not printing or does not answer. Check its power, its cable and its paper.":
+        "Printa ya tiketi haichapishi au haijibu. Angalia umeme, waya na karatasi yake.",
+    "The paper in the ticket printer is almost finished. Get a new roll ready.":
+        "Karatasi ya printa ya tiketi inakaribia kuisha. Andaa karatasi mpya.",
+    "Gate alerts": "Tahadhari za geti",
+    "Silence": "Nyamazisha",
+    "Stop the sound on this computer until something new happens": "Zima mlio kwenye kompyuta hii hadi kitu kipya kitokee",
+    "Sound for gate alerts": "Mlio wa tahadhari za geti",
+    "Alert when a ticket is not taken after": "Toa tahadhari tiketi isipochukuliwa baada ya",
+    "Sound the alert when a ticket hangs in the printer this long (0 = never).":
+        "Toa mlio tiketi ikining'inia kwenye printa kwa muda huu (0 = kamwe).",
+    "Alert when the paper is almost finished": "Toa tahadhari karatasi inapokaribia kuisha",
 }

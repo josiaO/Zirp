@@ -826,6 +826,10 @@ class SettingsPage(QWidget):
         pf.addRow("Ticket and receipt printer", chooser)
         self.printer_note=self._note(""); pf.addRow("", self.printer_note)
         self.taken_note=QLabel("—"); self.taken_note.setWordWrap(True); self.taken_note.setMinimumWidth(420); pf.addRow("Ticket-taken signal", self.taken_note)
+        self.ticket_left=QSpinBox(); self.ticket_left.setRange(0, 600); self.ticket_left.setSuffix(" s")
+        self.ticket_left.setToolTip("Sound the alert when a ticket hangs in the printer this long (0 = never).")
+        pf.addRow("Alert when a ticket is not taken after", self.ticket_left)
+        self.paper_low=QCheckBox("Alert when the paper is almost finished"); pf.addRow("", self.paper_low)
         self._taken={}; self._taken_printer=None
         self.taken_timer=QTimer(self); self.taken_timer.setInterval(700); self.taken_timer.timeout.connect(self._ask_test_ticket)
         self.printer.currentIndexChanged.connect(lambda _index: self._show_taken())
@@ -1331,6 +1335,8 @@ class SettingsPage(QWidget):
         self.passage.setValue(int(data.get("passage_timeout_seconds") or 0))
         self.stranded.setValue(int(data.get("stranded_entry_minutes") or 0))
         self.prompt.setText(str(data.get("pay_prompt") or ""))
+        self.ticket_left.setValue(int(data.get("ticket_left_alert_seconds", 20) or 0))
+        self.paper_low.setChecked(bool(data.get("paper_low_alert", True)))
         fixed=data.get("fixed") or []
         self.policy.setEnabled("receipt_policy" not in fixed); self.pay.setEnabled("exit_requires_payment" not in fixed)
         self.park_fixed.setVisible(bool(fixed))
@@ -1422,6 +1428,8 @@ class SettingsPage(QWidget):
             "payment_exit_grace_seconds": self.grace.value(),
             "passage_timeout_seconds": self.passage.value(),
             "stranded_entry_minutes": self.stranded.value(),
+            "ticket_left_alert_seconds": self.ticket_left.value(),
+            "paper_low_alert": self.paper_low.isChecked(),
             "pay_prompt": self.prompt.text().strip(),
             **self._printer_choice(),
         }

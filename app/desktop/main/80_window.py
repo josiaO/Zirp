@@ -105,6 +105,7 @@ class MainWindow(DesktopShell):
         self._install_link_banner()
         self._install_manual_open_banner()
         self._install_kiosk_help_banner()
+        self._install_device_alerts()
         # Do not setGeometry() to the full screen rect. On Windows the frame is
         # taller than the client area, Qt retries, and the window grows forever.
     def _install_link_banner(self):
@@ -389,6 +390,64 @@ class MainWindow(DesktopShell):
             ring()
             self.statusBar().showMessage(text)
             QApplication.alert(self, 0)
+    def _install_device_alerts(self):
+        """Banner and buzzer in this PC: a ticket nobody takes, paper almost finished or out, a printer that stopped."""
+        from app.desktop.device_alerts import Buzzer
+        self.device_bar=None
+        self._device_rows=[]; self._device_worker=None; self._device_timer=None
+        self._buzzer=Buzzer()
+        if getattr(api, "signed_in_as_device", False) or not any(
+                api.can(p) for p in ("alerts.view", "hardware.view", "sessions.view", "exits.confirm")):
+            return
+        bar=QWidget(); bar.setObjectName("deviceAlertBanner")
+        row=QHBoxLayout(bar); row.setContentsMargins(14,6,8,6)
+        self.device_label=QLabel(""); self.device_label.setWordWrap(True); self.device_label.setAccessibleName("Gate alerts")
+        row.addWidget(self.device_label, 1)
+        self.device_silence=QPushButton("Silence")
+        self.device_silence.setToolTip("Stop the sound on this computer until something new happens")
+        self.device_silence.clicked.connect(self._silence_device_alerts)
+        row.addWidget(self.device_silence)
+        bar.setVisible(False)
+        self.workspace_root.layout().insertWidget(self.workspace_root.layout().indexOf(self.notice_box) + 1, bar)
+        self.device_bar=bar
+        self.device_sound=QAction(screen_language.tr("Sound for gate alerts"), self); self.device_sound.setCheckable(True)
+        self.device_sound.setChecked(str(self.display_settings.value("gateAlertSound", "1")) == "1")
+        self.device_sound.toggled.connect(lambda on: self.display_settings.setValue("gateAlertSound", "1" if on else "0"))
+        self.view_menu.addAction(self.device_sound)
+        self._device_timer=PageTimer(self, 3000, self._poll_device_alerts)
+        self._device_timer.start()
+        QTimer.singleShot(0, self._poll_device_alerts)
+    def _poll_device_alerts(self):
+        if self.device_bar is None or not hasattr(api, "base_url") or worker_running(self._device_worker):
+            return
+        worker=Worker(lambda: api.get("/device-alerts", timeout=5))
+        worker.done.connect(self._show_device_alerts)
+        worker.failed.connect(lambda _message, w=worker: self._device_alerts_failed(w))
+        worker.finished.connect(lambda: setattr(self, "_device_worker", None))
+        self._device_worker=worker
+        worker.start()
+    def _device_alerts_failed(self, worker):
+        # An older Site Server has no such list (404), or this account may not see it (403). Outages are the link banner's.
+        if getattr(getattr(worker, "error", None), "status_code", 0) in (403, 404):
+            self._device_timer.stop()
+    def _show_device_alerts(self, answer):
+        import time as _time
+        from app.desktop import device_alerts
+        alerts=device_alerts.rows(answer)
+        self._device_rows=alerts
+        text,colour=device_alerts.banner(alerts)
+        self.device_bar.setVisible(bool(text))
+        self.device_label.setText(text)
+        if text:
+            self.device_bar.setStyleSheet(f"#deviceAlertBanner{{background:{colour}}} #deviceAlertBanner QLabel{{color:white;font-weight:700}}")
+        due=self._buzzer.due(alerts, _time.monotonic())
+        self.device_silence.setVisible(any(str(row["id"]) not in self._buzzer.silenced for row in alerts))
+        if due and self.device_sound.isChecked():
+            device_alerts.sound()
+            QApplication.alert(self, 0)
+    def _silence_device_alerts(self):
+        self._buzzer.silence(self._device_rows)
+        self.device_silence.setVisible(False)
     def _open_kiosk_help(self):
         from app.desktop.kiosk_help import make_dialog
         if not self._kiosk_help_rows:
@@ -404,6 +463,9 @@ class MainWindow(DesktopShell):
         if help_timer is not None:
             help_timer.stop()
         wait_worker(getattr(self, "_kiosk_help_worker", None), 4000)
+        if getattr(self, "_device_timer", None) is not None:
+            self._device_timer.stop()
+        wait_worker(getattr(self, "_device_worker", None), 4000)
         watch=getattr(self, "watch", None)
         if watch is not None:
             watch.stop(); self._countdown.stop()

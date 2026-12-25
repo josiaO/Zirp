@@ -275,6 +275,38 @@ gate. When the ticket is not taken within 3 minutes, or the printer stops
 answering, the gate stays closed and the visit asks for staff in Sessions.
 Test again after changing the printer.
 
+### Gate alerts: a ticket left, paper low, paper out
+
+Every computer where staff is signed in to the desktop app shows a line and
+sounds a buzzer through its speakers when:
+
+| Alert | When | Sound |
+|---|---|---|
+| Ticket not taken | it hangs in the printer for 20 s (Settings → Parking rules) | every 10 s |
+| A car waits for staff | its ticket failed or was not taken | every 10 s |
+| Paper out | the printer has no paper | every 10 s |
+| Printer open | the cover stays open for 30 s | every 10 s |
+| Printer stopped | it neither prints nor answers for 20 s | every 10 s |
+| Paper low | the roll is almost finished | every 15 min |
+
+**Silence** stops the sound on that computer until something new happens. View →
+*Sound for gate alerts* turns it off on that computer. Turn up the speakers.
+
+The alerts start working after one **Print test ticket**: only a printer that
+answered then is asked again, because an office printer would print the question.
+Do it again after changing the printer. A printer without a sensor simply never
+raises that alert.
+
+**Other hardware later.** The parts do not know each other:
+
+- *Reading a printer:* `app/infrastructure/hardware/printer_state.py`. ESC/POS
+  printers work as they are; another kind needs one reader in `READERS`.
+- *What is wrong now:* `app/services/device_alerts.py`. A new sensor, such as an
+  ESP32, calls `report(source, problems)`.
+- *Who is told:* the desktop reads `GET /device-alerts`, which also gives one lamp
+  colour (`red`, `amber`, `green`) and `buzzer` (`true`, `false`). A buzzer or a
+  light on an ESP32 registers with `add_output`.
+
 The same settings are on the API: `GET`/`PATCH /settings/ticket`, and
 `GET /settings/ticket/preview` (saved) or `POST` with a draft.
 

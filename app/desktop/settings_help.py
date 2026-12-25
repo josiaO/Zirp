@@ -91,6 +91,16 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
             "The rule 'wait until the driver takes it' opens the gate by itself only when this works.",
             "Kama printa hii inaripoti dereva akichukua tiketi. Chapisha tiketi ya majaribio hukagua kwa karatasi halisi. "
             "Kanuni ya 'subiri dereva aichukue' hufungua geti yenyewe tu hii ikifanya kazi."),
+        "Alert when a ticket is not taken after": (
+            "The computer sounds and shows a red line when a ticket hangs in the printer this long. 0 turns it off. "
+            "It needs a printer whose ticket-taken signal works.",
+            "Kompyuta hutoa mlio na kuonyesha mstari mwekundu tiketi ikining'inia kwenye printa kwa muda huu. 0 huzima. "
+            "Inahitaji printa ambayo ishara yake ya tiketi kuchukuliwa inafanya kazi."),
+        "Alert when the paper is almost finished": (
+            "An amber line and a sound now and then, so that a new roll is ready in time. It works after a test ticket, "
+            "with a printer that has this sensor. Turn it off if yours warns with a full roll.",
+            "Mstari wa rangi ya kahawia na mlio mara chache, ili karatasi mpya iwe tayari kwa wakati. Hufanya kazi baada ya tiketi ya majaribio, "
+            "kwa printa yenye kihisi hiki. Kizime kama yako inaonya wakati karatasi imejaa."),
         "Ticket and receipt printer": (
             "The printer for entry tickets. USB and Windows printers appear in the list when they are installed on the server. Choose Network printer for one "
             "with its own network address, typed under Integrations. File only prints nothing.",

@@ -81,22 +81,22 @@ def kiosk_help_banner(calls: list[dict] | None, now: datetime | None = None) -> 
     return text
 
 
-def ring() -> None:
-    """The help ring; a plain beep where the sound cannot play."""
-    if sys.platform == "win32" and RING.is_file():
+def ring(sound: Path = RING) -> None:
+    """The help ring, or another sound; a plain beep where it cannot play."""
+    if sys.platform == "win32" and sound.is_file():
         try:
             import winsound
 
-            winsound.PlaySound(str(RING), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+            winsound.PlaySound(str(sound), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
             return
         except Exception as exc:
-            log.info("The help ring could not play (%s); beeping instead", type(exc).__name__)
+            log.info("The sound could not play (%s); beeping instead", type(exc).__name__)
     try:
         from PySide6.QtWidgets import QApplication
 
         QApplication.beep()
     except Exception as exc:
-        log.warning("No sound for a kiosk's call for help (%s)", type(exc).__name__)
+        log.warning("No sound for an alert (%s)", type(exc).__name__)
 
 
 def play_voice(data: bytes, suffix: str) -> Path:
