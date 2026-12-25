@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from app.config import settings
+from app.infrastructure.hardware.printer_turn import asking
 
 ANSWER_SECONDS = 0.4
 
@@ -64,7 +65,7 @@ TICKET_AT_OUTPUT = Signal(FULL_STATUS, 2, 0x20, 0x20, True)
 # answered the other way round (0x12 with a ticket, 0x92 without), so the test tickets decide which way it goes.
 # Bit 0x20 is set while the cover is open or the paper is out.
 PRINTER_STATUS, TORN_AWAY, STOPPED = "100401", 0x80, 0x20
-QUESTIONS: dict[str, int] = {FULL_STATUS: 0, PRINTER_STATUS: 0x04 | TORN_AWAY, "100405": 0x6C, "10040803": 0x6C}
+QUESTIONS: dict[str, int] = {FULL_STATUS: 0, PRINTER_STATUS: 0x04 | TORN_AWAY, "100402": 0, "100404": 0, "100405": 0x6C, "10040803": 0x6C}
 
 
 def usable(question: str, answer: bytes | None) -> bytes | None:
@@ -102,10 +103,19 @@ class PrinterLine:
 
         return windows_printing.status_path(self.name) is not None
 
+    def waiting_jobs(self) -> int:
+        if self.adapter not in ("system", "usb", "thermal") or not self.name or os.name != "nt":
+            return 0
+        from app.infrastructure.hardware import windows_printing
+
+        return windows_printing.waiting_jobs(self.name)
+
     def ask(self, question: str) -> bytes:
         """b"" when the printer gives no answer or cannot be reached."""
-        with self.lock:
+        with self.lock, asking() as free:
             try:
+                if not free or self.waiting_jobs():
+                    return b""                                  # a ticket is on its way: a question would land inside it
                 if self.adapter in ("escpos", "network"):
                     return self._ask_network(bytes.fromhex(question))
                 from app.infrastructure.hardware import windows_printing

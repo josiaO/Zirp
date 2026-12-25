@@ -11,6 +11,7 @@ from io import BytesIO
 from typing import Any, Protocol, runtime_checkable
 
 from app.config import settings
+from app.infrastructure.hardware.printer_turn import printing
 
 
 @dataclass
@@ -504,7 +505,7 @@ def render_a4_png(document: ReceiptDocument) -> bytes:
 
 
 def _send_tcp(host: str, port: int, payload: bytes, timeout: float = 3.0) -> None:
-    with socket.create_connection((host, int(port)), timeout=timeout) as sock:
+    with printing(), socket.create_connection((host, int(port)), timeout=timeout) as sock:
         sock.settimeout(timeout)
         sock.sendall(payload)
 
@@ -586,7 +587,8 @@ def send_escpos_to_system_printer(printer_name: str, payload: bytes) -> None:
 def _windows_raw_print(printer_name: str, payload: bytes) -> None:
     from app.infrastructure.hardware import windows_printing
 
-    windows_printing.print_raw(printer_name, payload)
+    with printing():
+        windows_printing.print_raw(printer_name, payload)
 
 
 def print_page_if_office(printer_name: str, document: ReceiptDocument) -> bool:

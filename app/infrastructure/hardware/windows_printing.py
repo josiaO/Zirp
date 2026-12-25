@@ -126,7 +126,8 @@ def queues() -> list[dict[str, Any]]:
         if port.upper().startswith(NOT_PAPER):
             continue
         rows.append({"name": info.name, "port": port, "driver": info.driver or "", "is_default": info.name == default,
-                     "offline": bool(info.attributes & 0x400 or info.status & 0x80)})
+                     "offline": bool(info.attributes & 0x400 or info.status & 0x80),
+                     "jobs": 0 if info.attributes & 0x100 else int(info.jobs)})         # 0x100: Windows keeps finished jobs too
     return rows
 
 
@@ -241,6 +242,11 @@ def write_device(path: str, payload: bytes, seconds: float = WRITE_SECONDS) -> N
     finally:
         _close_handle(event)
         _close_handle(handle)
+
+
+def waiting_jobs(name: str) -> int:
+    """Tickets that Windows still has to send, or is sending now."""
+    return 0 if name.startswith(USB) else next((row["jobs"] for row in queues() if row["name"] == name), 0)
 
 
 def status_path(name: str) -> str | None:
