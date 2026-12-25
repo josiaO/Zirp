@@ -410,3 +410,50 @@ def test_the_usb_question_and_answer(answer):
     thread.join(2)
     assert asked == [b"\x10\x04\x14"]
     _winapi.CloseHandle(pipe)
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows device calls")
+@pytest.mark.parametrize("loses", [True, False])
+def test_answers_get_through_when_windows_loses_one_after_a_read_that_was_given_up(monkeypatch, loses):
+    """Measured on Windows 11 build 22000 with a USB ticket printer: each cancelled read swallowed the next answer."""
+    import time
+
+    from app.infrastructure.hardware import windows_printing
+
+    port = {"queue": b"", "lost": 0, "asked": 0}
+    replies = {b"\x10\x04\x01": b"\x92", b"\x10\x04\x02": b"\x12", b"\x10\x04\x04": b"\x1e", b"\x10\x04\x14": b"\x10\x0f\x00\x20\x00\x00"}
+
+    class Transfer:
+        def __init__(self, _handle, function, data, size):
+            self.data, self.sent = data, None
+            if function is windows_printing._write_file:
+                self.sent, port["asked"] = size, port["asked"] + 1
+                if port["lost"]:
+                    port["lost"] -= 1
+                else:
+                    port["queue"] += replies.get(data, b"")
+
+        def wait(self, seconds):
+            if self.sent is None and not port["queue"]:
+                time.sleep(max(0, seconds))
+            return self.sent is not None or bool(port["queue"])
+
+        def end(self, seconds):
+            if self.sent is not None:
+                return self.sent
+            if not self.wait(seconds):
+                port["lost"] = int(loses)                       # given up: the next answer goes nowhere
+                return 0
+            got, port["queue"] = port["queue"][:64], b""
+            self.data[:len(got)] = got
+            return len(got)
+
+    monkeypatch.setattr(windows_printing, "_Transfer", Transfer)
+    monkeypatch.setattr(windows_printing, "_create_file", lambda *_args: 1)
+    monkeypatch.setattr(windows_printing, "_close_handle", lambda _handle: True)
+    port["queue"] = b"\x1e"                                     # left over from another question: never this answer
+    for _round in range(3):
+        for question, reply in replies.items():
+            assert windows_printing.ask_device("usb", question, 0.1) == reply
+        assert windows_printing.ask_device("usb", b"\x10\x04\x05", 0.1) == b""      # a question it does not know
+    assert port["asked"] == (29 if loses else 18)               # twice only where an answer was lost; the first had an old one to read

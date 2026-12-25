@@ -262,42 +262,77 @@ def status_path(name: str) -> str | None:
 
 
 def ask_device(path: str, question: bytes, seconds: float) -> bytes:
-    """Send a status question and return what comes back in time (b"": nothing)."""
+    """Send a status question and return what comes back in time (b"": nothing).
+
+    Some Windows versions lose the next answer after a read that was given up. So one read stays open for
+    the whole wait, and the question is asked once more when no answer comes: the second one gets through.
+    """
     handle = _create_file(path, 0x80000000 | 0x40000000, 0x1 | 0x2, None, 3, 0x40000000, None)      # read and write
     if handle in (None, wintypes.HANDLE(-1).value):
         raise _failed("The USB printer could not be asked")
     try:
-        _transfer(handle, _read_file, ctypes.create_string_buffer(64), 64, 0.03)                    # an old answer nobody read
-        if _transfer(handle, _write_file, question, len(question), seconds) != len(question):
+        _listen(handle, time.monotonic() + 0.03)                # old answers nobody read
+        now = time.monotonic()
+        end, again = now + seconds, now + seconds * 0.4
+        if not _send(handle, question, seconds):
             return b""
-        got, end = b"", time.monotonic() + seconds
-        while (left := end - time.monotonic()) > 0:
-            room = ctypes.create_string_buffer(64)
-            count = _transfer(handle, _read_file, room, 64, left if not got else min(left, 0.05))
-            if count:
-                got += room.raw[:count]
-            elif got:
-                break
-            else:
-                time.sleep(0.02)                                # some drivers answer "nothing yet" at once
-        return got
+        got = _listen(handle, end, lambda: _send(handle, question, seconds), again)
+        asked_twice = time.monotonic() >= again
+        whole = question == FULL_STATUS                         # the only answer of more than one byte
+        if got and (whole or asked_twice):
+            while time.monotonic() < end + 0.2 and (more := _listen(handle, time.monotonic() + 0.05)):
+                got += more
+        return got if whole else got[-1:]                       # the newest answer
     finally:
         _close_handle(handle)
 
 
-def _transfer(handle, function, data, size: int, seconds: float) -> int:
-    """Bytes moved by one read or write, given up after ``seconds``."""
-    event = _create_event(None, True, False, None)
-    try:
-        work, moved = _Overlapped(event=event), wintypes.DWORD()
-        if not function(handle, data, size, None, ctypes.byref(work)):
-            if ctypes.get_last_error() != 997:                  # 997: it is on its way
+FULL_STATUS = b"\x10\x04\x14"
+
+
+def _send(handle, question: bytes, seconds: float) -> bool:
+    return _Transfer(handle, _write_file, question, len(question)).end(seconds) == len(question)
+
+
+def _listen(handle, end: float, ask_again=None, again: float = 0.0) -> bytes:
+    """The next bytes that come before ``end``. ``ask_again`` is called at ``again``, while the same read stays open."""
+    while True:
+        room = ctypes.create_string_buffer(64)
+        read = _Transfer(handle, _read_file, room, 64)
+        if ask_again and (not read.wait(again - time.monotonic()) or time.monotonic() >= again):
+            ask_again()
+            ask_again = None
+        count = read.end(end - time.monotonic())
+        if count:
+            return room.raw[:count]
+        if time.monotonic() >= end:
+            return b""
+        time.sleep(0.01)                                        # some drivers answer "nothing yet" at once
+
+
+class _Transfer:
+    """One read or write that may take its time. ``end`` has to be called: until then the buffer is Windows'."""
+
+    def __init__(self, handle, function, data, size: int) -> None:
+        self.handle, self.data = handle, data
+        self.event = _create_event(None, True, False, None)
+        self.work = _Overlapped(event=self.event)
+        self.started = bool(function(handle, data, size, None, ctypes.byref(self.work))) or ctypes.get_last_error() == 997    # 997: it is on its way
+
+    def wait(self, seconds: float) -> bool:
+        return not self.started or _wait(self.event, max(0, int(seconds * 1000))) == 0
+
+    def end(self, seconds: float) -> int:
+        """Bytes moved, given up after ``seconds``."""
+        moved = wintypes.DWORD()
+        try:
+            if not self.started:
                 return 0
-            if _wait(event, max(1, int(seconds * 1000))) != 0:
-                _cancel(handle, ctypes.byref(work))
-        return moved.value if _outcome(handle, ctypes.byref(work), ctypes.byref(moved), True) else 0
-    finally:
-        _close_handle(event)
+            if not self.wait(seconds):
+                _cancel(self.handle, ctypes.byref(self.work))
+            return moved.value if _outcome(self.handle, ctypes.byref(self.work), ctypes.byref(moved), True) else 0
+        finally:
+            _close_handle(self.event)
 
 
 def print_page(name: str, png: bytes, output: str | None = None) -> None:
