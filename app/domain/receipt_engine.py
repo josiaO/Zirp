@@ -146,7 +146,7 @@ TICKET_TEXT = {
     "rate": ("Rate", "Ada"),
     "ref": ("Ref", "Kumb"),
     # At most 32 characters each: one line on the narrowest roll.
-    "pay": ("Keep this ticket. Scan to pay.", "Tunza tiketi. Changanua kulipa."),
+    "pay": ("Scan with your phone to pay.", "Changanua kwa simu kulipa."),
     "valid": ("Scan it at the exit if asked.", "Changanua getini ukiombwa."),
     "plate_pending": ("Plate pending", "Namba haijasomwa"),
     "help": ("Help", "Msaada"),

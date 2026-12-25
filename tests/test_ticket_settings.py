@@ -72,7 +72,7 @@ def test_toggles_hide_rate_gate_reference_and_exit_note():
     data = escpos_bytes(_doc(language="en", show_rate=False, show_gate=False, show_reference=False, show_exit_note=False))
     for hidden in (b"RATE", b"GATE", b"8Q7K-4M2P", b"Scan it at the exit"):
         assert hidden not in data
-    assert b"T 482 ABC" in data and b"Scan to pay" in data
+    assert b"T 482 ABC" in data and b"to pay" in data
 
 
 def test_preview_html_matches_the_printed_lines():
@@ -159,11 +159,11 @@ class TicketSettingsApiTests(unittest.TestCase):
         page = self.client.get("/settings/ticket/preview", headers=self.headers)
         self.assertEqual(page.status_code, 200)
         self.assertIn("Karibu tena", page.text)
-        self.assertIn("Tunza tiketi", page.text)
+        self.assertIn("Changanua kwa simu", page.text)
         self.assertIn("width:32ch", page.text)
         draft = self.client.post("/settings/ticket/preview", headers=self.headers, json={"paper_width_mm": 80, "language": "en"})
         self.assertEqual(draft.status_code, 200)
-        self.assertIn("Keep this ticket", draft.text)
+        self.assertIn("Scan with your phone", draft.text)
         # The draft was not saved.
         self.assertEqual(self.client.get("/settings/ticket", headers=self.headers).json()["paper_width_mm"], 58)
 

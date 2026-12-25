@@ -66,7 +66,7 @@ class PrinterTests(unittest.TestCase):
         payload = escpos_bytes(_doc())
         self.assertIn(b"T 000 TST", payload)
         self.assertTrue(payload.startswith(b"\x1b@"))
-        self.assertIn(b"Scan to pay", payload)
+        self.assertIn(b"to pay", payload)
         self.assertTrue(b"\x1d(\x6b" in payload or b"\x1d\x76\x30" in payload or b"\x1b*" in payload)
 
     def test_escpos_qr_column_from_png(self):

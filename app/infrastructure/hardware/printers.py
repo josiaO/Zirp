@@ -379,6 +379,7 @@ def ticket_layout(document: ReceiptDocument) -> list[TicketLine]:
         out.append(TicketLine("row", ticket_label("rate", lang), document.rate))
     if document.qr_payload or document.public_url or document.qr_png:
         out.append(TicketLine("qr"))
+        out += text("SCAN", align="center", size="wide", bold=True)
     if document.public_reference and document.show_reference:
         ref = ticket_label("ref", lang).upper() + " " + document.public_reference
         out += text(ref, align="center", bold=True)
