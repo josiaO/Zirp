@@ -394,14 +394,17 @@ def _confirm_test_soon(intent: PaymentIntent) -> None:
         return
     reference = intent.idempotency_key
 
-    async def confirm() -> None:
+    def settle() -> None:               # in a worker thread: the database may be across the network
         from app.db import short_session
 
-        await asyncio.sleep(payment_provider_for("test").seconds(reference) + 1.0)
         with short_session() as db:
             found = intent_by_reference(db, reference, provider_id="test")
             if found is not None and found.status == PENDING:
-                await settle_intent(db, found)
+                asyncio.run(settle_intent(db, found))
+
+    async def confirm() -> None:
+        await asyncio.sleep(payment_provider_for("test").seconds(reference) + 1.0)
+        await asyncio.to_thread(settle)
 
     task = asyncio.get_running_loop().create_task(confirm(), name="test-money")
     _test_tasks.add(task)

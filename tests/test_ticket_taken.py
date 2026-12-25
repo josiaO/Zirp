@@ -341,3 +341,35 @@ def test_print_test_ticket_end_to_end(monkeypatch, answers, stage):
     finally:
         app.dependency_overrides.pop(current_user, None)
         printer.server.close()
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows device calls")
+@pytest.mark.parametrize("answer", [HERE, b""])
+def test_the_usb_question_and_answer(answer):
+    """A named pipe is opened, written and read with the same Windows calls as a USB printer port."""
+    import _winapi
+    import time
+
+    from app.infrastructure.hardware import windows_printing
+
+    path = rf"\\.\pipe\zirp-printer-test-{time.monotonic_ns()}"
+    pipe = _winapi.CreateNamedPipe(path, _winapi.PIPE_ACCESS_DUPLEX, _winapi.PIPE_WAIT, 1, 512, 512, 0, 0)
+    asked = []
+
+    def device():
+        try:
+            _winapi.ConnectNamedPipe(pipe)
+        except OSError:
+            pass                                                # already connected
+        asked.append(_winapi.ReadFile(pipe, 16)[0])
+        if answer:
+            _winapi.WriteFile(pipe, answer)
+
+    thread = threading.Thread(target=device, daemon=True)
+    thread.start()
+    started = time.monotonic()
+    got = windows_printing.ask_device(path, bytes.fromhex(FULL_STATUS), 0.4)
+    assert got == answer and time.monotonic() - started < 2     # a silent printer holds nobody up
+    thread.join(2)
+    assert asked == [b"\x10\x04\x14"]
+    _winapi.CloseHandle(pipe)

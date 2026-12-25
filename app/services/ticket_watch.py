@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.infrastructure.hardware.ticket_sensor import FULL_STATUS, QUESTIONS, PrinterLine, Signal, TakenWatch, signals_that_changed, usable
 from app.models import Camera, Gate, ParkingSession, SiteSetting, utcnow
+from app.services.decision_loop import runs_on_decision_loop
 
 log = logging.getLogger("smartpark")
 
@@ -148,6 +149,7 @@ WHY = {
 }
 
 
+@runs_on_decision_loop
 async def _wait_for_driver(plan: Plan, session_id: int, job: str, printer, opener, policy, camera_id: int | None) -> None:
     from app.application.entry_lane import EntryLaneController
     from app.db import short_session

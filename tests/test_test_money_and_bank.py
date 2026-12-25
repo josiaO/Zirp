@@ -238,3 +238,20 @@ def test_the_page_warns_about_pin_and_offers_the_bank(site, monkeypatch, lang, w
 def test_no_test_banner_with_real_money(site, monkeypatch):
     monkeypatch.setattr(settings, "clickpesa_base_url", "https://api.clickpesa.com/third-parties")
     assert 'class="pin-warning test-banner"' not in site.client.get(f"/p/{TOKEN}").text
+
+
+def test_test_money_confirms_itself(site, monkeypatch):
+    """Without waiting for the reconciliation round."""
+    import app.db as database
+
+    monkeypatch.setattr(settings, "payments_mobile_provider", "test")
+    monkeypatch.setattr(test_money, "PHONE_SECONDS", -1)
+    monkeypatch.setattr(database, "_session_factory", site.Session)
+
+    async def go():
+        with site.Session() as db:
+            await mobile_payments.start_mobile_payment(db, db.scalar(select(ParkingSession)), phone="0712345678")
+        await asyncio.gather(*mobile_payments._test_tasks)
+
+    asyncio.run(go())
+    assert [row.is_test for row in _ledger(site)] == [True]
