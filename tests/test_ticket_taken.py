@@ -267,3 +267,77 @@ def test_a_network_printer_is_asked_over_its_own_address(monkeypatch):
     assert line.can_ask() and TICKET_AT_OUTPUT.ticket_here(line.ask(FULL_STATUS)) is True and asked == [b"\x10\x04\x14"]
     server.close()
     assert line.ask(FULL_STATUS) == b"" and ticket_sensor.TICKET_AT_OUTPUT.ticket_here(b"") is None
+
+
+# ---- Print test ticket, against a printer on the network ---------------------------------
+
+class NetworkPrinter(threading.Thread):
+    """Takes print jobs and answers status questions like a kiosk ticket printer. ``answers``: whether it knows its ticket."""
+
+    def __init__(self, answers=True):
+        super().__init__(daemon=True)
+        self.server, self.answers, self.present, self.jobs = socket.create_server(("127.0.0.1", 0)), answers, False, 0
+        self.port = self.server.getsockname()[1]
+
+    def run(self):
+        while True:
+            try:
+                line, _ = self.server.accept()
+            except OSError:
+                return
+            with line:
+                line.settimeout(2)
+                try:
+                    data = line.recv(65536)
+                    if data == b"\x10\x04\x14":
+                        if self.answers:
+                            line.sendall(HERE if self.present else GONE)
+                    elif len(data) > 16:
+                        while line.recv(65536):
+                            pass
+                        self.jobs, self.present = self.jobs + 1, True
+                except OSError:
+                    pass
+
+
+@pytest.mark.parametrize("answers, stage", [(True, "PROVEN"), (False, "NO_ANSWER")])
+def test_print_test_ticket_end_to_end(monkeypatch, answers, stage):
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from app.api_main import app, ensure_roles
+    from app.security import current_user
+    from app.models import User
+
+    printer = NetworkPrinter(answers)
+    printer.start()
+    monkeypatch.setattr(settings, "printer_escpos_host", "127.0.0.1")
+    monkeypatch.setattr(settings, "printer_escpos_port", printer.port)
+    monkeypatch.setattr(ticket_watch, "SETTLE_SECONDS", 0.1)
+    monkeypatch.setattr(ticket_sensor, "ANSWER_SECONDS", 0.05)
+    with SessionLocal() as db:
+        ensure_roles(db)
+        user = db.query(User).first() or User(username="printer-test", password_hash="x")
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        db.expunge(user)
+    monkeypatch.setattr("app.security.user_permissions", lambda _user: {"hardware.view"})
+    app.dependency_overrides[current_user] = lambda: user
+    try:
+        client = TestClient(app)
+        sent = client.post("/printers/test", json={"printer_adapter": "escpos", "printer_name": ""})
+        assert sent.status_code == 200, sent.text
+        assert sent.json()["printed"] and sent.json()["watching"] and printer.jobs == 1
+        end = time.monotonic() + 30
+        while not (state := client.get("/printers/test/ticket").json())["done"] and time.monotonic() < end:
+            if state["stage"] == "TAKE":
+                printer.present = False
+            time.sleep(0.05)
+        assert state["stage"] == stage, state
+        with SessionLocal() as db:
+            assert ticket_watch.describe(db, PrinterLine("escpos"))["proven"] is answers
+    finally:
+        app.dependency_overrides.pop(current_user, None)
+        printer.server.close()

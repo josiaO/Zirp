@@ -825,7 +825,7 @@ class SettingsPage(QWidget):
         line.addWidget(self.printer_again)
         pf.addRow("Ticket and receipt printer", chooser)
         self.printer_note=self._note(""); pf.addRow("", self.printer_note)
-        self.taken_note=QLabel("—"); self.taken_note.setWordWrap(True); pf.addRow("Ticket-taken signal", self.taken_note)
+        self.taken_note=QLabel("—"); self.taken_note.setWordWrap(True); self.taken_note.setMinimumWidth(420); pf.addRow("Ticket-taken signal", self.taken_note)
         self._taken={}; self._taken_printer=None
         self.taken_timer=QTimer(self); self.taken_timer.setInterval(700); self.taken_timer.timeout.connect(self._ask_test_ticket)
         self.printer.currentIndexChanged.connect(lambda _index: self._show_taken())
@@ -1076,7 +1076,7 @@ class SettingsPage(QWidget):
         form.addRow("", self.cp_confirm)
         self.cp_bank=QCheckBox("Offer bank payment with a control number")
         form.addRow("", self.cp_bank)
-        self.mm_test_note=QLabel("Test money is on: the exit opens although nobody pays. Choose ClickPesa before real drivers use this site.")
+        self.mm_test_note=QLabel("With test money the exit opens although nobody pays. Choose ClickPesa before real drivers use this site.")
         self.mm_test_note.setWordWrap(True); self.mm_test_note.setStyleSheet("font-weight:700;color:#dc2626"); self.mm_test_note.hide()
         self.mm_provider.currentIndexChanged.connect(lambda _index: self.mm_test_note.setVisible(self.mm_provider.currentData() == "test"))
         add_help(form, SETTINGS_HELP["payments"])
