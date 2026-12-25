@@ -47,7 +47,12 @@ class Signal:
             found = cls(str(value["ask"]), int(value["byte"]), int(value["mask"]), int(value["here"]), bool(value.get("documented")))
         except (KeyError, TypeError, ValueError):
             return None
-        return found if found.ask in QUESTIONS and found.mask and not found.here & ~found.mask else None
+        return found if found.ask in QUESTIONS and found.mask and not found.here & ~found.mask and not found.backwards else None
+
+    @property
+    def backwards(self) -> bool:
+        """Cashino's bit the wrong way round: a ticket that was taken early and the next car's ticket look like this."""
+        return self.ask == PRINTER_STATUS and self.mask == NOT_TORN_AWAY and self.here == 0
 
 
 FULL_STATUS = "100414"
@@ -55,18 +60,21 @@ FULL_STATUS = "100414"
 TICKET_AT_OUTPUT = Signal(FULL_STATUS, 2, 0x20, 0x20, True)
 # Each question with the bits that may turn out to follow the ticket. Bits that makers use for paper, cover,
 # feed button and errors are left out: a cover opened during the wait must never look like a taken ticket.
-QUESTIONS: dict[str, int] = {FULL_STATUS: 0, "100401": 0x24, "100405": 0x6C, "10040803": 0x6C}
+# Bit 0x80 of 100401 is Cashino's: "the paper hasn't been torn away".
+PRINTER_STATUS, NOT_TORN_AWAY = "100401", 0x80
+QUESTIONS: dict[str, int] = {FULL_STATUS: 0, PRINTER_STATUS: 0x24 | NOT_TORN_AWAY, "100405": 0x6C, "10040803": 0x6C}
 
 
 def usable(question: str, answer: bytes | None) -> bytes | None:
-    """The answer to this question, without noise. A single status byte has fixed bits: 0xx1xx10."""
+    """The answer to this question, without noise. A single status byte has fixed bits: 0xx1xx10 (the first is free in 100401)."""
     if not answer:
         return None
     if question == FULL_STATUS:
         start = answer.find(b"\x10\x0f")
         found = answer[start:start + 6] if start >= 0 else b""
         return found if len(found) == 6 else None
-    return answer if len(answer) == 1 and answer[0] & 0x93 == 0x12 else None
+    fixed = 0x13 if question == PRINTER_STATUS else 0x93
+    return answer if len(answer) == 1 and answer[0] & fixed == 0x12 else None
 
 
 class PrinterLine:
@@ -156,4 +164,4 @@ def signals_that_changed(before: dict[str, bytes], after: dict[str, bytes]) -> l
             continue
         changed = (old[0] ^ new[0]) & mask
         found += [Signal(question, 0, bit, new[0] & bit) for bit in (1 << place for place in range(8)) if changed & bit]
-    return found
+    return [signal for signal in found if not signal.backwards]

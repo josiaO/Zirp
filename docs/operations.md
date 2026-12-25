@@ -261,7 +261,8 @@ up as a serial (COM) port; those need their maker's Windows driver.
 The rule *Print, wait until the driver takes it, then open* needs a printer that
 reports a taken ticket. Not every ticket printer has that sensor. To find out:
 
-1. Settings → Parking rules, choose the printer, press **Print test ticket**.
+1. Do this when no cars are coming, with no old ticket hanging in the printer.
+   Settings → Parking rules, choose the printer, press **Print test ticket**.
 2. Leave the ticket in the printer until **Ticket-taken signal** says *Take the
    ticket now*, then pull it out.
 3. *Working* means the gate can wait for it. Some printers need a second test

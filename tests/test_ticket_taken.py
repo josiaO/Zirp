@@ -124,6 +124,30 @@ def test_an_undocumented_signal_has_to_work_twice():
         assert ticket_watch.proven_signal(db, line).mask == 0x04
 
 
+class CashinoLine(FakeLine):
+    """Only answers 10 04 01, with 0x80 set until the paper is torn away."""
+
+    def ask(self, question):
+        return (b"\x92" if self.present else b"\x12") if question == "100401" else b""
+
+
+def test_a_cashino_printer_reports_the_ticket_in_its_printer_status():
+    line = CashinoLine(full=False)
+    assert _test_ticket(line)[0]["stage"] == "AGAIN"
+    assert _test_ticket(line)[0]["stage"] == "PROVEN"
+    with SessionLocal() as db:
+        signal = ticket_watch.proven_signal(db, line)
+    assert signal == Signal("100401", 0, 0x80, 0x80)
+    assert signal.ticket_here(b"\x92") is True and signal.ticket_here(b"\x12") is False
+    assert signal.ticket_here(b"") is None and signal.ticket_here(b"\xff") is None
+
+
+def test_the_cashino_signal_is_never_learned_backwards():
+    """An older ticket hung there and both were pulled at once: 0x92, then 0x12. The next ticket must not look taken."""
+    assert signals_that_changed({"100401": b"\x92"}, {"100401": b"\x12"}) == []
+    assert Signal.from_dict({"ask": "100401", "byte": 0, "mask": 0x80, "here": 0}) is None
+
+
 def test_a_printer_that_cannot_tell_loses_its_proof():
     line = FakeLine()
     _test_ticket(line)
