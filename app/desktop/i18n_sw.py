@@ -1307,4 +1307,34 @@ KISWAHILI: dict[str, str] = {
     "Ticket size": "Ukubwa wa tiketi",
     "Small": "Ndogo",
     "Large": "Kubwa",
+
+    # ---- Ticket taken -----------------------------------------------------
+    "Ticket-taken signal": "Ishara ya tiketi kuchukuliwa",
+    "No printer is chosen.": "Hakuna printa iliyochaguliwa.",
+    "Working. The printer reports when a ticket is taken.": "Inafanya kazi. Printa inaripoti tiketi ikichukuliwa.",
+    "Last ticket taken: {}": "Tiketi ya mwisho kuchukuliwa: {}",
+    "It took {} seconds.": "Ilichukua sekunde {}.",
+    "Not tested. Press Print test ticket, leave the ticket in the printer, and take it when this line says so.":
+        "Haijajaribiwa. Bonyeza Chapisha tiketi ya majaribio, iache tiketi kwenye printa, na uichukue mstari huu ukisema.",
+    "Printing. Leave the ticket in the printer.": "Inachapisha. Iache tiketi kwenye printa.",
+    "Take the ticket now.": "Chukua tiketi sasa.",
+    "Ticket taken. The printer reported it, so the gate can wait for it.":
+        "Tiketi imechukuliwa. Printa imeripoti, kwa hiyo geti linaweza kuisubiri.",
+    "Ticket taken, and the printer reported it. Print one more test ticket to make sure.":
+        "Tiketi imechukuliwa na printa imeripoti. Chapisha tiketi moja zaidi ya majaribio kuhakikisha.",
+    "The ticket was not taken within a minute. Nothing was changed. Print another one to try again.":
+        "Tiketi haikuchukuliwa ndani ya dakika moja. Hakuna kilichobadilishwa. Chapisha nyingine ujaribu tena.",
+    "The ticket was sent, but this printer does not report when a ticket is taken. With 'wait until the driver takes it', staff has to let every car in.":
+        "Tiketi imetumwa, lakini printa hii hairipoti tiketi ikichukuliwa. Ukichagua 'subiri dereva aichukue', mhudumu atalazimika kuruhusu kila gari.",
+    "The ticket was sent, but this printer does not answer questions about its state, so it cannot report when a ticket is taken. With 'wait until the driver takes it', staff has to let every car in.":
+        "Tiketi imetumwa, lakini printa hii haijibu maswali kuhusu hali yake, kwa hiyo haiwezi kuripoti tiketi ikichukuliwa. Ukichagua 'subiri dereva aichukue', mhudumu atalazimika kuruhusu kila gari.",
+    "The ticket was sent, but this printer has no way to tell Zirp when a ticket is taken.":
+        "Tiketi imetumwa, lakini printa hii haina njia ya kuijulisha Zirp tiketi ikichukuliwa.",
+    "A driver is taking a ticket from this printer now. Try again in a moment.":
+        "Dereva anachukua tiketi kwenye printa hii sasa. Jaribu tena baada ya muda mfupi.",
+    "A test ticket is still in the printer. Take it first.": "Tiketi ya majaribio bado ipo kwenye printa. Ichukue kwanza.",
+    "Every car will wait for staff": "Kila gari litamsubiri mhudumu",
+    "This printer has not shown that it can report a taken ticket. With this rule the gate stays closed until staff lets each car in from Sessions.\n\nSave anyway?":
+        "Printa hii haijaonyesha kwamba inaweza kuripoti tiketi iliyochukuliwa. Kwa kanuni hii geti hubaki limefungwa hadi mhudumu aruhusu kila gari kwenye Ziara.\n\nUhifadhi hata hivyo?",
+    "Not saved. Print a test ticket first.": "Haijahifadhiwa. Chapisha tiketi ya majaribio kwanza.",
 }

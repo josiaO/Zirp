@@ -825,6 +825,10 @@ class SettingsPage(QWidget):
         line.addWidget(self.printer_again)
         pf.addRow("Ticket and receipt printer", chooser)
         self.printer_note=self._note(""); pf.addRow("", self.printer_note)
+        self.taken_note=QLabel("—"); self.taken_note.setWordWrap(True); pf.addRow("Ticket-taken signal", self.taken_note)
+        self._taken={}; self._taken_printer=None
+        self.taken_timer=QTimer(self); self.taken_timer.setInterval(700); self.taken_timer.timeout.connect(self._ask_test_ticket)
+        self.printer.currentIndexChanged.connect(lambda _index: self._show_taken())
         add_help(pf, SETTINGS_HELP["parking"])
         v.addLayout(pf)
         self.park_fixed=self._note(""); self.park_fixed.hide(); v.addWidget(self.park_fixed)
@@ -1327,6 +1331,8 @@ class SettingsPage(QWidget):
         self.park_fixed.setText("Grey rules are always on at an installed site, so that nobody drives in without a ticket or out without paying. "
                                 "Staff can still open a barrier by hand and give the reason.")
         network=str(data.get("printer_adapter") or "").lower() in ("escpos", "network")
+        self._taken=status.get("ticket_taken") or {}
+        self._taken_printer=(NETWORK_PRINTER if network else str(data.get("printer_name") or status.get("printer_name") or "")) if self._taken else None
         self._show_printers(status, NETWORK_PRINTER if network else str(data.get("printer_name") or status.get("printer_name") or ""))
         self.park_status.setText("")
     def find_printers(self):
@@ -1364,6 +1370,44 @@ class SettingsPage(QWidget):
         else:
             text=screen_language.tr("Pick the printer, press Print test ticket, then save.")
         self.printer_note.setText(text)
+        self._show_taken()
+    def _taken_proven(self):
+        """True or False for the printer picked on the screen; None: not known (an older server, or another printer)."""
+        if self._taken_printer is None or (self.printer.currentData() or "") != self._taken_printer: return None
+        return bool(self._taken.get("proven"))
+    def _show_taken(self):
+        if self.taken_timer.isActive(): return
+        proven=self._taken_proven(); last=self._taken.get("last_taken")
+        if not self.printer.currentData():
+            text, colour="No printer is chosen.", "muted"
+        elif proven:
+            text=screen_language.tr("Working. The printer reports when a ticket is taken.")
+            if last: text+=" "+screen_language.tr("Last ticket taken: {}").format(last)
+            colour="success"
+        else:
+            text, colour="Not tested. Press Print test ticket, leave the ticket in the printer, and take it when this line says so.", "warning"
+        self._say_taken(text, colour)
+    def _say_taken(self, text, colour):
+        self.taken_note.setText(text); self.taken_note.setProperty("state", colour)
+        self.taken_note.setStyleSheet("font-weight:600;color:%s" % {"success": "#15803d", "warning": "#b45309", "danger": "#dc2626"}.get(colour, "#64748b"))
+    def _ask_test_ticket(self):
+        if getattr(self, "_taken_asking", False): return
+        self._taken_asking=True
+        def show(state):
+            self._taken_asking=False
+            state=state or {}; stage=str(state.get("stage") or "NONE")
+            if state.get("done", True):
+                self.taken_timer.stop()
+                self._taken={"proven": stage == "PROVEN"} if stage != "NOT_TAKEN" else self._taken
+                self._taken_printer=self._tested_printer if stage != "NOT_TAKEN" else self._taken_printer
+                self.park_test.setEnabled(True)
+            text=screen_language.tr(str(state.get("message") or ""))
+            if state.get("seconds") is not None:
+                text+=" "+screen_language.tr("It took {} seconds.").format(state["seconds"])
+            self._say_taken(text or "—", {"PROVEN": "success", "NO_SIGNAL": "danger", "NO_ANSWER": "danger"}.get(stage, "warning"))
+        def failed(message, _e):
+            self._taken_asking=False; self.taken_timer.stop(); self.park_test.setEnabled(True); self._say_taken(message, "danger")
+        run_task(self, lambda: api.get("/printers/test/ticket", timeout=10), show, on_error=failed)
     def _parking_payload(self):
         return {
             "receipt_policy": self.policy.currentData() or self.policy.currentText(),
@@ -1382,6 +1426,11 @@ class SettingsPage(QWidget):
         return {"printer_adapter": "system" if name else "simulated", "printer_name": name}
     def save_parking(self):
         payload=self._parking_payload()
+        if payload["receipt_policy"] == "REQUIRE_TAKEN_BEFORE_OPEN" and payload["printer_adapter"] != "simulated" and self._taken_proven() is False:
+            if not confirm(self, "Every car will wait for staff",
+                           "This printer has not shown that it can report a taken ticket. With this rule the gate stays closed until staff lets "
+                           "each car in from Sessions.\n\nSave anyway?"):
+                self.park_status.setText("Not saved. Print a test ticket first."); return
         self.park_status.setText("Saving…")
         def done(_saved):
             self.park_status.setText("Saved." if payload["printer_adapter"] != "simulated"
@@ -1392,7 +1441,18 @@ class SettingsPage(QWidget):
     def test_printer(self):
         payload=self._printer_choice()
         self.park_status.setText("Printing a test ticket. Nothing is saved…")
-        run_task(self, lambda: api.post("/printers/test", payload, timeout=20), lambda result: self.park_status.setText(str((result or {}).get("message") or "Test ticket sent.")),
+        self._tested_printer=self.printer.currentData() or ""
+        def done(result):
+            result=result or {}
+            self.park_status.setText(str(result.get("message") or "Test ticket sent."))
+            if result.get("watching"):
+                self._say_taken("Printing. Leave the ticket in the printer.", "warning")
+                QTimer.singleShot(0, lambda: self.park_test.setEnabled(False))
+                self.taken_timer.start()
+            elif result.get("printed"):
+                self._taken, self._taken_printer={"proven": False}, self._tested_printer
+                self._say_taken("The ticket was sent, but this printer has no way to tell Zirp when a ticket is taken.", "danger")
+        run_task(self, lambda: api.post("/printers/test", payload, timeout=20), done,
                  buttons=self.park_test, busy_text="Printing…", on_error=lambda message, _e: self.park_status.setText(message))
 
     # ------------------------------------------------------------ payments --

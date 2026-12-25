@@ -278,6 +278,12 @@ document.getElementById("park-test").addEventListener("click", async () => {
   try {
     const result = await api("/printers/test", { method: "POST", body: JSON.stringify(chosenPrinter()) });
     error.textContent = result.message || "Test page sent.";
+    while (result.watching) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const ticket = await api("/printers/test/ticket");
+      error.textContent = ticket.message + (ticket.seconds != null ? ` (${ticket.seconds} s)` : "");
+      if (ticket.done !== false) break;
+    }
   } catch (err) {
     error.textContent = err.message;
   }

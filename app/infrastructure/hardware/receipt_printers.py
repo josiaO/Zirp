@@ -18,6 +18,7 @@ from app.domain.receipt_engine import (
     PrintOutcome,
     PrinterStatus,
 )
+from app.infrastructure.hardware.ticket_sensor import PrinterLine
 from app.infrastructure.hardware.printers import (
     ReceiptDocument,
     printer_adapter,
@@ -92,14 +93,15 @@ class HardwareReceiptPrinter:
     """USB/LAN thermal wrap. Does not invent a taken sensor."""
 
     # Generic Windows/LAN ESC/POS paths can submit print jobs and cut, but
-    # they do not prove paper-present or receipt-taken state. Hardware with
-    # those sensors must provide a dedicated adapter instead of advertising
-    # capabilities it cannot query.
+    # they do not prove paper-present or receipt-taken state. Whether this one
+    # printer can tell that its ticket was taken is proved with a test ticket
+    # (app/services/ticket_watch.py), never declared here.
     capabilities = frozenset({CAP_CUTTER})
 
     def __init__(self, adapter_id: str | None = None, printer_name: str | None = None) -> None:
         self._inner = printer_adapter(adapter_id, printer_name=printer_name)
         self.id = getattr(self._inner, "id", adapter_id or "system")
+        self.line = PrinterLine(adapter_id or self.id, getattr(self._inner, "printer_name", "") or printer_name or "")
         self.last_job_id = ""
 
     async def print_entry_receipt(self, document: ReceiptDocument, *, job_id: str) -> PrintOutcome:
@@ -108,7 +110,7 @@ class HardwareReceiptPrinter:
         health = await self._inner.health()
         if not health.get("ok") and not printed.simulated:
             return PrintOutcome(ok=False, status="OFFLINE", error=str(health.get("note") or "printer offline"), path=printed.path, simulated=printed.simulated, adapter_id=self.id)
-        if not printed.ok:
+        if not printed.ok or printed.status == "ARCHIVED":              # kept as a file because the printer did not take it
             return PrintOutcome(ok=False, status="FAILED", error=printed.message, path=printed.path, simulated=printed.simulated, adapter_id=self.id)
         return PrintOutcome(ok=True, status="PRESENTED", path=printed.path, simulated=printed.simulated, adapter_id=self.id)
 

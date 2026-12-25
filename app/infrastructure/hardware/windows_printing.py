@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ctypes
 import re
+import time
 import winreg
 from ctypes import wintypes
 from io import BytesIO
@@ -77,6 +78,7 @@ _start_page = _declare(_spool, "StartPagePrinter", _B, _H)
 _end_page = _declare(_spool, "EndPagePrinter", _B, _H)
 _write_spool = _declare(_spool, "WritePrinter", _B, _H, _P, _D, _P)
 _create_file = _declare(_kernel, "CreateFileW", _H, wintypes.LPCWSTR, _D, _D, _P, _D, _D, _H)
+_read_file = _declare(_kernel, "ReadFile", _B, _H, _P, _D, _P, _P)
 _write_file = _declare(_kernel, "WriteFile", _B, _H, _P, _D, _P, _P)
 _create_event = _declare(_kernel, "CreateEventW", _H, _P, _B, _B, wintypes.LPCWSTR)
 _wait = _declare(_kernel, "WaitForSingleObject", _D, _H, _D)
@@ -239,6 +241,57 @@ def write_device(path: str, payload: bytes, seconds: float = WRITE_SECONDS) -> N
     finally:
         _close_handle(event)
         _close_handle(handle)
+
+
+def status_path(name: str) -> str | None:
+    """The USB address to ask the printer's status at, also for one that Windows has a printer for. None: not on USB."""
+    devices = usb_devices()
+    if name.startswith(USB):
+        try:
+            return usb_path(name, devices)
+        except RuntimeError:
+            return None
+    port = next((row["port"].strip().upper() for row in queues() if row["name"] == name), "")
+    return next((found["path"] for found in devices if port and found["port"].upper() == port), None)
+
+
+def ask_device(path: str, question: bytes, seconds: float) -> bytes:
+    """Send a status question and return what comes back in time (b"": nothing)."""
+    handle = _create_file(path, 0x80000000 | 0x40000000, 0x1 | 0x2, None, 3, 0x40000000, None)      # read and write
+    if handle in (None, wintypes.HANDLE(-1).value):
+        raise _failed("The USB printer could not be asked")
+    try:
+        _transfer(handle, _read_file, ctypes.create_string_buffer(64), 64, 0.03)                    # an old answer nobody read
+        if _transfer(handle, _write_file, question, len(question), seconds) != len(question):
+            return b""
+        got, end = b"", time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0:
+            room = ctypes.create_string_buffer(64)
+            count = _transfer(handle, _read_file, room, 64, left if not got else min(left, 0.05))
+            if count:
+                got += room.raw[:count]
+            elif got:
+                break
+            else:
+                time.sleep(0.02)                                # some drivers answer "nothing yet" at once
+        return got
+    finally:
+        _close_handle(handle)
+
+
+def _transfer(handle, function, data, size: int, seconds: float) -> int:
+    """Bytes moved by one read or write, given up after ``seconds``."""
+    event = _create_event(None, True, False, None)
+    try:
+        work, moved = _Overlapped(event=event), wintypes.DWORD()
+        if not function(handle, data, size, None, ctypes.byref(work)):
+            if ctypes.get_last_error() != 997:                  # 997: it is on its way
+                return 0
+            if _wait(event, max(1, int(seconds * 1000))) != 0:
+                _cancel(handle, ctypes.byref(work))
+        return moved.value if _outcome(handle, ctypes.byref(work), ctypes.byref(moved), True) else 0
+    finally:
+        _close_handle(event)
 
 
 def print_page(name: str, png: bytes, output: str | None = None) -> None:

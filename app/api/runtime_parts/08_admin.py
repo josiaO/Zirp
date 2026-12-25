@@ -200,13 +200,30 @@ async def printer_status(
     printers = health.get("printers")
     if printers is None:
         printers = list_system_printers()
+
+    def _signal():
+        from app.infrastructure.hardware.ticket_sensor import PrinterLine
+        from app.services import ticket_watch
+
+        return ticket_watch.describe(db, PrinterLine(str(cfg.get("printer_adapter") or ""), str(cfg.get("printer_name") or "")))
+
+    signal = await run_db(_signal)
     return {
+        "ticket_taken": signal,
         "adapter_id": adapter.id,
         **health,
         "printer_name": cfg.get("printer_name") or health.get("printer_name") or "",
         "printers": printers,
         "policies": list(RECEIPT_POLICIES),
     }
+
+
+@app.get("/printers/test/ticket")
+def printer_test_ticket(_: User = Depends(require_any("hardware.view", "simulation.run"))):
+    """How far the test ticket is: printing, take it now, taken, or not reported by this printer."""
+    from app.services import ticket_watch
+
+    return ticket_watch.test_state()
 
 
 @app.post("/printers/test")
@@ -216,7 +233,15 @@ async def printer_test(
     user: User = Depends(require_any("hardware.view", "simulation.run")),
 ):
     from app.infrastructure.hardware.printers import ReceiptDocument
+    import threading
+
+    from app.infrastructure.hardware.ticket_sensor import PrinterLine
+    from app.models import utcnow
+    from app.services import ticket_watch
+    from app.services.ticket_settings import ticket_site_name
     from app.services.receipts import _qr_png, public_receipt_url, resolve_public_base_url
+    from app.services.site_policy import format_when, site_policy
+
     def _settings():
         cfg = parking_settings(db)
         if "printer_adapter" in (payload or {}):
@@ -224,17 +249,18 @@ async def printer_test(
             cfg = {**cfg, "printer_adapter": str(payload["printer_adapter"] or "simulated"),
                    "printer_name": str(payload.get("printer_name") or "")}
         base_url = resolve_public_base_url(db)
+        site, now = ticket_site_name(db), format_when(utcnow(), site_policy(db), zone=True)
         release_connection(db)
-        return cfg, base_url
+        return cfg, base_url, site, now
 
-    cfg, base_url = await run_db(_settings)
+    cfg, base_url, site, now = await run_db(_settings)
     token = "TEST"
     public_url = public_receipt_url(token, base_url=base_url)
     document = ReceiptDocument(
-        site_name="Zirp",
+        site_name=site,
         plate="T000TST",
-        entry_time="Test print",
-        entry_gate="Simulation",
+        entry_time=now,
+        entry_gate="TEST",
         public_reference=token,
         public_url=public_url,
         payment_instructions="Zirp thermal printer test ticket. Scan the QR code.",
@@ -256,7 +282,22 @@ async def printer_test(
     document.cut_feed_mm = paper["cut_feed_mm"]
     document.ticket_size = paper["ticket_size"]
     adapter = printer_adapter(cfg.get("printer_adapter"), printer_name=cfg.get("printer_name") or "")
-    printed = await adapter.print_receipt(document)
+    line = PrinterLine(str(cfg.get("printer_adapter") or ""), str(cfg.get("printer_name") or ""))
+    if ticket_watch.busy(line):
+        raise HTTPException(409, "A driver is taking a ticket from this printer now. Try again in a moment.")
+    if not ticket_watch.test_state().get("done", True):
+        raise HTTPException(409, "A test ticket is still in the printer. Take it first.")
+    before = await asyncio.to_thread(ticket_watch.begin_test, line)
+    try:
+        printed = await adapter.print_receipt(document)
+    except BaseException:
+        ticket_watch.test_failed()
+        raise
+    watching = before is not None and printed.status == "PRINTED"
+    if watching:
+        threading.Thread(target=ticket_watch.follow_test, args=(line, before), name="ticket-taken-test", daemon=True).start()
+    else:
+        ticket_watch.test_failed()
 
     def _finish():
         write_audit(db, user, "printer.test", "printer", adapter.id, printed.message)
@@ -271,6 +312,7 @@ async def printer_test(
     elif printed.status == "PRINTED":
         said["message"] = "Sent to the printer. If no paper came out, check its paper, its cover and that it is switched on."
     said["printed"] = printed.status == "PRINTED"
+    said["watching"] = watching
     return said
 
 

@@ -227,6 +227,9 @@ async def mark_receipt_taken(
         return row
 
     capabilities = frozenset(getattr(printer, "capabilities", frozenset())) if printer is not None else frozenset()
+    if hasattr(printer, "simulate_taken") and not sensor_confirmed \
+            and str(getattr(settings, "deployment_profile", "DEVELOPMENT")).upper() != "DEVELOPMENT":
+        raise InvalidPrintJob("a simulated printer cannot confirm that a ticket was taken; gate must remain closed")
     if printer is not None and hasattr(printer, "simulate_taken"):
         # Development-only adapter: emulate the same hardware event contract.
         printer.simulate_taken()
@@ -257,6 +260,7 @@ def expire_if_not_taken(
     *,
     now: datetime | None = None,
     timeout_seconds: float = TAKEN_TIMEOUT_SECONDS,
+    reason: str = "receipt never taken",
 ) -> ParkingSession:
     if _job_state(row) in {JOB_TAKEN, JOB_OVERRIDE}:
         return row
@@ -272,7 +276,7 @@ def expire_if_not_taken(
         return row
     _set_job(row, JOB_TIMED_OUT)
     _set_job(row, JOB_ASSISTANCE)
-    row.printer_error = "receipt never taken"
+    row.printer_error = reason
     db.commit()
     db.refresh(row)
     return row

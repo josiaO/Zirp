@@ -86,6 +86,11 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
             "ones. The display shows 16 characters. Empty shows nothing. Used only while Zirp moves the barriers.",
             "Huonekana kwenye skrini ya maandishi ya mlango wa kutoka gari likiwa bado halijalipa. Maneno amount na currency kwenye mabano hubadilishwa na ya "
             "kweli. Skrini huonyesha herufi 16. Ikiwa tupu haionyeshi kitu. Hutumika tu Zirp inapoendesha vizuizi."),
+        "Ticket-taken signal": (
+            "Whether this printer reports that a driver has taken the ticket. Print test ticket checks it with real paper. "
+            "The rule 'wait until the driver takes it' opens the gate by itself only when this works.",
+            "Kama printa hii inaripoti dereva akichukua tiketi. Chapisha tiketi ya majaribio hukagua kwa karatasi halisi. "
+            "Kanuni ya 'subiri dereva aichukue' hufungua geti yenyewe tu hii ikifanya kazi."),
         "Ticket and receipt printer": (
             "The printer for entry tickets. USB and Windows printers appear in the list when they are installed on the server. Choose Network printer for one "
             "with its own network address, typed under Integrations. File only prints nothing.",

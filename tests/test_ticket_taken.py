@@ -1,0 +1,269 @@
+"""The gate opens on a taken ticket only when the printer really reported it: seen in the printer, then gone."""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+import threading
+
+import pytest
+
+from app.config import settings
+from app.db import Base, SessionLocal, engine
+from app.domain.receipt_engine import JOB_ASSISTANCE, JOB_TAKEN
+from app.infrastructure.hardware import ticket_sensor
+from app.infrastructure.hardware.printers import PrintResult
+from app.infrastructure.hardware.receipt_printers import HardwareReceiptPrinter
+from app.infrastructure.hardware.ticket_sensor import FULL_STATUS, TICKET_AT_OUTPUT, PrinterLine, Signal, TakenWatch, signals_that_changed
+from app.models import AccessDecision, Gate, ParkingSession, SiteSetting
+from app.services import ticket_watch
+
+HERE = b"\x10\x0f\x20\x00\x00\x00"
+GONE = b"\x10\x0f\x00\x00\x00\x00"
+IDLE = b"\x12"
+
+
+class FakeLine:
+    """A printer with paper: ``present`` says whether a ticket hangs out of it."""
+
+    key = "system:Test printer"
+
+    def __init__(self, full=True, single=None):
+        self.present, self.full, self.single, self.silent = False, full, single, False
+        self.script: list[bytes] = []
+
+    def can_ask(self):
+        return True
+
+    def ask(self, question):
+        if self.silent:
+            return b""
+        if self.script and question == FULL_STATUS:
+            return self.script.pop(0) if len(self.script) > 1 else self.script[0]
+        if question == FULL_STATUS:
+            return (HERE if self.present else GONE) if self.full else b""
+        if question == "100405" and self.single is not None:
+            return bytes([0x12 | (self.single if self.present else 0)])
+        return IDLE if question == "100401" else b""
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch):
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(ticket_watch, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(ticket_watch, "SILENT_SECONDS", 0.15)
+    monkeypatch.setattr(ticket_watch, "WAIT_SECONDS", 0.6)
+    with SessionLocal() as db:
+        db.query(SiteSetting).filter(SiteSetting.key == ticket_watch.KEY).delete()
+        db.commit()
+    yield
+    ticket_watch._waits.clear()
+
+
+def _feed(answers, **kw):
+    follow = TakenWatch(TICKET_AT_OUTPUT, **kw)
+    return [follow.feed(answer, float(second)) for second, answer in enumerate(answers)]
+
+
+def test_taken_means_seen_and_then_gone_twice():
+    assert _feed([HERE, HERE, GONE, GONE]) == [False, False, False, True]
+    assert not any(_feed([GONE] * 9))                               # nothing ever came out
+    assert not any(_feed([HERE, GONE, HERE, GONE, HERE]))           # a ticket that flutters
+    assert not any(_feed([HERE, b"", b"", b"", b""]))               # switched off or unplugged
+    assert not any(_feed([HERE, GONE, b"", GONE]))                  # silence starts the count again
+    assert not any(_feed([HERE, b"\x00", b"noise", b"\x12", b""]))
+
+
+def test_an_older_ticket_in_the_printer_does_not_count_as_the_new_one():
+    assert not any(_feed([HERE, GONE, GONE, GONE], already_here=True))
+    assert _feed([HERE, GONE, GONE, GONE, HERE, GONE, GONE], already_here=True)[-1]
+
+
+def test_a_cover_or_empty_paper_is_never_learned_as_the_signal():
+    for question, ordinary in (("100401", 0x08), ("100401", 0x40)):
+        assert not signals_that_changed({question: IDLE}, {question: bytes([0x12 | ordinary])})
+    found = signals_that_changed({"100405": IDLE}, {"100405": bytes([0x16])})
+    assert found == [Signal("100405", 0, 0x04, 0x04)] and Signal.from_dict(found[0].as_dict()) == found[0]
+    assert Signal.from_dict({"ask": "1b40", "byte": 0, "mask": 1, "here": 1}) is None       # only status questions
+
+
+def _test_ticket(line, *, take=True):
+    before = ticket_watch.begin_test(line)
+    line.present = True
+    stages = []
+
+    def sleep(_seconds):
+        stage = ticket_watch.test_state()["stage"]
+        stages.append(stage)
+        if stage == "TAKE" and take:
+            line.present = False
+
+    ticks = iter(range(100_000))
+    ticket_watch.follow_test(line, before, sleep=sleep, clock=lambda: float(next(ticks)))
+    return ticket_watch.test_state(), stages
+
+
+def test_the_test_ticket_proves_the_signal():
+    line = FakeLine()
+    state, stages = _test_ticket(line)
+    assert state["stage"] == "PROVEN" and state["done"] and "TAKE" in stages
+    with SessionLocal() as db:
+        assert ticket_watch.proven_signal(db, line) == TICKET_AT_OUTPUT
+        other = FakeLine()
+        other.key = "system:Another printer"
+        assert ticket_watch.proven_signal(db, other) is None        # proof belongs to one printer
+
+
+def test_an_undocumented_signal_has_to_work_twice():
+    line = FakeLine(full=False, single=0x04)
+    assert _test_ticket(line)[0]["stage"] == "AGAIN"
+    with SessionLocal() as db:
+        assert ticket_watch.proven_signal(db, line) is None
+    assert _test_ticket(line)[0]["stage"] == "PROVEN"
+    with SessionLocal() as db:
+        assert ticket_watch.proven_signal(db, line).mask == 0x04
+
+
+def test_a_printer_that_cannot_tell_loses_its_proof():
+    line = FakeLine()
+    _test_ticket(line)
+    line.full = False
+    assert _test_ticket(line)[0]["stage"] == "NO_SIGNAL"
+    with SessionLocal() as db:
+        assert ticket_watch.proven_signal(db, line) is None
+    line.silent = True
+    assert _test_ticket(line)[0]["stage"] == "NO_ANSWER"
+
+
+def test_a_ticket_left_in_the_printer_proves_nothing():
+    assert _test_ticket(FakeLine(), take=False)[0]["stage"] == "NOT_TAKEN"
+
+
+# ---- at the gate ----------------------------------------------------------------------
+
+def _enter(monkeypatch, line, plate, drive, *, proven=True):
+    from app.application.entry_lane import EntryLaneController
+    from app.domain.parking_engine import LanePolicy
+
+    printer = HardwareReceiptPrinter("system", "Test printer")
+    printer.line = line
+    opened = []
+
+    async def print_receipt(_document):
+        line.present = True
+        return PrintResult(ok=True, adapter_id="system", status="PRINTED", message="", simulated=False)
+
+    async def health():
+        return {"ok": True}
+
+    async def opener(_db, gate, _cameras, **kw):
+        opened.append(kw["command_uuid"])
+
+        class Done:
+            ok, status, message, adapter_id = True, "OPENED", "", "test"
+
+        return Done()
+
+    monkeypatch.setattr(printer._inner, "print_receipt", print_receipt)
+    monkeypatch.setattr(printer._inner, "health", health)
+
+    async def go():
+        with SessionLocal() as db:
+            if proven:
+                ticket_watch.keep_result(db, line, TICKET_AT_OUTPUT)
+            gate = db.query(Gate).first()
+            if gate is None:
+                gate = Gate(name="Entry 1")
+                db.add(gate)
+                db.commit()
+            answer = await EntryLaneController(printer=printer, opener=opener).submit(
+                db, {"event_id": f"taken-{plate}", "plate_raw": plate, "plate_normalized": plate, "confidence": 0.99,
+                     "confidence_class": "HIGH", "accepted": True, "vehicle_detected": True, "presence": True,
+                     "provider": "TEST", "camera_id": 0, "site_id": 1},
+                gate=gate, policy=LanePolicy(receipt_required_before_open=True))
+            session_id = answer["session"]["id"]
+            before = list(opened)
+            await drive(line)
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            if not ticket_watch.busy(line):
+                break
+        with SessionLocal() as db:
+            row = db.get(ParkingSession, session_id)
+            reasons = [r.reason for r in db.query(AccessDecision).filter(AccessDecision.session_id == session_id)]
+            return answer, before, opened, row, reasons
+
+    return asyncio.run(go())
+
+
+async def _take(line):
+    await asyncio.sleep(0.1)
+    line.present = False
+
+
+async def _leave(_line):
+    return None
+
+
+async def _unplug(line):
+    await asyncio.sleep(0.1)
+    line.silent = True
+
+
+def test_the_gate_opens_when_the_driver_takes_the_ticket(monkeypatch):
+    answer, before, opened, row, _ = _enter(monkeypatch, FakeLine(), "T301TKN", _take)
+    assert answer["reason"] == "waiting_receipt" and not answer["assistance_required"] and before == []
+    assert len(opened) == 1 and row.print_job_status == JOB_TAKEN and row.receipt_status == "TAKEN" and row.receipt_taken_at
+
+
+@pytest.mark.parametrize("plate, drive, why", [("T718BCD", _leave, "not taken"), ("T946FGH", _unplug, "stopped answering")])
+def test_the_gate_stays_closed_and_staff_is_called(monkeypatch, plate, drive, why):
+    _, _, opened, row, reasons = _enter(monkeypatch, FakeLine(), plate, drive)
+    assert opened == [] and row.print_job_status == JOB_ASSISTANCE and any(why in reason for reason in reasons)
+
+
+def test_an_unproven_printer_never_opens_by_itself(monkeypatch):
+    answer, _, opened, row, _ = _enter(monkeypatch, FakeLine(), "T573KLM", _take, proven=False)
+    assert answer["assistance_required"] and opened == [] and row.receipt_taken_at is None
+
+
+def test_a_wait_lost_in_a_restart_calls_staff(monkeypatch):
+    from datetime import timedelta
+
+    from app.models import utcnow
+
+    _, _, _, row, _ = _enter(monkeypatch, FakeLine(), "T829NPQ", _leave, proven=False)
+    with SessionLocal() as db:
+        assert ticket_watch.call_staff_for_lost_waits(db) == 0
+        assert ticket_watch.call_staff_for_lost_waits(db, utcnow() + timedelta(seconds=300)) >= 1
+        assert db.get(ParkingSession, row.id).print_job_status == JOB_ASSISTANCE
+
+
+def test_a_ticket_the_printer_refused_is_not_called_printed(monkeypatch):
+    printer = HardwareReceiptPrinter("system", "Test printer")
+
+    async def refused(_document):
+        return PrintResult(ok=True, adapter_id="system", status="ARCHIVED", message="kept as a file", simulated=True)
+
+    monkeypatch.setattr(printer._inner, "print_receipt", refused)
+    monkeypatch.setattr(printer._inner, "health", lambda: asyncio.sleep(0, {"ok": True}))
+    assert asyncio.run(printer.print_entry_receipt(None, job_id="1")).status == "FAILED"
+
+
+def test_a_network_printer_is_asked_over_its_own_address(monkeypatch):
+    server = socket.create_server(("127.0.0.1", 0))
+    asked = []
+
+    def answer():
+        line, _ = server.accept()
+        with line:
+            asked.append(line.recv(16))
+            line.sendall(HERE)
+
+    threading.Thread(target=answer, daemon=True).start()
+    monkeypatch.setattr(settings, "printer_escpos_host", "127.0.0.1")
+    monkeypatch.setattr(settings, "printer_escpos_port", server.getsockname()[1])
+    line = PrinterLine("escpos")
+    assert line.can_ask() and TICKET_AT_OUTPUT.ticket_here(line.ask(FULL_STATUS)) is True and asked == [b"\x10\x04\x14"]
+    server.close()
+    assert line.ask(FULL_STATUS) == b"" and ticket_sensor.TICKET_AT_OUTPUT.ticket_here(b"") is None
