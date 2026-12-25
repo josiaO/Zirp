@@ -275,6 +275,8 @@ class ParkingSettingsUpdate(BaseModel):
     payment_exit_grace_seconds: int | None = Field(default=None, ge=0, le=7200)
     passage_timeout_seconds: int | None = Field(default=None, ge=0, le=3600)
     stranded_entry_minutes: int | None = Field(default=None, ge=0, le=1440)
+    ticket_left_alert_seconds: int | None = Field(default=None, ge=0, le=600)
+    paper_low_alert: bool | None = None
     kiosk_cash_enabled: bool | None = None
 
 

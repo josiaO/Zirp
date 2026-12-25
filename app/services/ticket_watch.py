@@ -286,6 +286,10 @@ def follow_test(line: PrinterLine, before: dict[str, bytes], *, sleep=time.sleep
             after = ask_everything(line)
             again = {(s.ask, s.mask, s.here) for s in signals_that_changed(before, first)}
             candidates = [s for s in signals_that_changed(before, after) if (s.ask, s.mask, s.here) in again]
+        from app.services.printer_monitor import remember_answers
+
+        with short_session() as db:                             # from now on its paper is watched
+            remember_answers(db, line, any(usable(question, reads.get(question)) for reads in (before, after) for question in ("100402", "100404")))
         if not candidates:
             answers = any(usable(question, reply) for reads in (before, after) for question, reply in reads.items())
             finish("NO_SIGNAL" if answers else "NO_ANSWER", forget=True)

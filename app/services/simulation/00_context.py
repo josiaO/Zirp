@@ -71,6 +71,9 @@ DEFAULT_PARKING_SETTINGS = {
     # (it reached the exit with "no session"). A plate read entering again
     # supersedes its abandoned attempt instead (entry_lane.supersede_abandoned_entry).
     "stranded_entry_minutes": 0,
+    # Alerts of the ticket printer (services/printer_monitor.py). 0 seconds: a ticket left in the printer is no alert.
+    "ticket_left_alert_seconds": 20,
+    "paper_low_alert": True,
     # False for an unattended kiosk: kiosk-device accounts cannot record cash.
     "kiosk_cash_enabled": True,
 }

@@ -218,6 +218,14 @@ async def printer_status(
     }
 
 
+@app.get("/device-alerts")
+def device_alert_list(_: User = Depends(require_any("alerts.view", "hardware.view", "sessions.view", "exits.confirm"))):
+    """What needs a person at the gate now, with one lamp colour and a buzzer for whatever shows it."""
+    from app.services import device_alerts
+
+    return device_alerts.describe()
+
+
 @app.get("/printers/test/ticket")
 def printer_test_ticket(_: User = Depends(require_any("hardware.view", "simulation.run"))):
     """How far the test ticket is: printing, take it now, taken, or not reported by this printer."""
