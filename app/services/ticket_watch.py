@@ -26,10 +26,11 @@ from sqlalchemy.orm import Session
 from app.infrastructure.hardware.ticket_sensor import FULL_STATUS, QUESTIONS, PrinterLine, Signal, TakenWatch, signals_that_changed, usable
 from app.models import Camera, Gate, ParkingSession, SiteSetting, utcnow
 from app.services.decision_loop import runs_on_decision_loop
+from app.services.node_scope import own_key
 
 log = logging.getLogger("smartpark")
 
-KEY = "ticket_taken_signal"
+KEY = "ticket_taken_signal"      # with own_key: another computer's printer proves nothing here, even with the same name
 LEARNED_ROUNDS = 2              # a bit no maker describes must work with two tickets
 POLL_SECONDS = 0.3
 WAIT_SECONDS = 180.0            # then staff is called
@@ -40,14 +41,14 @@ LOST_AFTER_SECONDS = 240.0      # a wait that ended with a restart
 # ---- the proven signal --------------------------------------------------------------
 
 def stored(db: Session) -> dict[str, Any]:
-    row = db.get(SiteSetting, KEY)
+    row = db.get(SiteSetting, own_key(KEY))
     return dict(row.value) if row is not None and isinstance(row.value, dict) else {}
 
 
 def _store(db: Session, value: dict[str, Any]) -> None:
-    row = db.get(SiteSetting, KEY)
+    row = db.get(SiteSetting, own_key(KEY))
     if row is None:
-        db.add(SiteSetting(key=KEY, value=value))
+        db.add(SiteSetting(key=own_key(KEY), value=value))
     else:
         row.value = value
     db.commit()

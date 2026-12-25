@@ -17,6 +17,7 @@ from app.infrastructure.hardware.receipt_printers import HardwareReceiptPrinter
 from app.infrastructure.hardware.ticket_sensor import FULL_STATUS, TICKET_AT_OUTPUT, PrinterLine, Signal, TakenWatch, signals_that_changed
 from app.models import AccessDecision, Gate, ParkingSession, SiteSetting
 from app.services import ticket_watch
+from app.services.node_scope import own_key
 
 HERE = b"\x10\x0f\x20\x00\x00\x00"
 GONE = b"\x10\x0f\x00\x00\x00\x00"
@@ -54,7 +55,7 @@ def fast(monkeypatch):
     monkeypatch.setattr(ticket_watch, "SILENT_SECONDS", 0.15)
     monkeypatch.setattr(ticket_watch, "WAIT_SECONDS", 0.6)
     with SessionLocal() as db:
-        db.query(SiteSetting).filter(SiteSetting.key == ticket_watch.KEY).delete()
+        db.query(SiteSetting).filter(SiteSetting.key == own_key(ticket_watch.KEY)).delete()
         db.commit()
     yield
     ticket_watch._waits.clear()

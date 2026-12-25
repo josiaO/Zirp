@@ -242,7 +242,9 @@ for line like the thermal print. Parking rules → **Print test ticket** prints
 one on the real printer at the chosen paper width.
 
 **Which printer.** Settings → Parking rules → *Ticket and receipt printer*
-lists what is connected to the **Site Server** computer; a printer plugged
+lists what is connected to the computer whose Zirp service this app talks to:
+the **Site Server**, or on a lane PC (Edge Node) that PC itself. Each of them has its own
+printer, its own test tickets and its own alerts; a printer plugged
 into a lane PC is not there. After plugging one in, press **Look again**.
 
 | Printer | How the ticket is sent |

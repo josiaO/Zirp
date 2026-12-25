@@ -2,7 +2,8 @@
 
 A printer is asked only after it answered during a test ticket: an office
 printer would print the question. While a ticket is being sent nothing is
-asked. Runs on the Site Server, which has the printer.
+asked. Runs on every computer with a Site Service: a lane PC (Edge Node) prints
+on its own printer.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from app.infrastructure.hardware.printer_state import PrinterState, read_state
 from app.infrastructure.hardware.ticket_sensor import PrinterLine, Signal
 from app.models import ParkingSession, SiteSetting, utcnow
 from app.services import device_alerts, ticket_watch
+from app.services.node_scope import own_key
 
 log = logging.getLogger("smartpark")
 
@@ -37,20 +39,20 @@ WAITING_MINUTES = 15                            # then the car has gone, whateve
 
 def remember_answers(db: Session, line: PrinterLine, answers: bool) -> None:
     """After a test ticket: whether this printer may be asked from now on."""
-    row = db.get(SiteSetting, KEY)
+    row = db.get(SiteSetting, own_key(KEY))
     known = row is not None and isinstance(row.value, dict) and row.value.get("printer") == line.key
     if known == answers:
         return
     value = {"printer": line.key if answers else ""}
     if row is None:
-        db.add(SiteSetting(key=KEY, value=value))
+        db.add(SiteSetting(key=own_key(KEY), value=value))
     else:
         row.value = value
     db.commit()
 
 
 def answers(db: Session, line: PrinterLine) -> bool:
-    row = db.get(SiteSetting, KEY)
+    row = db.get(SiteSetting, own_key(KEY))
     return row is not None and isinstance(row.value, dict) and row.value.get("printer") == line.key
 
 

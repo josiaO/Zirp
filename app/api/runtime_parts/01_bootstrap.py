@@ -575,16 +575,9 @@ async def lifespan(app: FastAPI):
             _supervise_background_loop("lane-sweeper", lane_sweeper.sweeper_loop),
             name="lane-sweeper",
         )
-        from app.services import printer_monitor
-
-        printer_task = asyncio.create_task(
-            _supervise_background_loop("ticket-printer", printer_monitor.monitor_loop),
-            name="ticket-printer",
-        )
     else:
         alerts_task = asyncio.create_task(asyncio.sleep(0), name="manual-open-alerts-disabled")
         backup_task = asyncio.create_task(asyncio.sleep(0), name="backup-copies-disabled")
-        printer_task = asyncio.create_task(asyncio.sleep(0), name="ticket-printer-disabled")
         # An Edge Node heartbeats so the Site Server leaves its gates alone;
         # if it stops, the Site Server takes them over after 45 s.
         from app.services.node_scope import node_heartbeat_loop
@@ -593,6 +586,13 @@ async def lifespan(app: FastAPI):
             _supervise_background_loop("node-heartbeat", node_heartbeat_loop),
             name="node-heartbeat",
         )
+    # Also on an Edge Node: each computer prints on its own printer.
+    from app.services import printer_monitor
+
+    printer_task = asyncio.create_task(
+        _supervise_background_loop("ticket-printer", printer_monitor.monitor_loop),
+        name="ticket-printer",
+    )
     if bool(getattr(settings, "loop_board_enabled", True)):
         board_task = asyncio.create_task(
             _supervise_background_loop("loop-boards", _loop_board_service, restart_delay=30.0),

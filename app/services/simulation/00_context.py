@@ -40,6 +40,7 @@ from app.services.led_udp import send_led_text
 
 from app.domain.receipt_engine import session_qr_payload
 
+from app.services.node_scope import own_key
 from app.services.parking_sessions import _allocate_identity
 
 from app.services.receipts import (

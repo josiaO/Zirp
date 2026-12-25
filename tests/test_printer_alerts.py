@@ -19,6 +19,7 @@ from app.infrastructure.hardware.printer_state import PrinterState, from_escpos
 from app.infrastructure.hardware.ticket_sensor import PrinterLine, Signal
 from app.models import ParkingSession, SiteSetting, utcnow
 from app.services import device_alerts, printer_monitor, ticket_watch
+from app.services.node_scope import own_key
 from app.services.printer_monitor import PrinterMonitor, Rules
 
 TAKEN = Signal("100401", 0, 0x80, 0)
@@ -53,7 +54,7 @@ def clean(monkeypatch):
     def wipe():
         device_alerts._active.clear()
         with SessionLocal() as db:
-            db.query(SiteSetting).filter(SiteSetting.key.in_((printer_monitor.KEY, ticket_watch.KEY))).delete()
+            db.query(SiteSetting).filter(SiteSetting.key.in_((own_key(printer_monitor.KEY), own_key(ticket_watch.KEY)))).delete()
             db.commit()
     wipe()
     yield
@@ -266,3 +267,61 @@ def test_the_banner_and_the_sound_file():
     assert "T000TST" in text and colour == "#B42318" and banner([_row("b", "notice")])[1] == "#B54708"
     with wave.open(str(BUZZER)) as sound:
         assert 0.5 < sound.getnframes() / sound.getframerate() < 2
+
+
+def test_every_computer_has_its_own_printer_and_its_own_proof(monkeypatch):
+    """The Site Server and a lane PC share one database and may even give their printers the same name."""
+    from app.services.simulation import parking_settings, save_parking_settings
+
+    here = Signal("100401", 0, 0x80, 0)
+    printer = Printer()
+
+    def at(name):
+        monkeypatch.setattr(settings, "node_id", name)
+        return SessionLocal()
+    nodes = ("test-lane-pc", "test-site-server")
+    with SessionLocal() as db:
+        row = db.get(SiteSetting, "parking")
+        old = None if row is None else dict(row.value)
+        if row is None:
+            db.add(SiteSetting(key="parking", value={"printer_adapter": "system", "printer_name": "From before"}))
+        else:
+            row.value = {**row.value, "printer_adapter": "system", "printer_name": "From before"}
+        db.commit()
+    try:
+        with at(nodes[0]) as db:
+            assert parking_settings(db)["printer_name"] == "From before"        # an upgraded site keeps printing
+            save_parking_settings(db, {"printer_adapter": "system", "printer_name": "Lane printer", "passage_timeout_seconds": 77})
+            for _ in range(ticket_watch.LEARNED_ROUNDS):
+                ticket_watch.keep_result(db, printer, here)
+            printer_monitor.remember_answers(db, printer, True)
+            assert ticket_watch.proven_signal(db, printer) == here
+        with at(nodes[1]) as db:
+            seen = parking_settings(db)
+            assert seen["printer_name"] == "From before" and seen["passage_timeout_seconds"] == 77      # rules are the site's
+            assert ticket_watch.proven_signal(db, printer) is None and not printer_monitor.answers(db, printer)
+            ticket_watch.keep_result(db, printer, None)
+            save_parking_settings(db, {"printer_adapter": "simulated", "printer_name": ""})
+        with at(nodes[0]) as db:
+            assert parking_settings(db)["printer_name"] == "Lane printer"
+            assert ticket_watch.proven_signal(db, printer) == here and printer_monitor.answers(db, printer)
+    finally:
+        with SessionLocal() as db:
+            for name in nodes:
+                monkeypatch.setattr(settings, "node_id", name)
+                db.query(SiteSetting).filter(SiteSetting.key.in_([own_key(k) for k in (
+                    "ticket_printer", ticket_watch.KEY, printer_monitor.KEY)])).delete()
+            row = db.get(SiteSetting, "parking")
+            if old is None:
+                db.delete(row)
+            else:
+                row.value = old
+            db.commit()
+
+
+def test_a_lane_pc_watches_its_printer_too():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "app/api/runtime_parts/01_bootstrap.py").read_text(encoding="utf-8")
+    after_roles = source[source.index("sweeper_task = asyncio.create_task(\n            _supervise_background_loop(\"node-heartbeat\""):]
+    assert "\n    printer_task = asyncio.create_task(" in after_roles          # outside the Site Server's branch
