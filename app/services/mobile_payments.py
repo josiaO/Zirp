@@ -1,4 +1,4 @@
-"""External mobile-money payment orchestration (ClickPesa).
+"""Online payment orchestration: mobile money and bank through ClickPesa, or test money.
 
 Flow (never trust the browser or the webhook body for money):
 
@@ -16,6 +16,7 @@ session's paid state on the next exit decision.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import time
@@ -47,6 +48,7 @@ EXPIRED = "EXPIRED"
 MISMATCH = "MISMATCH"
 OPEN_STATES = (CREATED, PENDING)
 METHOD = "MOBILE_MONEY"
+BANK = "BANK"
 REUSE_PENDING_SECONDS = 90.0
 REVERSAL_STATES = frozenset({"REVERSED", "REFUNDED"})
 MAX_WEBHOOK_EVENTS = 10
@@ -136,6 +138,7 @@ def intent_dict(intent: PaymentIntent) -> dict[str, Any]:
         "phone": extra.get("phone_masked"),
         "network": extra.get("network"),
         "provider_status": extra.get("provider_status"),
+        "control_number": extra.get("control_number"),
         "message": extra.get("message") or extra.get("error") or "",
         "created_at": intent.created_at.isoformat() if intent.created_at else None,
         "last_checked_at": extra.get("last_checked_at"),
@@ -210,7 +213,7 @@ async def start_mobile_payment(
     # Idempotent create: a fresh pending push for the same session/provider is
     # returned instead of re-prompting the customer's phone.
     latest = latest_intent_for_session(db, row.id)
-    if latest is not None and latest.provider_id == pid and latest.status == PENDING and latest.created_at:
+    if latest is not None and latest.provider_id == pid and latest.status == PENDING and latest.method == METHOD and latest.created_at:
         age = (_now() - _aware(latest.created_at)).total_seconds()
         if age < REUSE_PENDING_SECONDS and to_decimal(latest.amount) == pay_amount:
             return {"ok": True, "reused": True, "intent": intent_dict(latest)}
@@ -226,9 +229,12 @@ async def start_mobile_payment(
         pay_amount = remaining
 
     # A new prompt reaches a real phone: rate-limit per number and per receipt.
-    from app.services.payment_prompt_guard import guard as prompt_guard
+    if pid != "test":
+        from app.services.payment_prompt_guard import guard as prompt_guard
 
-    prompt_guard().claim(phone, session_id=row.id)
+        prompt_guard().claim(phone, session_id=row.id)
+    if latest is not None and latest.method == BANK and latest.status == PENDING:
+        await _close_bank_number(db, latest, "the driver chose to pay by phone")
 
     release_connection(db)  # no pooled connection held across provider I/O
     request = await provider.create_intent({
@@ -281,11 +287,128 @@ async def start_mobile_payment(
         _stats["failed"] += 1
     db.commit()
     db.refresh(intent)
+    _confirm_test_soon(intent)
     return {
         "ok": status == PENDING,
         "intent": intent_dict(intent),
         "error": result.get("error") or "",
     }
+
+
+def bank_payment_offered() -> bool:
+    offered = getattr(payment_provider_for(active_mobile_provider_id()), "offers_bank", None)
+    return bool(offered and offered())
+
+
+_making_number: set[int] = set()
+
+
+async def start_bank_payment(db: Session, row: ParkingSession) -> dict[str, Any]:
+    """Give the driver a control number to pay exactly what is owed at a bank.
+
+    The same number is shown again while the amount is the same. One visit has
+    one open request: an older number is closed before a new one is given.
+    """
+    from app.services.payment_prompt_guard import PaymentPromptCooldown, guard as prompt_guard
+
+    if not bank_payment_offered():
+        raise ValueError("Bank payment is not available on this site right now.")
+    if row.id in _making_number:
+        raise PaymentPromptCooldown("A control number is being made. Try again shortly.", 3)
+    _making_number.add(row.id)
+    try:
+        return await _bank_payment(db, row, prompt_guard())
+    finally:
+        _making_number.discard(row.id)
+
+
+async def _bank_payment(db: Session, row: ParkingSession, limits) -> dict[str, Any]:
+    from app.services.payment_prompt_guard import PaymentPromptCooldown
+
+    pid = active_mobile_provider_id()
+    provider = payment_provider_for(pid)
+    currency = (row.currency or "TZS").upper()
+    amount = _remaining(db, row)
+    if amount <= 0:
+        db.commit()
+        return {"ok": True, "already_paid": True, "intent": None}
+    latest = latest_intent_for_session(db, row.id)
+    if latest is not None and latest.provider_id == pid and latest.status == PENDING:
+        age = (_now() - _aware(latest.created_at)).total_seconds()
+        if latest.method == BANK and to_decimal(latest.amount) == amount:
+            return {"ok": True, "reused": True, "intent": intent_dict(latest)}
+        if latest.method != BANK and age < REUSE_PENDING_SECONDS:
+            raise PaymentPromptCooldown("A payment request is still open on a phone. Finish or refuse it there first.",
+                                        REUSE_PENDING_SECONDS - age)
+        await settle_intent(db, latest)
+        amount = _remaining(db, row)
+        if amount <= 0:
+            db.commit()
+            return {"ok": True, "already_paid": True, "intent": intent_dict(latest)}
+        if latest.method == BANK and latest.status == PENDING:
+            await _close_bank_number(db, latest, "the amount changed")
+    limits.claim_receipt(row.id)
+    reference = provider.bank_reference(amount, currency)
+    intent = PaymentIntent(
+        session_id=row.id, provider_id=pid, method=BANK, amount=float(amount), currency=currency, status=CREATED,
+        idempotency_key=reference,
+        extra={"tx_ref": reference, "token": row.public_token, "amount_expected": str(amount), "webhooks": [], "checks": 0},
+    )
+    db.add(intent)
+    db.commit()
+    db.refresh(intent)
+    _stats["intents_created"] += 1
+    release_connection(db)
+    result = await provider.create_control_number({"tx_ref": reference, "amount": amount, "currency": currency})
+    status = str(result.get("status") or FAILED).upper()
+    intent.status = status if status in (PENDING, BLOCKED) else FAILED
+    _merge_extra(intent, control_number=result.get("control_number"), error=result.get("error") or "", initiated_at=_now().isoformat())
+    if intent.status != PENDING:
+        _stats["failed"] += 1
+    db.commit()
+    db.refresh(intent)
+    _confirm_test_soon(intent)
+    return {"ok": intent.status == PENDING, "intent": intent_dict(intent), "error": result.get("error") or ""}
+
+
+async def _close_bank_number(db: Session, intent: PaymentIntent, why: str) -> None:
+    """The number is no longer wanted. If a payment for it was already on its way, the webhook still credits it."""
+    intent.status = EXPIRED
+    _merge_extra(intent, error=why)
+    db.commit()
+    number = str((intent.extra or {}).get("control_number") or "")
+    if not number:
+        return
+    release_connection(db)
+    closed = await payment_provider_for(intent.provider_id).close_control_number(number)
+    _merge_extra(intent, number_closed=closed)
+    db.commit()
+
+
+_test_tasks: set[asyncio.Task] = set()
+
+
+def _confirm_test_soon(intent: PaymentIntent) -> None:
+    """Test money has no webhook: look again when its time is up. A restart leaves it to reconciliation."""
+    if intent.provider_id != "test" or intent.status != PENDING:
+        return
+    reference = intent.idempotency_key
+
+    def settle() -> None:               # in a worker thread: the database may be across the network
+        from app.db import short_session
+
+        with short_session() as db:
+            found = intent_by_reference(db, reference, provider_id="test")
+            if found is not None and found.status == PENDING:
+                asyncio.run(settle_intent(db, found))
+
+    async def confirm() -> None:
+        await asyncio.sleep(payment_provider_for("test").seconds(reference) + 1.0)
+        await asyncio.to_thread(settle)
+
+    task = asyncio.get_running_loop().create_task(confirm(), name="test-money")
+    _test_tasks.add(task)
+    task.add_done_callback(_test_tasks.discard)
 
 
 async def start_subscription_payment(db: Session, subscription, *, phone: str, provider_id: str | None = None) -> dict[str, Any]:
@@ -304,15 +427,16 @@ async def start_subscription_payment(db: Session, subscription, *, phone: str, p
         raise ValueError("Nothing to pay")
     if subscription.intent_id:
         latest = db.get(PaymentIntent, subscription.intent_id)
-        if latest is not None and latest.status == PENDING and latest.created_at:
+        if latest is not None and latest.provider_id == pid and latest.status == PENDING and latest.created_at:
             age = (_now() - _aware(latest.created_at)).total_seconds()
             if age < REUSE_PENDING_SECONDS:
                 return {"ok": True, "reused": True, "intent": intent_dict(latest)}
 
-    from app.services.payment_prompt_guard import guard as prompt_guard
+    if pid != "test":
+        from app.services.payment_prompt_guard import guard as prompt_guard
 
-    # Negative keys keep subscription prompts apart from parking visits.
-    prompt_guard().claim(phone, session_id=-int(subscription.group_id))
+        # Negative keys keep subscription prompts apart from parking visits.
+        prompt_guard().claim(phone, session_id=-int(subscription.group_id))
     release_connection(db)
     request = await provider.create_intent({
         "session_id": None, "amount": amount, "currency": subscription.currency, "phone": phone, "network": "",
@@ -349,6 +473,7 @@ async def start_subscription_payment(db: Session, subscription, *, phone: str, p
         subscription.intent_id = None
     db.commit()
     db.refresh(intent)
+    _confirm_test_soon(intent)
     return {"ok": status == PENDING, "intent": intent_dict(intent), "error": result.get("error") or ""}
 
 
@@ -364,7 +489,8 @@ def _check_match(intent: PaymentIntent, result: dict[str, Any]) -> str:
     """Return '' when the provider's verified record matches the intent, else a reason."""
     expected_ref = str((intent.extra or {}).get("tx_ref") or intent.idempotency_key)
     got_ref = str(result.get("tx_ref") or "")
-    if not got_ref or got_ref != expected_ref:
+    # A bank payment may come back under the control number ClickPesa gave instead of our reference.
+    if not got_ref or got_ref not in (expected_ref, str((intent.extra or {}).get("control_number") or expected_ref)):
         return f"reference mismatch (expected {expected_ref}, got {got_ref or 'none'})"
     currency = (result.get("currency") or "").upper()
     if currency != (intent.currency or "TZS").upper():
@@ -450,7 +576,7 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
         recorded = record_succeeded_payment(
             db, row,
             amount=float(to_decimal(result.get("amount"))),
-            method=METHOD,
+            method=intent.method or METHOD,
             provider_id=intent.provider_id,
             idempotency_key=f"mobile:{intent.idempotency_key}",
             intent=intent,
@@ -503,6 +629,10 @@ async def settle_intent(db: Session, intent: PaymentIntent) -> dict[str, Any]:
     # PENDING / UNKNOWN: keep waiting, but not forever.
     created = _aware(intent.created_at) or _now()
     if _now() - created > timedelta(minutes=max(1, int(settings.payments_intent_expiry_minutes))):
+        if intent.method == BANK:
+            _stats["expired"] += 1
+            await _close_bank_number(db, intent, "no payment before expiry")
+            return {"status": EXPIRED, "credited": False, "duplicate": False}
         intent.status = EXPIRED
         _merge_extra(intent, error="no confirmation before expiry")
         _stats["expired"] += 1
@@ -536,6 +666,14 @@ def _flag_overpayment(db: Session, intent: PaymentIntent, row: ParkingSession) -
                 f"{intent.provider_id} {intent.idempotency_key}: {shown} {intent.currency} more than due; refund the driver")
 
 
+def _intent_by_control_number(db: Session, number: str, provider_id: str) -> PaymentIntent | None:
+    if not number:
+        return None
+    rows = db.scalars(select(PaymentIntent).where(PaymentIntent.provider_id == provider_id, PaymentIntent.method == BANK)
+                      .order_by(PaymentIntent.id.desc()).limit(500))
+    return next((row for row in rows if (row.extra or {}).get("control_number") == number), None)
+
+
 async def handle_webhook(db: Session, provider_id: str, *, raw_body: bytes, headers: dict[str, str]) -> tuple[int, dict]:
     """Authenticate, record, then verify server-side. Returns (http_status, body)."""
     pid = (provider_id or "").strip().lower()
@@ -547,7 +685,8 @@ async def handle_webhook(db: Session, provider_id: str, *, raw_body: bytes, head
     if not verified.get("verified"):
         _stats["webhooks_rejected"] += 1
         return 401, {"ok": False, "error": verified.get("error") or "unverified webhook"}
-    intent = intent_by_reference(db, str(verified.get("tx_ref") or ""), provider_id=pid)
+    reference = str(verified.get("tx_ref") or "")
+    intent = intent_by_reference(db, reference, provider_id=pid) or _intent_by_control_number(db, reference, pid)
     if intent is None:
         _stats["webhooks_unknown_reference"] += 1
         # Acknowledge so the provider stops retrying; nothing is credited.
@@ -613,6 +752,10 @@ async def reconcile_pending(
     try:
         for intent in pending_intents(db, limit=limit):
             outcome = await settle_intent(db, intent)
+            if intent.method == BANK and intent.status == PENDING:
+                visit = db.get(ParkingSession, intent.session_id)
+                if visit is not None and to_decimal(visit.amount_paid or 0) >= to_decimal(visit.amount_due or 0) > 0:
+                    await _close_bank_number(db, intent, "the visit was paid another way")
             summary["checked"] += 1
             status = outcome.get("status")
             if outcome.get("credited"):

@@ -586,6 +586,13 @@ async def lifespan(app: FastAPI):
             _supervise_background_loop("node-heartbeat", node_heartbeat_loop),
             name="node-heartbeat",
         )
+    # Also on an Edge Node: each computer prints on its own printer.
+    from app.services import printer_monitor
+
+    printer_task = asyncio.create_task(
+        _supervise_background_loop("ticket-printer", printer_monitor.monitor_loop),
+        name="ticket-printer",
+    )
     if bool(getattr(settings, "loop_board_enabled", True)):
         board_task = asyncio.create_task(
             _supervise_background_loop("loop-boards", _loop_board_service, restart_delay=30.0),
@@ -617,7 +624,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        tasks = (ingest, outbox, hvx_watch, fusion_flush, payments_reconcile, onvif_events, diagnostics, watchdog_task, link_probe, alerts_task, backup_task, sweeper_task, loop_task, board_task, media_transfer_task)
+        tasks = (ingest, outbox, hvx_watch, fusion_flush, payments_reconcile, onvif_events, diagnostics, watchdog_task, link_probe, alerts_task, backup_task, sweeper_task, printer_task, loop_task, board_task, media_transfer_task)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -1262,6 +1269,7 @@ def logout(token: str | None = Depends(oauth2_scheme), db: Session = Depends(get
 def me(user: User = Depends(current_user_password_due), db: Session = Depends(get_db)):
     from app.services.modules import ensure_modules_initialized, load_config, navigation_items
     from app.security import processing_node_permissions, user_permissions
+    from app.services.site_policy import site_policy
     ensure_modules_initialized(db)
     perms = processing_node_permissions(user_permissions(user))
     cfg = load_config(db)
@@ -1277,6 +1285,8 @@ def me(user: User = Depends(current_user_password_due), db: Session = Depends(ge
             "onboarding_completed": cfg.get("onboarding_completed"),
         },
         "navigation": navigation_items(db, perms),
+        # So that every screen writes times and amounts the site's way.
+        "site": {key: site_policy(db).get(key) for key in ("name", "timezone", "currency", "date_format", "time_format")},
     }
 
 

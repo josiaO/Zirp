@@ -24,6 +24,8 @@ from .frame_mailbox import FrameOrderGuard
 from .settings_help import HELP as SETTINGS_HELP
 from .streams import MjpegStream
 from .video import VideoCanvas
+from .site_format import site_clock, site_when
+from .states import confirm
 
 # Same rules as app/services/capture_calibration.RULES (kept here so the
 # desktop does not import server code).
@@ -432,7 +434,7 @@ class CalibrationWindow(QDialog):
         return self.picker.currentData()
 
     def _camera_changed(self, *_):
-        if self._dirty and QMessageBox.question(self, "Capture calibration", "Discard unsaved changes for the previous camera?") != QMessageBox.StandardButton.Yes:
+        if self._dirty and not confirm(self, "Capture calibration", "Discard unsaved changes for the previous camera?"):
             return
         self._dirty = False
         self._order.reset()
@@ -530,9 +532,9 @@ class CalibrationWindow(QDialog):
         state = (f"Calibrated, version {cfg.get('version')}" if cfg.get("enabled")
                  else "Uncalibrated: whole picture, no size or quality limits")
         if cfg.get("updated_at"):
-            state += f" · saved {str(cfg['updated_at'])[:16].replace('T', ' ')}" + (f" by {cfg['updated_by']}" if cfg.get("updated_by") else "")
+            state += f" · saved {site_when(cfg['updated_at'])}" + (f" by {cfg['updated_by']}" if cfg.get("updated_by") else "")
         if test_mode.get("enabled"):
-            state += f" · TEST MODE until {str(test_mode.get('until') or '')[11:16]} UTC"
+            state += f" · TEST MODE until {site_clock(test_mode.get('until'))}"
         self.header.setText(f"{where}\n{state}")
         self.test_btn.setText("Stop test mode" if test_mode.get("enabled") else "Start test mode")
         self._test_on = bool(test_mode.get("enabled"))
@@ -567,7 +569,7 @@ class CalibrationWindow(QDialog):
             return
         payload = self._payload()
         if payload["enabled"] and not payload["zone"]:
-            if QMessageBox.question(self, "Capture calibration", "No capture zone is drawn, so the whole picture counts. Save anyway?") != QMessageBox.StandardButton.Yes:
+            if not confirm(self, "Capture calibration", "No capture zone is drawn, so the whole picture counts. Save anyway?"):
                 return
         drawn = bool(payload["zone"] or payload["trigger_line"] or payload["end_line"])
         if drawn and not payload["enabled"]:
@@ -603,7 +605,7 @@ class CalibrationWindow(QDialog):
         cid = self.camera_id()
         if cid is None:
             return
-        if QMessageBox.question(self, "Capture calibration", "Remove this camera's calibration? It goes back to the whole picture with no size or quality limits.") != QMessageBox.StandardButton.Yes:
+        if not confirm(self, "Capture calibration", "Remove this camera's calibration? It goes back to the whole picture with no size or quality limits."):
             return
         run_task(self, lambda: runtime_api().delete(f"/cameras/{cid}/calibration"),
                  lambda _d: (self.load(), self.status.setText("This camera is uncalibrated again.")),
@@ -614,10 +616,10 @@ class CalibrationWindow(QDialog):
         if cid is None:
             return
         enabled = not getattr(self, "_test_on", False)
-        if enabled and QMessageBox.question(
+        if enabled and not confirm(
             self, "Test mode",
             "While test mode is on this camera's reads are only shown here: no parking session is created "
-            "and its barrier is not opened by recognition. Start?") != QMessageBox.StandardButton.Yes:
+            "and its barrier is not opened by recognition. Start?"):
             return
         body = {"enabled": enabled, "minutes": self.test_minutes.value()}
         run_task(self, lambda: runtime_api().put(f"/cameras/{cid}/calibration/test-mode", body),
@@ -754,7 +756,7 @@ class CalibrationWindow(QDialog):
 
     def _may_close(self) -> bool:
         if self._dirty and self.can_edit:
-            if QMessageBox.question(self, "Capture calibration", "Close without saving this camera's changes?") != QMessageBox.StandardButton.Yes:
+            if not confirm(self, "Capture calibration", "Close without saving this camera's changes?"):
                 return False
         self._dirty = False                      # asked once; Qt may call both paths
         return True

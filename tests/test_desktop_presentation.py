@@ -78,7 +78,7 @@ class FixtureApi:
                            "gate_commands": {"worked": 85, "failed": 0}, "manual_opens": 1,
                            "cameras": {"online": 4, "enabled": 4}},
             }
-        if path == "/sessions":
+        if path.startswith("/sessions?"):
             return [
                 {"id": index, "plate": plate, "parker_kind": "CASUAL", "status": "ACTIVE", "receipt_status": "Printed", "entry_time": "2026-10-19T09:15:00", "amount_due": 2000, "amount_paid": 0, "currency": "TZS", "gate_id": 1}
                 for index, plate in enumerate(("T 123 ABC", "T 456 DEF", "T 789 GHI"), 1)
@@ -119,11 +119,10 @@ def test_example_camera_import_requires_admin_and_confirmation(fixture_ui, monke
     calls = []
     monkeypatch.setattr(live_cameras.api, "seed_site", lambda: calls.append("seed") or {"created": [], "skipped": []}, raising=False)
     monkeypatch.setattr(page, "refresh", lambda: calls.append("refresh"))
-    monkeypatch.setattr(live_cameras.QMessageBox, "information", lambda *args: None)
-    monkeypatch.setattr(live_cameras.QMessageBox, "question", lambda *args: live_cameras.QMessageBox.StandardButton.No)
+    monkeypatch.setattr(live_cameras, "confirm", lambda *args: False)
     page.seed_site()
     assert calls == []
-    monkeypatch.setattr(live_cameras.QMessageBox, "question", lambda *args: live_cameras.QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(live_cameras, "confirm", lambda *args: True)
     page.seed_site()
     assert calls == ["seed", "refresh"]
     page.close()
@@ -715,7 +714,7 @@ def test_render_operator_workspaces(application, fixture_ui, tmp_path):
         assert window.width() == size[0]
         filename = f"{title.lower().replace(' ', '-')}-{appearance.lower().replace(' ', '-')}.png"
         assert window.grab().save(str(output / filename))
-    assert set(fixture_ui[0].requests) <= {"/dashboard", "/dashboard/summary?period=today", "/dashboard/breakdown?period=today", "/backup", "/sessions", "/reports/options"}
+    assert set(fixture_ui[0].requests) <= {"/dashboard", "/dashboard/summary?period=today", "/dashboard/breakdown?period=today", "/backup", main.VISITS_INSIDE, "/reports/options"}
     window.close()
 
 

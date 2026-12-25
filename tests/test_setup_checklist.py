@@ -46,7 +46,7 @@ def lane(db, side="ENTRY", **camera):
     gate = Gate(name="North", mode="PRODUCTION", enabled=True)
     db.add(gate); db.flush()
     row = Camera(name="North in", ip_address="192.0.2.21", gate_id=gate.id, lane_direction=side, enabled=True,
-                 **{"status": "SDK_CONNECTED", "last_seen_at": NOW, **camera})
+                 **{"status": "SDK_CONNECTED", "last_seen_at": datetime.now(timezone.utc), **camera})
     db.add(row); db.commit()
     return gate, row
 

@@ -320,6 +320,9 @@ def payment_summary(cfg) -> dict[str, Any]:
             warnings.append("ClickPesa points at a real host but the live flags are off: no collection")
         if not cfg.clickpesa_checksum_key:
             warnings.append("ClickPesa: CHECKSUM_KEY not set, so webhooks will be rejected")
+    elif provider == "test":
+        mode = "MOCK"
+        warnings.append("Test money is on: the exit opens without real money")
     elif provider != "simulated":
         warnings.append(f"PAYMENTS_MOBILE_PROVIDER={provider} is not available, so mobile money is off. Use clickpesa")
     if not str(cfg.public_base_url or "").strip():

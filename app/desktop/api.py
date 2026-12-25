@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import platform
 from pathlib import Path
@@ -8,6 +9,10 @@ import httpx
 from app.deployment import central_server_base_url, desktop_base_url, local_node_runtime_url
 
 BASE = central_server_base_url()
+# Who wants to hear how requests end (the window's watch, app.desktop.connection): objects with
+# ``request_missed()`` and ``session_refused(token)``, called from the request's own thread.
+watchers: list = []
+log = logging.getLogger("smartpark.desktop")
 _MACHINE = platform.node().encode("ascii", "ignore").decode()[:64]
 LOCAL_BASE = local_node_runtime_url()
 
@@ -54,8 +59,8 @@ def stream_http_error(response: httpx.Response) -> str:
             detail = body.get("detail") if isinstance(body, dict) else None
             if isinstance(detail, str) and detail.strip():
                 return f"HTTP {code}: {detail.strip()[:240]}"
-        except Exception:
-            pass
+        except ValueError:
+            log.debug("A camera stream refusal was not JSON; shown as it came")
     return f"HTTP {code}: {text[:240]}"
 
 
@@ -110,6 +115,10 @@ class ApiError(RuntimeError):
         self.detail = str(detail or "")
         # A coded answer is already a sentence for the person at the screen.
         super().__init__(self.detail if self.code else refusal_message(self.status_code, self.detail))
+
+
+class Cancelled(RuntimeError):
+    """The person stopped it. Nothing was kept."""
 
 
 class SiteServerUnreachable(ApiError):
@@ -194,6 +203,7 @@ class ApiClient:
         self.must_change_password=False
         self.navigation:list[dict]=[]
         self.modules:dict={}
+        self.site:dict={}            # name, time zone, formats and currency
         self._base_override = str(base_url).rstrip("/") if base_url else None
         self._token_owner = token_owner
         # Set when this desktop is an enrolled kiosk: (device_id, credential).
@@ -355,8 +365,10 @@ class ApiClient:
                 self.navigation=list(me.get("navigation") or [])
             if me.get("modules"):
                 self.modules=dict(me.get("modules") or {})
+            self.site=dict(me.get("site") or {})
             return me
         except Exception:
+            log.info("Signed in, but the account's details could not be read again; what sign-in gave is used.")
             return data
 
     def login_device(self, device_id: str, credential: str):
@@ -384,8 +396,8 @@ class ApiClient:
         if self.token:
             try:
                 self._request("post", "/auth/logout", json={}, timeout=5)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.info("The Site Server was not told of the sign-out (%s); it ends the sign-in itself", type(exc).__name__)
         self.token = ""
         self.username = ""
         self.permissions = set()
@@ -404,7 +416,8 @@ class ApiClient:
             return False
         try:
             owner.login_device(*device)
-        except Exception:
+        except Exception as exc:
+            log.warning("This kiosk could not sign in again by itself (%s)", type(exc).__name__)
             return False
         self.token = owner.token
         return True
@@ -413,15 +426,28 @@ class ApiClient:
         try:
             return getattr(httpx, method)(self.base_url+path, headers=self._headers(), trust_env=False, **kwargs)
         except httpx.TimeoutException as exc:
+            self._tell("request_missed")
             raise SiteServerUnreachable(self.base_url, str(exc), timed_out=True) from exc
         except httpx.TransportError as exc:
+            self._tell("request_missed")
             raise SiteServerUnreachable(self.base_url, str(exc)) from exc
 
+    def _tell(self, what: str, *details) -> None:
+        """Only about the Site Server: a lane PC's own service coming and going is not an outage of the site."""
+        if self._token_owner is None or self.base_url == self._token_owner.base_url:
+            for watcher in list(watchers):
+                getattr(watcher, what)(*details)
+
     def _send(self, method: str, path: str, **kwargs) -> httpx.Response:
+        token = self.token
         response = self._request(method, path, **kwargs)
         # A 401 is returned before the server acts, so one retry is safe.
         if response.status_code == 401 and self._device_owner()._device and self._reauthenticate_device():
             response = self._request(method, path, **kwargs)
+        # A coded 401 is a wrong password typed again, and a kiosk signs itself in: neither ends a person's session.
+        if (response.status_code == 401 and token and token == self.token
+                and not self._device_owner()._device and not _coded(response)):
+            self._tell("session_refused", token)
         try:
             return _check(response)
         except ApiError as exc:
@@ -438,8 +464,11 @@ class ApiClient:
     def get_bytes(self, path, timeout=8):
         return self._send("get", path, timeout=timeout).content
 
-    def download(self, path, target, timeout=60):
-        """GET a file of any size straight to the disk. ``target`` appears only when it is complete."""
+    def download(self, path, target, timeout=60, progress=None):
+        """GET a file of any size straight to the disk. ``target`` appears only when it is complete.
+
+        ``progress(bytes so far, bytes in all or 0)`` is asked at every piece; False stops it.
+        """
         target = Path(target)
         partial = target.with_name(target.name + ".partial")
         try:
@@ -448,8 +477,12 @@ class ApiClient:
                     response.read()
                 _check(response)
                 with open(partial, "wb") as out:
+                    total, got = int(response.headers.get("content-length") or 0), 0
                     for piece in response.iter_bytes():
                         out.write(piece)
+                        got += len(piece)
+                        if progress is not None and progress(got, total) is False:
+                            raise Cancelled("Stopped. Nothing was saved.")
             os.replace(partial, target)
         except httpx.TimeoutException as exc:
             raise SiteServerUnreachable(self.base_url, str(exc), timed_out=True) from exc

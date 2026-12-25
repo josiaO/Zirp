@@ -32,8 +32,8 @@ class Gates(QWidget):
         led=QPushButton("LED text"); led.clicked.connect(self.write_led)
         self.refresh_btn=QPushButton(action_label("Refresh", "F5")); self.refresh_btn.clicked.connect(self.refresh)
         self.status=QLabel(""); self.status.setWordWrap(True)
-        row.addWidget(add); row.addWidget(edit); row.addWidget(delete); row.addWidget(self.refresh_btn); row.addStretch(); l.addLayout(row)
-        l.addWidget(self.table, 1)
+        row.addWidget(add); row.addWidget(edit); row.addWidget(delete); row.addWidget(self.refresh_btn); view_only(row, api.can("gates.manage")); row.addStretch(); l.addLayout(row)
+        self.state=StatePanel(self.table, what="Gates"); l.addWidget(self.state, 1)
         control=QGroupBox("Barrier control (selected lane)")
         control_l=QVBoxLayout(control)
         buttons=QHBoxLayout()
@@ -65,14 +65,11 @@ class Gates(QWidget):
             self._loaded=True
             self.refresh()
     def refresh(self):
-        self.status.setText("Loading lanes…")
-        def failed(message, _exc):
-            self.status.setText(message)
-        run_task(self, lambda: api.runtime_client().get("/gates"), self._fill,
-                 buttons=getattr(self, "refresh_btn", None), busy_text="Loading…", on_error=failed)
+        self.state.read(self, lambda: api.runtime_client().get("/gates"), self._fill, self.refresh, buttons=self.refresh_btn)
     def _fill(self, rows):
         rows=rows or []
-        self.status.setText("" if rows else "No lanes yet. Add a gate to start.")
+        self.state.show_rows(rows, "No lanes yet. Add a gate to start." if api.can("gates.manage") else "No lanes yet. An administrator adds them.",
+                             ("Add Gate", self.add_gate) if api.can("gates.manage") else None)
         self.rows=rows
         self.table.setRowCount(len(rows))
         for r,g in enumerate(rows):
@@ -129,30 +126,25 @@ class Gates(QWidget):
     def _command_selected(self, side, action):
         gate=self.selected_gate()
         if not gate:
-            QMessageBox.information(self, "Barrier control", "Select a lane first."); return
+            hint(self, "Barrier control", "Select a lane first."); return
         self._open_and_arm(gate["id"], side, action)
     def _open_and_arm(self, gid, side, action):
         self._armed_side=side
         self.arm_side(side)
         self.command_gate(gid, side, action)
     def add_gate(self):
-        d=GateDialog()
-        if d.exec():
-            payload=d.payload()
-            run_task(self, lambda: api.runtime_client().post("/gates",payload),
-                     lambda _r: (show_status(self, "Gate added."), self.refresh()), title="Add gate", status="Adding gate…")
+        ask_and_save(self, GateDialog(), lambda payload: api.runtime_client().post("/gates",payload),
+                     lambda _r: (show_status(self, "Gate added."), self.refresh()), status="Adding gate…")
     def edit_gate(self):
         gate=self.selected_gate()
-        if not gate: QMessageBox.information(self,"Edit gate","Select a gate first."); return
-        d=GateDialog(gate)
-        if d.exec():
-            payload=d.payload(); gid=gate['id']
-            run_task(self, lambda: api.runtime_client().patch(f"/gates/{gid}",payload),
-                     lambda _r: (show_status(self, "Gate saved."), self.refresh()), title="Edit gate", status="Saving gate…")
+        if not gate: hint(self,"Edit gate","Select a gate first."); return
+        gid=gate['id']
+        ask_and_save(self, GateDialog(gate), lambda payload: api.runtime_client().patch(f"/gates/{gid}",payload),
+                     lambda _r: (show_status(self, "Gate saved."), self.refresh()), status="Saving gate…")
     def delete_gate(self):
         gate=self.selected_gate()
-        if not gate: QMessageBox.information(self,"Delete gate","Select a gate first."); return
-        if QMessageBox.question(self,"Delete gate",f"Delete {gate['name']}?")!=QMessageBox.Yes: return
+        if not gate: hint(self,"Delete gate","Select a gate first."); return
+        if not confirm(self,"Delete gate",f"Delete the gate {gate['name']}? Its lanes stop checking cars in and out. Visits already recorded stay."): return
         gid=gate['id']
         run_task(self, lambda: api.runtime_client().delete(f"/gates/{gid}"),
                  lambda _r: (show_status(self, "Gate deleted."), self.refresh()), title="Delete gate", status="Deleting gate…")
@@ -163,31 +155,33 @@ class Gates(QWidget):
         label="entry" if side=="ENTRY" else "exit"
         title=f"{'Close' if verb=='close' else 'Open'} this side"
         prompt=f"{'Close' if verb=='close' else 'Pulse'} only this lane's {label} barrier (not the other side)?"
-        if QMessageBox.question(self,title,prompt)!=QMessageBox.Yes: return
+        if not confirm(self,title,prompt): return
         reason,ok=QInputDialog.getText(self,title,"Reason", text=f"manual {verb}")
         if ok and reason:
             self.status.setText(f"Sending {verb} to the {label} barrier…")
             def done(result):
                 result=result or {}
                 text=str(result.get("message") or result.get("reason") or (f"Barrier {verb} sent." if result.get("ok", True) else "Barrier did not respond."))
-                self.status.setText(text)
-                QMessageBox.information(self,"Barrier",text)
-            def failed(message, _exc):
-                self.status.setText(message)
-                QMessageBox.warning(self,"Barrier",message)
+                self.status.setText(f"{datetime.now():%H:%M:%S} · {screen_language.tr(text)}")
+                (say if result.get("ok", True) else warn)(self,"Barrier",text)
+            def failed(message, exc):
+                if isinstance(exc, SiteServerUnreachable) and exc.timed_out:
+                    message="Not known if the barrier moved. No answer in time. Look at the barrier before you press again."
+                self.status.setText(f"{datetime.now():%H:%M:%S} · {screen_language.tr(message)}")
+                problem(self,"Barrier",message)
             run_task(self, lambda: api.runtime_client().post(f"/gates/{gid}/open",{"reason":reason,"side":side,"action":verb}, timeout=20),
-                     done, on_error=failed)
+                     done, buttons=tuple(self.side_buttons.values()), busy_text=None, on_error=failed)
     def write_led(self):
         gate=self.selected_gate()
-        if not gate: QMessageBox.information(self,"LED","Select a lane first."); return
+        if not gate: hint(self,"LED","Select a lane first."); return
         cams=gate.get("cameras") or []
-        if not cams: QMessageBox.information(self,"LED","No cameras on this lane."); return
+        if not cams: hint(self,"LED","No cameras on this lane."); return
         text,ok=QInputDialog.getText(self,"LED text","Message", text="WELCOME")
         if not ok or not text: return
         cam_id=cams[0]['id']
         def done(result):
             result=result or {}
-            QMessageBox.information(self,"LED",str(result.get("message") or ("Text sent to the display." if result.get("ok", True) else "The display did not accept the text.")))
+            say(self,"LED",str(result.get("message") or ("Text sent to the display." if result.get("ok", True) else "The display did not accept the text.")))
         run_task(self, lambda: api.runtime_client().post(f"/cameras/{cam_id}/led",{"text":text}), done, title="LED", status="Sending text to the display…")
 
 class VehicleDialog(QDialog):
@@ -251,6 +245,10 @@ def mobile_unconfirmed_message(state: str) -> str:
 
 
 AUTO_REFRESH_MS=8000
+LONG_LIST=500              # from this many visits the list is read again every third time only
+VISIT_PAGE=200             # "All visits" comes in parts; "Inside now" is always complete
+VISITS_INSIDE="/sessions?open_only=true&photos=false&limit=5000"
+VISITS_ALL=f"/sessions?photos=false&limit={VISIT_PAGE}"
 
 
 class Sessions(QWidget):
@@ -298,6 +296,12 @@ class Sessions(QWidget):
         can_pay=api.can("payments.create") or api.can("kiosk.use")
         self.pay_btn.setVisible(can_pay)
         self.mobile_btn.setVisible(can_pay)
+        # While a phone payment is open this stays on the card: money taken now would be taken twice.
+        self.waiting=QLabel(""); self.waiting.setWordWrap(True); self.waiting.setVisible(False)
+        self.waiting.setAccessibleName("Phone payment waiting for confirmation")
+        self.stop_waiting_btn=QPushButton("Stop waiting"); self.stop_waiting_btn.setObjectName("secondary")
+        self.stop_waiting_btn.clicked.connect(self._stop_mobile_wait); self.stop_waiting_btn.setVisible(False)
+        actions.addWidget(self.waiting); actions.addWidget(self.stop_waiting_btn)
         # QR fallback at the exit (OCR failed or the plate is unreadable): the
         # receipt identifies the visit and the normal exit decision applies.
         self.exit_btn=QPushButton("Let out at exit with this receipt…"); self.exit_btn.clicked.connect(self.exit_with_receipt)
@@ -313,7 +317,25 @@ class Sessions(QWidget):
         self.table=QTableWidget(0,8); self.table.setHorizontalHeaderLabels(["Plate","Kind","Status","Receipt","Entry","Due","Paid","Gate"])
         configure_table(self.table)
         list_side=QWidget(); list_l=QVBoxLayout(list_side); list_l.setContentsMargins(0, 0, 0, 0)
-        list_l.addWidget(self.table, 1)
+        # The list used to be the newest 100 visits of any kind, so on a busy
+        # day cars that were still inside dropped off it.
+        self.which=QComboBox(); self.which.addItem("Inside now", VISITS_INSIDE); self.which.addItem("All visits", VISITS_ALL)
+        self.which.currentIndexChanged.connect(self._list_changed)
+        self.plate_filter=QLineEdit(); self.plate_filter.setPlaceholderText("Part of a plate"); self.plate_filter.setClearButtonEnabled(True)
+        self.plate_filter.setMaximumWidth(220)
+        self._typing=QTimer(self); self._typing.setSingleShot(True); self._typing.setInterval(400); self._typing.timeout.connect(self._list_changed)
+        self.plate_filter.textChanged.connect(lambda _t: self._typing.start())
+        self.count=QLabel(""); self.count.setObjectName("muted")
+        self.older_btn=QPushButton("Load older visits"); self.older_btn.clicked.connect(self.load_older); self.older_btn.setVisible(False)
+        top=QHBoxLayout()
+        top.addWidget(label_for("Visits", self.which)); top.addWidget(self.which)
+        top.addWidget(label_for("Plate", self.plate_filter)); top.addWidget(self.plate_filter)
+        top.addWidget(self.count, 1); top.addWidget(self.older_btn)
+        list_l.addLayout(top)
+        # An answer may be 24 s old on a long list; older than a minute is worth saying.
+        self.fresh=FreshnessLabel(amber=60, red=300); top.addWidget(self.fresh)
+        self.state=StatePanel(self.table, what="Visits", freshness=self.fresh)
+        list_l.addWidget(self.state, 1)
         split=QSplitter(Qt.Orientation.Horizontal); split.setChildrenCollapsible(False)
         if self.can_browse:
             # The visit card (photos, details, four actions) is taller than a
@@ -348,10 +370,10 @@ class Sessions(QWidget):
         waiting.setVisible(api.can("exits.confirm"))
         row.addWidget(receipt); row.addWidget(admit); row.addWidget(confirm_exit); row.addWidget(waiting); row.addWidget(refresh); row.addStretch()
         list_l.addLayout(row) if self.can_browse else l.addLayout(row)
-        self.rows=[]; self.visit=None; self._loaded=False
+        self.rows=[]; self.visit=None; self._loaded=False; self._list_no=0; self._ticks=0
         # Payments arrive from phones, kiosks and other desks: while this page
         # is on screen it re-reads the list and the shown visit by itself.
-        self._auto=QTimer(self); self._auto.setInterval(AUTO_REFRESH_MS); self._auto.timeout.connect(self._auto_refresh)
+        self._auto=PageTimer(self, AUTO_REFRESH_MS, self._auto_refresh)
     def showEvent(self, event):
         super().showEvent(event)
         if not self._loaded:
@@ -368,15 +390,20 @@ class Sessions(QWidget):
             return
         from urllib.parse import quote
         token=(self.visit or {}).get("token")
+        self._ticks+=1
+        wanted=self.can_browse and (len(self.rows)<LONG_LIST or self._ticks%3==0)
+        if not (wanted or token):
+            return
+        path, asked = self._list_path(), self._list_no
         def load():
-            rows=api.get("/sessions", timeout=10) if getattr(self, "can_browse", True) else None
+            rows=api.get(path, timeout=10) if wanted else None
             visit=api.get(f"/sessions/lookup?q={quote(str(token), safe='')}", timeout=10) if token else None
             return rows, visit
         def done(result):
             self._auto_busy=False
             rows, visit = result
-            if rows is not None:
-                self._fill_rows(rows)
+            if rows is not None and asked==self._list_no:
+                self._newest(rows)
             if visit and (self.visit or {}).get("token")==token:
                 self._show_visit(visit, quiet=True)
         def failed(_message, _exc):
@@ -388,10 +415,10 @@ class Sessions(QWidget):
         s=self.selected() if getattr(self, "can_browse", False) else None
         query=(f"#{s['id']}" if s and s.get("id") else "") or str((self.visit or {}).get("token") or "") or self.query.text().strip()
         if not query:
-            QMessageBox.information(self,"Confirm vehicle left","Select a session, scan its receipt or type the plate first."); return
+            hint(self,"Confirm vehicle left","Select a session, scan its receipt or type the plate first."); return
         def done(result):
             confirmation=(result or {}).get("confirmation") or {}
-            QMessageBox.information(self,"Confirm vehicle left",
+            say(self,"Confirm vehicle left",
                 "Exit recorded." if confirmation.get("action")=="MANUAL_EXIT_CONFIRMED"
                 else "Sent to a supervisor. Linked cars stay blocked until it is decided.")
             self.refresh()
@@ -401,17 +428,17 @@ class Sessions(QWidget):
         PendingExitsDialog(self).exec(); self.refresh()
     def admit_without_receipt(self):
         s=self.selected()
-        if not s: QMessageBox.information(self,"Admit without receipt","Select a session first."); return
+        if not s: hint(self,"Admit without receipt","Select a session first."); return
         if str(s.get("status") or "").upper()!="WAITING_RECEIPT":
-            QMessageBox.information(self,"Admit without receipt","Only a visit that is waiting for its receipt can be admitted this way."); return
+            hint(self,"Admit without receipt","Only a visit that is waiting for its receipt can be admitted this way."); return
         reason,ok=QInputDialog.getText(self,"Admit without receipt",f"Reason for opening the entry for {s.get('plate') or 'this visit'} without a taken receipt:")
         if not ok: return
         reason=(reason or "").strip()
         if len(reason)<3:
-            QMessageBox.warning(self,"Admit without receipt","Enter a reason (at least 3 characters)."); return
+            hint(self,"Admit without receipt","Enter a reason (at least 3 characters)."); return
         sid=s['id']
         def done(result):
-            QMessageBox.information(self,"Admit without receipt",str((result or {}).get("message") or (result or {}).get("reason") or "Done."))
+            say(self,"Admit without receipt",str((result or {}).get("message") or (result or {}).get("reason") or "Done."))
             self.refresh()
         run_task(self, lambda: api.post(f"/sessions/{sid}/admit-without-receipt", {"reason": reason}, timeout=20),
                  done, buttons=getattr(self, "admit_btn", None), busy_text="Opening…", title="Admit without receipt")
@@ -435,6 +462,8 @@ class Sessions(QWidget):
                  on_error=lambda _m, _e: label.setText(empty or "Photo not available.") if getattr(label, "_photo_request", None) is token else None)
     def _show_visit(self, data, quiet=False):
         """``quiet``: a background re-read of the same visit; keep photos and typing."""
+        before=self.visit or {}
+        changed=bool(quiet and data and before) and any(before.get(key)!=data.get(key) for key in ("plate", "payable", "still_inside"))
         self.visit=data or None
         if not data:
             self.kiosk_plate.setText("—")
@@ -449,7 +478,7 @@ class Sessions(QWidget):
             return
         self.kiosk_plate.setText(data.get("plate") or "—")
         inside="Still inside." if data.get("still_inside") else "Has left."
-        entered=(data.get("entry_time") or "").replace("T", " ")[:16]
+        entered=site_when(data.get("entry_time"), empty="")
         self.kiosk_stay.setText(f"Time on site: {data.get('duration_label') or '—'} ({inside}) Entered {entered}.")
         remaining=int(float(data.get("amount_remaining") or 0))
         currency=data.get("currency") or "TZS"
@@ -458,16 +487,24 @@ class Sessions(QWidget):
         else:
             self.kiosk_due.setText(data.get("pay_blocked_reason") or "Nothing to pay.")
         self.kiosk_note.setText(data.get("image_note") or "")
+        if changed:
+            self.kiosk_note.setText("This visit changed while you were looking at it. The new details are shown.")
         if not quiet:
             self.correct.setText("" if data.get("image_matches_plate") is False else (data.get("plate") or ""))
-        payable=bool(data.get("payable"))
-        self.pay_btn.setEnabled(payable)
-        self.mobile_btn.setEnabled(payable and bool(data.get("token")))
+        self._sync_pay()
         self.exit_btn.setEnabled(bool(data.get("token")) and data.get("still_inside") is not False)
         if quiet:
             return
         self._pixmap(self.photo, data.get("snapshot_url"), "No entry photo stored.")
         self._pixmap(self.crop, data.get("crop_url"), "")
+    def _sync_pay(self):
+        """What can be paid now, after any answer. One payment at a time for one visit."""
+        visit=self.visit or {}
+        open_payment=bool(getattr(self, "_mobile_token", None)) and self._mobile_token==visit.get("token")
+        payable=bool(visit.get("payable")) and not open_payment
+        self.pay_btn.setEnabled(payable)
+        self.mobile_btn.setEnabled(payable and bool(visit.get("token")))
+        self.waiting.setVisible(open_payment); self.stop_waiting_btn.setVisible(open_payment)
     def _exit_lanes(self):
         lanes=[]
         for gate in api.get("/gates") or []:
@@ -481,11 +518,11 @@ class Sessions(QWidget):
         visit=self.visit or {}
         token=visit.get("token")
         if not token:
-            QMessageBox.information(self,"Exit with receipt","Scan the receipt QR first."); return
+            hint(self,"Exit with receipt","Scan the receipt QR first."); return
         button=getattr(self, "exit_btn", None)
         def lanes_loaded(lanes):
             if not lanes:
-                QMessageBox.information(self,"Exit with receipt","No exit lane with an exit camera is configured."); return
+                hint(self,"Exit with receipt","No exit lane with an exit camera is configured."); return
             labels=[label for label,_,_ in lanes]
             choice,ok=QInputDialog.getItem(self,"Exit with receipt",f"Which exit is {visit.get('plate') or 'this car'} at?",labels,0,False)
             if not ok: return
@@ -505,14 +542,14 @@ class Sessions(QWidget):
                 f"{mismatch.get('session_plate')}.\n\nLook at the car before it leaves; the mismatch is recorded.\n\n{message}")
             return
         if result.get("pay_required"):
-            QMessageBox.information(self,"Exit with receipt",f"Payment needed before this car can leave.\n\n{message}")
+            warn(self,"Exit with receipt",f"{screen_language.tr('Payment needed before this car can leave.')} {screen_language.tr(message)}")
             return
-        QMessageBox.information(self,"Exit with receipt",message)
+        say(self,"Exit with receipt",message)
     def lookup(self):
         from urllib.parse import quote
         q=self.query.text().strip()
         if not q:
-            QMessageBox.information(self, "Find visit", "Scan a QR code or type a plate."); return
+            hint(self, "Find visit", "Scan a QR code or type a plate."); return
         self.kiosk_stay.setText("Looking up the visit…")
         def failed(message, exc):
             def not_found():
@@ -543,7 +580,7 @@ class Sessions(QWidget):
         from urllib.parse import quote
         if not matches:
             not_found(); return
-        labels=[f"{m.get('plate')}  (entered {(m.get('entry_time') or '').replace('T',' ')[:16]})" for m in matches]
+        labels=[f"{m.get('plate')}  (entered {site_when(m.get('entry_time'), empty='')})" for m in matches]
         choice,ok=QInputDialog.getItem(self,"Did you mean…",
             f"No visit for {typed.upper()}. Did you mean one of these? Check the car and the receipt before acting.",
             labels,0,False)
@@ -571,13 +608,73 @@ class Sessions(QWidget):
     def refresh(self):
         if not getattr(self, "can_browse", True):
             return
-        def failed(message, _exc):
-            self.statusBar_message(f"Visit list not refreshed: {message}")
-        run_task(self, lambda: api.get("/sessions"), self._fill_rows,
+        def failed(message, exc):
+            self.state.show_error(exc or message, self.refresh)
+        asked=self._list_no
+        self.state.show_loading()
+        def done(rows):
+            if asked==self._list_no:        # another list was chosen meanwhile
+                self._newest(rows)
+        path=self._list_path()
+        run_task(self, lambda: api.get(path, timeout=15), done,
                  buttons=getattr(self, "refresh_btn", None), busy_text="Refreshing…", on_error=failed)
+    def _list_path(self, before=None):
+        from urllib.parse import quote
+        plate="".join(ch for ch in self.plate_filter.text().upper() if ch.isalnum())
+        return (self.which.currentData()+(f"&q={quote(plate)}" if plate else "")+(f"&before_id={before}" if before else ""))
+    def _list_changed(self, *_):
+        self._typing.stop(); self._list_no+=1; self.rows=[]
+        self.state.has_data=False           # another question: the old answer does not belong under it
+        self.refresh()
+    def _newest(self, rows):
+        """The newest part of the list. Older visits loaded by hand stay below it."""
+        rows=rows or []
+        inside=self.which.currentData()==VISITS_INSIDE
+        if not inside:
+            if len(self.rows)<=VISIT_PAGE:
+                self.older_btn.setVisible(len(rows)>=VISIT_PAGE)
+            elif rows:
+                rows=rows+[row for row in self.rows if row["id"]<rows[-1]["id"]]
+        else:
+            self.older_btn.setVisible(False)
+        self._fill_rows(rows)
+    def load_older(self):
+        if not self.rows:
+            return
+        asked, path = self._list_no, self._list_path(before=self.rows[-1]["id"])
+        def done(rows):
+            if asked!=self._list_no:
+                return
+            rows=rows or []
+            self.older_btn.setVisible(len(rows)>=VISIT_PAGE)
+            last=self.rows[-1]["id"] if self.rows else None
+            self._fill_rows(self.rows+[row for row in rows if last is None or row["id"]<last])
+        run_task(self, lambda: api.get(path, timeout=15), done, buttons=self.older_btn, busy_text="Loading…",
+                 title="Older visits")
+    def _clear_filter(self):
+        self.plate_filter.clear(); self._list_changed()
+    def _say_state(self):
+        if self.rows:
+            self.state.show_ready()
+        elif self.plate_filter.text().strip():
+            self.state.show_no_match(self._clear_filter)
+        elif self.which.currentData()==VISITS_INSIDE:
+            self.state.show_empty("No car is inside now. A car appears here when it comes in.",
+                                  ("Show all visits", lambda: self.which.setCurrentIndex(1)))
+        else:
+            self.state.show_empty("No visits yet. The first car that comes in appears here.")
+    def _count_text(self):
+        if self.which.currentData()==VISITS_INSIDE:
+            owing=sum(1 for row in self.rows if float(row.get("due_now") or 0)>0)
+            return f"{len(self.rows)} inside, {owing} owing"
+        return f"{len(self.rows)} visits shown, newest first"
     def _fill_rows(self, rows):
-        keep=(self.selected() or {}).get("id")
-        self.rows=rows or []
+        rows=rows or []
+        if rows==self.rows and self.table.rowCount()==len(rows):
+            self.count.setText(self._count_text()); self._say_state(); return       # nothing changed: nothing to draw
+        keep=(self.selected() or {}).get("id"); found=False
+        self.rows=rows
+        self.count.setText(self._count_text()); self._say_state()
         self._filling=True
         self.table.setRowCount(len(self.rows))
         for r,s in enumerate(self.rows):
@@ -586,14 +683,17 @@ class Sessions(QWidget):
                 s.get("parker_kind") or "CASUAL",
                 s.get("status") or "",
                 s.get("receipt_status") or "—",
-                (s.get("entry_time") or "")[:19].replace("T"," "),
+                site_when(s.get("entry_time"), empty=""),
                 money_label(s.get("amount_due"), s.get("currency")),
                 money_label(s.get("amount_paid"), s.get("currency")),
                 s.get("gate_id") or "—",
             ]
             for c,val in enumerate(vals): self.table.setItem(r,c,QTableWidgetItem(str(val)))
             if keep is not None and s.get("id")==keep:
-                self.table.selectRow(r)
+                self.table.selectRow(r); found=True
+        if not found:
+            # The chosen car has left the list. Never leave another car chosen in its place.
+            self.table.setCurrentCell(-1, -1); self.table.clearSelection()
         self._filling=False
     def selected(self):
         row=self.table.currentRow()
@@ -603,7 +703,7 @@ class Sessions(QWidget):
         s=self.selected()
         if not s and (self.visit or {}).get("session_id"):
             s={"id": self.visit["session_id"]}
-        if not s: QMessageBox.information(self,"Receipt","Find a visit first."); return
+        if not s: hint(self,"Receipt","Find a visit first."); return
         sid=s['id']
         def load():
             issued=api.post(f"/sessions/{sid}/receipt", {}, timeout=15)
@@ -611,8 +711,8 @@ class Sessions(QWidget):
             if not (issued or {}).get("receipt"):
                 try:
                     slip=api.get(f"/sessions/{sid}/receipt")
-                except Exception:
-                    slip=None
+                except ApiError as exc:
+                    if exc.status_code!=404: raise
             return issued, slip
         run_task(self, load, self._show_receipt, buttons=getattr(self, "receipt_btn", None),
                  busy_text="Preparing receipt…", title="Receipt")
@@ -639,7 +739,7 @@ class Sessions(QWidget):
         session_id=visit.get("session_id")
         plate=self.correct.text().strip()
         if not session_id or not plate:
-            QMessageBox.information(self, "Correct plate", "Find the visit and type the plate you can see."); return
+            hint(self, "Correct plate", "Find the visit and type the plate you can see."); return
         def done(_result):
             self.statusBar_message(f"Plate corrected to {plate}.")
             self.query.setText(plate)
@@ -650,12 +750,14 @@ class Sessions(QWidget):
     def _settle(self, method):
         visit=self.visit or {}
         if not visit.get("payable"):
-            QMessageBox.information(self, "Payment", visit.get("pay_blocked_reason") or "This vehicle does not have a fee to pay.")
+            say(self, "Payment", visit.get("pay_blocked_reason") or "This vehicle does not have a fee to pay.")
             return
         token=visit.get("token")
         session_id=visit.get("session_id")
         plate=visit.get("plate") or ""
-        if QMessageBox.question(self, "Record payment", f"Take payment for {plate}?") != QMessageBox.Yes:
+        amount=money_label(visit.get("amount_remaining"), visit.get("currency"))
+        if not confirm(self, "Record payment", f"Take {amount} for {plate}?" if visit.get("amount_remaining") else f"Take payment for {plate}?",
+                       enter_is_yes=True):
             return
         def send():
             if method == "KIOSK_CASH" and token:
@@ -668,18 +770,23 @@ class Sessions(QWidget):
         def done(result):
             result=result or {}
             if result.get("already_paid"):
-                QMessageBox.information(self, "Payment", "Already settled.")
+                say(self, "Payment", "Already settled.")
             else:
-                QMessageBox.information(self, "Payment", "Payment recorded.")
+                say(self, "Payment", "Payment recorded.")
             if "payable" in result:
                 self._show_visit(result)
+            else:
+                self._sync_pay()
             self.refresh()
         def failed(message, exc):
             # A timeout is not a refusal: the payment may have been recorded.
             # Say so, so nobody takes the money twice.
+            self._sync_pay()
             if isinstance(exc, SiteServerUnreachable) and exc.timed_out:
-                message += "\n\nLook this visit up again before taking money a second time."
-            QMessageBox.critical(self, "Payment", message)
+                message = screen_language.tr("Not known if the payment was recorded: no answer in time. "
+                                             "Look this visit up again before taking money a second time.")
+            problem(self, "Payment", message, exc)
+        self.mobile_btn.setEnabled(False)           # one payment at a time
         run_task(self, send, done, buttons=getattr(self, "pay_btn", None), busy_text="Recording payment…", on_error=failed)
     def pay_visit(self):
         self._settle("KIOSK_CASH")
@@ -687,28 +794,46 @@ class Sessions(QWidget):
         """Real mobile money: push prompt to the driver's phone, then wait for the provider."""
         visit=self.visit or {}
         if not visit.get("payable"):
-            QMessageBox.information(self, "Mobile money", visit.get("pay_blocked_reason") or "This vehicle does not have a fee to pay.")
+            say(self, "Mobile money", visit.get("pay_blocked_reason") or "This vehicle does not have a fee to pay.")
             return
         token=visit.get("token")
         if not token:
-            QMessageBox.information(self, "Mobile money", "Scan the receipt QR first; mobile money needs the receipt code.")
+            hint(self, "Mobile money", "Scan the receipt QR first; mobile money needs the receipt code.")
             return
         phone,ok=QInputDialog.getText(self, "Mobile money", f"Driver's mobile number for {visit.get('plate') or 'this visit'}:")
         if not ok or not phone.strip():
             return
         number=phone.strip()
+        def failed(message, exc):
+            if isinstance(exc, SiteServerUnreachable) and exc.timed_out:
+                self._start_mobile_wait(token)      # the prompt may have gone out: ask the provider, not the driver's purse
+                return
+            self._sync_pay()
+            problem(self, "Mobile money", message, exc)
+        self.pay_btn.setEnabled(False)
         run_task(self, lambda: api.post("/api/public/payment-intents", {"token": token, "phone": number}, timeout=30),
                  lambda _r: self._start_mobile_wait(token), buttons=getattr(self, "mobile_btn", None),
-                 busy_text="Sending prompt…", title="Mobile money")
+                 busy_text="Sending prompt…", on_error=failed)
     def _start_mobile_wait(self, token):
         self._mobile_token=token
         self._mobile_deadline=time.monotonic() + 180
-        self.statusBar_message("Payment prompt sent. Ask the driver to approve it on their phone…")
+        self.waiting.setStyleSheet(f"font-weight:700;color:{state_colour('warning')}")
+        self._show_waiting(); self._sync_pay()
         if getattr(self, "_mobile_timer", None) is None:
             self._mobile_timer=QTimer(self)
             self._mobile_timer.setInterval(3000)
             self._mobile_timer.timeout.connect(self._poll_mobile_payment)
         self._mobile_timer.start()
+    def _show_waiting(self):
+        left=max(0, int(self._mobile_deadline - time.monotonic()))
+        self.waiting.setText(screen_language.tr("Waiting for the provider to confirm the phone payment ({} s left). Ask the driver to approve it "
+                                                "on their phone. Do not take cash meanwhile.").format(left))
+    def _end_mobile_wait(self):
+        self._mobile_timer.stop(); self._mobile_token=None
+        self._sync_pay()
+    def _stop_mobile_wait(self):
+        self._end_mobile_wait()
+        QMessageBox.warning(self, "Mobile money", mobile_unconfirmed_message(""))
     def _poll_mobile_payment(self):
         token=getattr(self, "_mobile_token", None)
         if not token:
@@ -716,6 +841,7 @@ class Sessions(QWidget):
         if getattr(self, "_mobile_polling", False):
             return
         self._mobile_polling=True
+        self._show_waiting()
         def done(status):
             self._mobile_polling=False
             if getattr(self, "_mobile_token", None) == token:
@@ -729,18 +855,18 @@ class Sessions(QWidget):
         intent=(status or {}).get("intent") or {}
         state=str(intent.get("status") or "").upper()
         if not status.get("payable") and str(status.get("status") or "").upper() in {"PAID", "CLOSED"} or state == "SUCCEEDED":
-            self._mobile_timer.stop(); self._mobile_token=None
-            QMessageBox.information(self, "Mobile money", "Payment confirmed by the provider.")
+            self._end_mobile_wait()
+            say(self, "Mobile money", "Payment confirmed by the provider.")
             self.lookup(); self.refresh(); return
         if state in {"FAILED", "BLOCKED"}:
             # The provider refused or never sent the prompt: nothing was taken.
-            self._mobile_timer.stop(); self._mobile_token=None
-            QMessageBox.warning(self, "Mobile money", f"Payment not completed ({state}). Try again or take cash.")
+            self._end_mobile_wait()
+            problem(self, "Mobile money", f"Payment not completed ({state}). Try again or take cash.")
             return
         if state in {"MISMATCH", "EXPIRED"} or time.monotonic() > self._mobile_deadline:
             # The driver may still be charged: a late approval is credited
             # automatically. Taking cash now risks charging them twice.
-            self._mobile_timer.stop(); self._mobile_token=None
+            self._end_mobile_wait()
             QMessageBox.warning(self, "Mobile money", mobile_unconfirmed_message(state))
     def statusBar_message(self, text):
         window=self.window()
@@ -793,10 +919,12 @@ class Payments(QWidget):
         self.table=QTableWidget(0,6); self.table.setHorizontalHeaderLabels(["When","Session","Method","Amount","Status","Provider"])
         self.table.setToolTip("Kiosk and mobile payments share one ledger. A phone success screen is not paid "
                               "until a verified transaction exists.")
-        configure_table(self.table); l.addWidget(self.table, 1)
+        configure_table(self.table)
+        self.fresh=FreshnessLabel(amber=600, red=3600)          # read when asked for, not by itself
+        self.state=StatePanel(self.table, what="Payments", freshness=self.fresh, loading="Loading payments…"); l.addWidget(self.state, 1)
         self.total=QLabel(""); self.total.setStyleSheet("font-weight:700")
         self.status=QLabel(""); self.status.setWordWrap(True)
-        row=QHBoxLayout(); row.addWidget(self.total); row.addWidget(self.status, 1); l.addLayout(row)
+        row=QHBoxLayout(); row.addWidget(self.total); row.addWidget(self.status, 1); row.addWidget(self.fresh); l.addLayout(row)
         # Provider state and "check pending now" (was in the web portal only).
         self.provider=ProviderHealthBox(); l.addWidget(self.provider)
         self._loaded=False
@@ -808,7 +936,7 @@ class Payments(QWidget):
             if hasattr(api, "base_url"):
                 self.provider.refresh()
     def refresh(self):
-        self.status.setText("Loading payments…")
+        self.state.show_loading()
         from urllib.parse import urlencode
         query={"date_from": self.date_from.date().toString("yyyy-MM-dd"),
                "date_to": self.date_to.date().toString("yyyy-MM-dd"), "limit": 1000}
@@ -818,10 +946,20 @@ class Payments(QWidget):
             query["status"]=self.pay_status.currentData()
         path="/payments?"+urlencode(query)
         run_task(self, lambda: api.get(path), self._fill, buttons=self.refresh_btn, busy_text="Loading…",
-                 on_error=lambda message, _e: self.status.setText(message))
+                 on_error=lambda message, exc: self.state.show_error(exc or message, self.refresh))
+    def _clear_filters(self):
+        self.method.setCurrentIndex(0); self.pay_status.setCurrentIndex(0); self.refresh()
     def _fill(self, rows):
         rows=rows or []
-        self.status.setText(f"{len(rows)} payments." if rows else "No payments in this range.")
+        if rows:
+            self.state.show_ready()
+        elif self.method.currentData() or self.pay_status.currentData():
+            self.state.show_no_match(self._clear_filters)
+        else:
+            self.state.show_empty("No payments on these days. Choose other days above.")
+        self.status.setText("Only the newest 1,000 are shown and added up. Choose fewer days to see them all." if len(rows)>=1000
+                            else f"{len(rows)} payments.")
+        self.status.setStyleSheet(f"color:{state_colour('warning')};font-weight:700" if len(rows)>=1000 else "")
         totals={}
         for p in rows:
             if str(p.get("status") or "").upper()=="SUCCEEDED" and not p.get("is_test"):
@@ -831,7 +969,7 @@ class Payments(QWidget):
         self.table.setRowCount(len(rows))
         for r,p in enumerate(rows):
             vals=[
-                (p.get("confirmed_at") or p.get("created_at") or "")[:19].replace("T"," "),
+                site_when(p.get("confirmed_at") or p.get("created_at"), empty=""),
                 p.get("session_id") or "—",
                 method_label(p.get("method")),
                 money_label(p.get("amount"), p.get("currency")),
@@ -881,7 +1019,7 @@ class Vehicles(QWidget):
         self.bulk_toggle.toggled.connect(self.bulk_box.setVisible)
         bulk_l.addWidget(bulk, 0, Qt.AlignmentFlag.AlignLeft)
         row.addWidget(add); row.addWidget(self.bulk_toggle); row.addWidget(edit); row.addWidget(delete); row.addWidget(delete_many); row.addWidget(refresh)
-        row.addStretch(); l.addLayout(row)
+        view_only(row, manage); row.addStretch(); l.addLayout(row)
         # Accounts and subscriptions on their own row: on one line with the
         # plate buttons they needed ~2,200 px and fell off normal screens.
         self.applications_btn=applications
@@ -890,7 +1028,7 @@ class Vehicles(QWidget):
         accounts.addWidget(accounts_label); accounts.addWidget(groups); accounts.addWidget(visitors)
         accounts.addWidget(plans); accounts.addWidget(applications); accounts.addStretch(); l.addLayout(accounts)
         l.addWidget(self.bulk_box)
-        l.addWidget(self.table, 1)
+        self.state=StatePanel(self.table, what="Registered vehicles", loading="Loading registered vehicles…"); l.addWidget(self.state, 1)
         l.addWidget(self.status)
         self.rows=[]; self._loaded=False
     def showEvent(self, event):
@@ -899,26 +1037,28 @@ class Vehicles(QWidget):
             self._loaded=True
             self.refresh()
     def refresh(self):
-        self.status.setText("Loading registered vehicles…")
-        run_task(self, lambda: api.get("/vehicles"), self._fill, buttons=self.refresh_btn, busy_text="Refreshing…",
-                 on_error=lambda message, _e: self.status.setText(message))
+        self.state.read(self, lambda: api.get("/vehicles"), self._fill, self.refresh, buttons=self.refresh_btn, busy_text="Refreshing…")
         self.refresh_applications()
     def refresh_applications(self):
         """Show how many portal applications wait for review on the Applications button."""
         def show(rows):
             pending=len(rows or [])
             self.applications_btn.setText(f"Applications ({pending} new)…" if pending else "Applications…")
-        run_task(self, lambda: api.get("/subscription-applications?status=SUBMITTED"), show,
-                 on_error=lambda _message, _e: None)
+        def unknown(_message, _exc):                # no number is better than a wrong one; the list above says what is wrong
+            self.applications_btn.setText("Applications…")
+        run_task(self, lambda: api.get("/subscription-applications?status=SUBMITTED"), show, on_error=unknown)
     def _fill(self, rows):
         self.rows=rows or []
-        self.status.setText(f"{len(self.rows)} registered vehicles." if self.rows else "No registered vehicles yet.")
+        manage=api.can("subscribers.manage")
+        self.state.show_rows(self.rows, "No registered vehicles yet. A registered plate can be let in without a ticket.",
+                             ("Register plate", self.add) if manage else None)
+        self.status.setText(f"{len(self.rows)} registered vehicles." if self.rows else "")
         self.table.setRowCount(len(self.rows))
         for r,v in enumerate(self.rows):
             vals=[
                 v["plate"], v.get("owner_name") or "—", v.get("belongs_to") or "—", v.get("plan_name") or "—",
                 "Yes" if v.get("auto_open") else "No", "Yes" if v.get("enabled") else "No",
-                (v.get("valid_from") or "—")[:10], (v.get("valid_until") or "—")[:10],
+                site_day(v.get("valid_from"), empty="—"), site_day(v.get("valid_until"), empty="—"),
             ]
             for c,val in enumerate(vals): self.table.setItem(r,c,QTableWidgetItem(str(val)))
     def selected(self):
@@ -953,22 +1093,22 @@ class Vehicles(QWidget):
         plans=api.get("/access-plans")
         try:
             groups=api.get("/vehicle-groups")
-        except Exception:
-            groups=[]   # an older Site Service without linked groups
+        except ApiError as exc:
+            if exc.status_code!=404:
+                raise       # opened without its groups, saving would take the car out of its group
+            groups=[]       # an older Site Service without linked groups
         return plans, groups
     def add(self):
         def with_plans(loaded):
             plans, groups = loaded
             d=VehicleDialog(plans=plans, groups=groups)
-            if d.exec():
-                payload=d.payload()
-                run_task(self, lambda: api.post("/vehicles", payload), lambda _r: self._saved(f"Registered {payload.get('plate')}."),
-                         buttons=self.add_btn, busy_text="Saving…", title="Register plate")
+            ask_and_save(self, d, lambda payload: api.post("/vehicles", payload), lambda _r: self._saved(f"Registered {d.plate.text().strip()}."),
+                         buttons=self.add_btn)
         run_task(self, self._plans_and_groups, with_plans, buttons=self.add_btn, busy_text="Opening…", title="Register plate")
     def add_bulk(self):
         lines=[line.strip() for line in self.bulk.toPlainText().splitlines() if line.strip()]
         if not lines:
-            QMessageBox.information(self, "Register plates", "Add one plate per line."); return
+            hint(self, "Register plates", "Add one plate per line."); return
         vehicles=[]
         for line in lines:
             parts=[part.strip() for part in line.split(",")]
@@ -988,36 +1128,34 @@ class Vehicles(QWidget):
             created=len(result.get("created") or [])
             self.bulk.clear()
             self.refresh()
-            QMessageBox.information(self, "Register plates", f"Registered {created} plates. {failed}".strip())
+            say(self, "Register plates", f"Registered {created} plates. {failed}".strip())
         run_task(self, lambda: api.post("/vehicles/bulk", {"vehicles": vehicles}), done,
                  buttons=self.bulk_btn, busy_text="Registering…", title="Register plates")
     def edit(self):
         v=self.selected()
-        if not v: QMessageBox.information(self,"Edit","Select a plate first."); return
+        if not v: hint(self,"Edit","Select a plate first."); return
         def with_plans(loaded):
             plans, groups = loaded
-            d=VehicleDialog(v, plans=plans, groups=groups)
-            if d.exec():
-                payload=d.payload(); vid=v['id']
-                run_task(self, lambda: api.patch(f"/vehicles/{vid}", payload), lambda _r: self._saved(f"Saved {payload.get('plate')}."),
-                         buttons=self.edit_btn, busy_text="Saving…", title="Edit")
+            d=VehicleDialog(v, plans=plans, groups=groups); vid=v['id']
+            ask_and_save(self, d, lambda payload: api.patch(f"/vehicles/{vid}", payload), lambda _r: self._saved(f"Saved {d.plate.text().strip()}."),
+                         buttons=self.edit_btn)
         run_task(self, self._plans_and_groups, with_plans, buttons=self.edit_btn, busy_text="Opening…", title="Edit")
     def delete(self):
         v=self.selected()
         if not v: return
-        if QMessageBox.question(self,"Delete",f"Remove {v['plate']}?")!=QMessageBox.Yes: return
+        if not confirm(self,"Delete",f"Remove {v['plate']}? It pays the normal fee from its next visit."): return
         vid=v['id']; plate=v['plate']
         run_task(self, lambda: api.delete(f"/vehicles/{vid}"), lambda _r: self._saved(f"Removed {plate}."), title="Delete")
     def delete_selected(self):
         ids=self.selected_ids()
         if not ids:
-            QMessageBox.information(self, "Delete", "Select at least one plate."); return
-        if QMessageBox.question(self, "Delete", f"Remove {len(ids)} registered plate(s)?")!=QMessageBox.Yes: return
+            hint(self, "Delete", "Select at least one plate."); return
+        if not confirm(self, "Delete", f"Remove {len(ids)} registered plate(s)? They pay the normal fee from their next visit."): return
         run_task(self, lambda: api.post("/vehicles/bulk-delete", {"ids": ids}), lambda _r: self._saved(f"Removed {len(ids)} plate(s)."), title="Delete")
 
 class Fees(QWidget):
     def __init__(self):
-        super().__init__(); l=QVBoxLayout(self)
+        super().__init__(); l=framed(self, "Tariff", loading="Loading tariff…")
         note=QLabel("Day and night rates for this site. Times and amounts are normal fields — save them here.")
         note.setWordWrap(True); l.addWidget(note)
         form=QFormLayout()
@@ -1043,10 +1181,14 @@ class Fees(QWidget):
         l.addLayout(form)
         actions=QHBoxLayout()
         save=QPushButton("Save tariff"); save.clicked.connect(self.save)
-        save.setVisible(api.can("fees.manage") or api.can("settings.manage"))
+        change=api.can("fees.manage") or api.can("settings.manage"); save.setVisible(change)
+        if not change:
+            for box in (self.day_start, self.day_end, self.free_day, self.free_night, self.day_block, self.night_block, self.day_fee,
+                        self.night_fee, self.day_max, self.night_max, self.daily):
+                box.setEnabled(False)
         reload_btn=QPushButton("Reload"); reload_btn.clicked.connect(self.load_tariff)
         self.save_btn=save; self.reload_btn=reload_btn
-        actions.addWidget(save); actions.addWidget(reload_btn); actions.addStretch(); l.addLayout(actions)
+        actions.addWidget(save); actions.addWidget(reload_btn); view_only(actions, change); actions.addStretch(); l.addLayout(actions)
         self.out=QLabel(""); self.out.setWordWrap(True); l.addWidget(self.out)
         if api.can("fees.view") or api.can("fees.manage"):
             # Quote a stay against the saved tariff (was browser-console only).
@@ -1063,9 +1205,7 @@ class Fees(QWidget):
         if parsed.isValid():
             edit.setTime(parsed)
     def load_tariff(self):
-        self.out.setText("Loading tariff…")
-        run_task(self, lambda: api.get("/fees/tariff"), self._show_tariff, buttons=self.reload_btn, busy_text="Loading…",
-                 on_error=lambda message, _e: self.out.setText(message))
+        self.panel.read(self, lambda: api.get("/fees/tariff"), self._show_tariff, self.load_tariff, buttons=self.reload_btn)
     def _show_tariff(self, data):
         data=data or {}
         editor=(data or {}).get("editor") or {}
@@ -1100,7 +1240,7 @@ class Fees(QWidget):
         def done(_r):
             self.load_tariff()
             show_status(self, "Tariff saved.")
-            QMessageBox.information(self, "Tariff", "Tariff saved.")
+            say(self, "Tariff", "Tariff saved.")
         run_task(self, lambda: api.patch("/fees/tariff", payload), done, buttons=self.save_btn, busy_text="Saving…", title="Tariff")
 
 class SimPage(QWidget):
@@ -1140,11 +1280,13 @@ class SimPage(QWidget):
         self.gate.clear()
         self.out.setPlainText("Loading lanes…")
         def fill(lanes):
-            self.gate.clear()
+            self.gate.clear(); states.forget(self)
             for g in lanes or []:
                 self.gate.addItem(g["name"], g["id"])
             self.out.setPlainText("" if lanes else "No lanes yet. Add site cameras so a lane exists.")
-        run_task(self, lambda: api.get("/lanes"), fill, on_error=lambda message, _e: self.out.setPlainText(message))
+        def failed(message, exc):
+            self.out.clear(); problem(self, "Lanes", message, exc)
+        run_task(self, lambda: api.get("/lanes"), fill, on_error=failed)
     def pick_file(self):
         path,_=QFileDialog.getOpenFileName(self,"Car photo","","Images (*.jpg *.jpeg *.png)")
         if not path: return
@@ -1156,16 +1298,16 @@ class SimPage(QWidget):
     def do_plate_entry(self):
         plate=self.plate.text().strip()
         if not plate:
-            QMessageBox.information(self,"Simulation","Type a number plate first."); return
+            hint(self,"Simulation","Type a number plate first."); return
         if self.gate.currentData() is None:
-            QMessageBox.information(self,"Simulation","Add a lane first."); return
+            hint(self,"Simulation","Add a lane first."); return
         w=Worker(lambda: api.post("/sim/entry", {"plate": plate, "gate_id": self.gate.currentData(), "side": "ENTRY"}, timeout=20))
         w.done.connect(self._show_result); w.failed.connect(lambda e: self.out.setPlainText(str(e))); self._keep(w); w.start()
     def do_upload(self, side):
         if not self._path:
-            QMessageBox.information(self,"Simulation","Choose a JPEG photo of the car first."); return
+            hint(self,"Simulation","Choose a JPEG photo of the car first."); return
         if self.gate.currentData() is None:
-            QMessageBox.information(self,"Simulation","Add site cameras so a lane exists, then try again."); return
+            hint(self,"Simulation","Add site cameras so a lane exists, then try again."); return
         path=self._path; gate_id=self.gate.currentData()
         def send():
             with open(path, "rb") as fh:
@@ -1215,11 +1357,11 @@ class SimPage(QWidget):
         self.preview.setPixmap(QPixmap.fromImage(image).scaled(self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
     def do_taken(self):
         if not self._sid:
-            QMessageBox.information(self,"Simulation","Upload an ENTRY photo first."); return
+            hint(self,"Simulation","Upload an ENTRY photo first."); return
         w=Worker(lambda: api.post(f"/sim/sessions/{self._sid}/receipt-taken", {}, timeout=20))
         w.done.connect(self._show_result); w.failed.connect(lambda e: self.out.setPlainText(str(e))); self._keep(w); w.start()
     def do_pay(self):
         if not self._sid:
-            QMessageBox.information(self,"Simulation","Upload an ENTRY photo first."); return
+            hint(self,"Simulation","Upload an ENTRY photo first."); return
         w=Worker(lambda: api.post(f"/sim/sessions/{self._sid}/pay", {}, timeout=20))
         w.done.connect(self._show_result); w.failed.connect(lambda e: self.out.setPlainText(str(e))); self._keep(w); w.start()

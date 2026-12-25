@@ -86,6 +86,21 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
             "ones. The display shows 16 characters. Empty shows nothing. Used only while Zirp moves the barriers.",
             "Huonekana kwenye skrini ya maandishi ya mlango wa kutoka gari likiwa bado halijalipa. Maneno amount na currency kwenye mabano hubadilishwa na ya "
             "kweli. Skrini huonyesha herufi 16. Ikiwa tupu haionyeshi kitu. Hutumika tu Zirp inapoendesha vizuizi."),
+        "Ticket-taken signal": (
+            "Whether this printer reports that a driver has taken the ticket. Print test ticket checks it with real paper. "
+            "The rule 'wait until the driver takes it' opens the gate by itself only when this works.",
+            "Kama printa hii inaripoti dereva akichukua tiketi. Chapisha tiketi ya majaribio hukagua kwa karatasi halisi. "
+            "Kanuni ya 'subiri dereva aichukue' hufungua geti yenyewe tu hii ikifanya kazi."),
+        "Alert when a ticket is not taken after": (
+            "The computer sounds and shows a red line when a ticket hangs in the printer this long. 0 turns it off. "
+            "It needs a printer whose ticket-taken signal works.",
+            "Kompyuta hutoa mlio na kuonyesha mstari mwekundu tiketi ikining'inia kwenye printa kwa muda huu. 0 huzima. "
+            "Inahitaji printa ambayo ishara yake ya tiketi kuchukuliwa inafanya kazi."),
+        "Alert when the paper is almost finished": (
+            "An amber line and a sound now and then, so that a new roll is ready in time. It works after a test ticket, "
+            "with a printer that has this sensor. Turn it off if yours warns with a full roll.",
+            "Mstari wa rangi ya kahawia na mlio mara chache, ili karatasi mpya iwe tayari kwa wakati. Hufanya kazi baada ya tiketi ya majaribio, "
+            "kwa printa yenye kihisi hiki. Kizime kama yako inaonya wakati karatasi imejaa."),
         "Ticket and receipt printer": (
             "The printer for entry tickets. USB and Windows printers appear in the list when they are installed on the server. Choose Network printer for one "
             "with its own network address, typed under Integrations. File only prints nothing.",
@@ -130,6 +145,14 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
                      "Lugha inayochapishwa kwenye tiketi. Chaguo la zote mbili huchapisha Kiingereza na Kiswahili pamoja."),
         "Paper": ("The width of the paper roll in the printer. If lines break or run off the edge, choose the other one.",
                   "Upana wa karatasi kwenye printa. Mistari ikikatika au kutoka nje, chagua nyingine."),
+        "Ticket size": (
+            "Small saves paper. Large prints taller words and a bigger QR code. Both fit a 58 mm and an 80 mm roll.",
+            "Ndogo huokoa karatasi. Kubwa huchapisha maneno marefu zaidi na QR kubwa zaidi. Zote hutosha kwenye karatasi ya mm 58 na ya mm 80."),
+        "Blank paper before the cut": (
+            "How far the paper is pushed out before it is cut. Raise it when the last words come out on the next car's ticket. Lower it when there "
+            "is too much white at the end.",
+            "Karatasi inasukumwa kiasi gani kabla ya kukatwa. Ongeza kama maneno ya mwisho yanatoka kwenye tiketi ya gari linalofuata. Punguza "
+            "kama kuna nafasi nyeupe nyingi mwishoni."),
         "Lines under the name": ("Up to three lines of your own under the site name, such as the address or tax number.",
                                  "Hadi mistari mitatu yako chini ya jina la eneo, kama anwani au namba ya mlipakodi."),
         "Lines at the bottom": ("Up to three lines at the end of the ticket, such as a thank-you or the price of a lost ticket.",
@@ -141,8 +164,9 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
         "Show the ticket reference (for typing at the kiosk)": (
             "A short code the driver can type at the kiosk when the QR code can't be scanned. Keep it on.",
             "Msimbo mfupi ambao dereva anaweza kuandika kwenye kioski QR isiposomeka. Uache umewashwa."),
-        "Show the \"valid at any exit\" note": (
-            "Tells drivers that they may leave through any exit.", "Huwaeleza madereva kwamba wanaweza kutoka kupitia mlango wowote."),
+        "Show the \"scan it at the exit\" line": (
+            "Tells drivers to scan the ticket at the exit if the camera did not read the plate. Off makes the ticket shorter.",
+            "Huwaeleza madereva wachanganue tiketi getini kamera isiposoma namba. Ikizimwa tiketi inakuwa fupi zaidi."),
     },
     "recognition": {
         "Who triggers the pictures": (
@@ -176,8 +200,15 @@ _T: dict[str, dict[str, tuple[str, str]]] = {
     },
     "payments": {
         "Mobile money": (
-            "Off: phones can't pay; cash and kiosks still work. ClickPesa: drivers pay with their phone and Zirp waits for ClickPesa to confirm the money.",
-            "Ikizimwa: simu haziwezi kulipa; fedha taslimu na kioski bado hufanya kazi. ClickPesa: madereva hulipa kwa simu na Zirp husubiri ClickPesa ithibitishe."),
+            "Off: phones can't pay; cash and kiosks still work. Test money: the payment page works but nobody is charged, ClickPesa is not used, "
+            "and the exit still opens. ClickPesa: real money, and Zirp waits for ClickPesa to confirm it.",
+            "Ikizimwa: simu haziwezi kulipa; fedha taslimu na kioski bado hufanya kazi. Pesa za majaribio: ukurasa wa malipo hufanya kazi lakini "
+            "hakuna anayetozwa, ClickPesa haitumiki, na geti la kutoka bado hufunguka. ClickPesa: pesa halisi, na Zirp husubiri ClickPesa ithibitishe."),
+        "Offer bank payment with a control number": (
+            "Drivers can also ask for a control number and pay it at a bank. ClickPesa must have switched on BillPay for your account. "
+            "Pay one small amount yourself first.",
+            "Madereva wanaweza pia kuomba namba ya malipo na kuilipa benki. ClickPesa lazima iwe imewasha BillPay kwenye akaunti yako. "
+            "Lipa kwanza kiasi kidogo wewe mwenyewe."),
         "Client ID": ("From your ClickPesa dashboard, under your application.", "Kutoka kwenye dashibodi yako ya ClickPesa, chini ya programu yako."),
         "API key": ("From the same place at ClickPesa. Kept on the server and never shown again. Empty keeps the saved one.",
                     "Kutoka mahali hapo hapo ClickPesa. Huhifadhiwa kwenye seva na haionyeshwi tena. Ikiwa tupu iliyohifadhiwa hubaki."),

@@ -96,6 +96,7 @@ class MockClickPesa:
         self.checksum_key = checksum_key
         self.tokens: set[str] = set()
         self.payments: dict[str, Payment] = {}
+        self.closed_bills: set[str] = set()
         self.faults = Faults()
 
     # -- auth -------------------------------------------------------------
@@ -150,6 +151,8 @@ class MockClickPesa:
         payment = self.payments.get(ref)
         if payment is None:
             raise HTTPException(404, "Payment not found")
+        if action == "approve" and ref in self.closed_bills:
+            raise HTTPException(409, "This control number is closed")
         if action == "approve":
             if payment.status != "PROCESSING":
                 raise HTTPException(409, f"Payment is {payment.status}")
@@ -248,11 +251,37 @@ def create_app(mock: MockClickPesa | None = None) -> FastAPI:
             asyncio.get_running_loop().create_task(_pin_timeout())
         return payment.public()
 
+    # Bank payments. As at ClickPesa, a number has no payment to show until somebody pays it.
+    @app.post(f"{BASE}/billpay/create-order-control-number")
+    async def control_number(request: Request, authorization: str | None = Header(default=None)):
+        mock.check_token(authorization)
+        body = await request.json()
+        ref = str(body.get("billReference") or "")
+        if mock.checksum_key and str(body.get("checksum") or "") != payload_checksum(mock.checksum_key, body):
+            raise HTTPException(400, "Invalid checksum")
+        if not ref.isalnum() or len(ref) > 20 or body.get("billPaymentMode") != "EXACT" or not float(body.get("billAmount") or 0) > 0:
+            raise HTTPException(400, "Invalid bill")
+        if ref in mock.payments:
+            raise HTTPException(409, "billReference already used")
+        mock.payments[ref] = Payment(
+            id=f"MOCK{uuid.uuid4().hex[:12].upper()}", orderReference=ref, paymentReference=f"PR{secrets.token_hex(5).upper()}",
+            phoneNumber="", amount=str(body["billAmount"]), currency="TZS", channel="CRDB COLLECTION")
+        return {"billPayNumber": ref}
+
+    @app.patch(f"{BASE}/billpay/{{number}}")
+    async def close_number(number: str, request: Request, authorization: str | None = Header(default=None)):
+        mock.check_token(authorization)
+        if number not in mock.payments:
+            raise HTTPException(404, "Bill not found")
+        if (await request.json()).get("billStatus") == "INACTIVE":
+            mock.closed_bills.add(number)
+        return {"billPayNumber": number}
+
     @app.get(f"{BASE}/payments/{{order_reference}}")
     def status(order_reference: str, authorization: str | None = Header(default=None)):
         mock.check_token(authorization)
         payment = mock.payments.get(order_reference)
-        if payment is None:
+        if payment is None or (not payment.phoneNumber and payment.status == "PROCESSING"):
             return JSONResponse(status_code=404, content={"message": "Payment not found"})
         return [payment.public()]
 

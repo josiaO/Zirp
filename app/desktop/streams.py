@@ -1,9 +1,12 @@
 """Independent, bounded display streams; no recognition ownership."""
+import logging
 import time
 import httpx
 from PySide6.QtCore import QThread, Signal
 from .api import api, stream_http_error
 from .frame_mailbox import DisplayMailbox
+
+log = logging.getLogger("smartpark.desktop")
 
 
 class MjpegStream(QThread):
@@ -22,8 +25,8 @@ class MjpegStream(QThread):
         if client is not None:
             try:
                 client.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("A camera connection did not close cleanly (%s)", type(exc).__name__)
     # While on the Site Server relay, look for this PC's SDK host this often.
     LOCAL_PROBE_SECONDS = 10.0
 
@@ -117,8 +120,8 @@ class MjpegStream(QThread):
             self._client=None
             try:
                 client.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("A camera connection did not close cleanly (%s)", type(exc).__name__)
         return False
 
 
@@ -189,8 +192,8 @@ def _mjpeg_stream_run_from_local_host(self) -> bool:
         self._client = None
         try:
             client.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("A camera connection did not close cleanly (%s)", type(exc).__name__)
 
 
 MjpegStream._run_from_local_host = _mjpeg_stream_run_from_local_host

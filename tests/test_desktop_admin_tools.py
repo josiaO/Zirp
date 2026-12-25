@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 _APP = QApplication.instance() or QApplication([])
 
-from app.desktop import admin_tools as at  # noqa: E402
+from app.desktop import admin_tools as at, common  # noqa: E402
 
 
 class FakeApi:
@@ -64,6 +64,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.api = FakeApi(self.answers)
         patches = [mock.patch.object(at, "api", self.api), mock.patch.object(at, "run_task", sync_run_task),
+                   mock.patch.object(common, "run_task", sync_run_task),
                    mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes)]
         for p in patches:
             p.start()
@@ -128,7 +129,7 @@ class LaneAssignmentTests(Base):
         self.api.answers["/nodes"] = RuntimeError("Edge Node assignments are managed from the Site Server.")
         box = at.NodeAssignmentsBox()
         box.refresh()
-        self.assertIn("Site Server", box.status.text())
+        self.assertIn("Site Server", box.panel.error.text.text())
 
 
 class ModulesTests(Base):

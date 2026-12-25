@@ -170,6 +170,8 @@ export type PaymentIntent = {
   created_at?: string;
   reference?: string;
   method?: string;
+  /** Bank payment: the number the driver pays. */
+  control_number?: string | null;
 };
 
 export type Receipt = {
@@ -212,6 +214,7 @@ export type Receipt = {
   mobile_provider?: string;
   payment_mode?: "MOCK" | "LIVE" | "LIVE_DISABLED" | "UNCONFIGURED" | "SIMULATED" | string;
   pay_endpoint?: string;
+  pay_methods?: string[];
   intent?: PaymentIntent | null;
 };
 

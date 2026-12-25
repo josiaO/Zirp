@@ -159,7 +159,7 @@ def test_only_people_who_manage_settings_may_look(site):  # noqa: F811
 
 
 @pytest.mark.parametrize("provider, mode, badge", [
-    ("simulated", "LIVE", "test"), ("clickpesa", "LIVE", "live"), ("clickpesa", "MOCK", "test"),
+    ("simulated", "LIVE", "off"), ("test", "LIVE", "test"), ("clickpesa", "LIVE", "live"), ("clickpesa", "MOCK", "test"),
     ("clickpesa", "LIVE_DISABLED", "off"), ("clickpesa", "UNCONFIGURED", "off"), ("clickpesa", "", "off"),
 ])
 def test_the_money_badge_says_live_only_when_money_can_move(monkeypatch, provider, mode, badge):
@@ -173,7 +173,7 @@ def test_the_cards_say_what_is_missing(site, monkeypatch):  # noqa: F811
     monkeypatch.setattr(settings, "alerts_smtp_host", "")
     cards = {card["id"]: card for card in client.get("/settings/integrations", headers=headers).json()["cards"]}
     assert list(cards) == ["payments", "access", "email", "sms", "alerts"]
-    assert cards["payments"]["badge"]["id"] == "test" and cards["email"]["state"] == "off" and cards["alerts"]["state"] == "attention"
+    assert cards["payments"]["badge"]["id"] == "off" and cards["email"]["state"] == "off" and cards["alerts"]["state"] == "attention"
     confirmed(client, headers)
     client.put("/settings/alerts", headers=headers, json={"recipients": [{"channel": "email", "to": "a@example.com"}]})
     cards = {card["id"]: card for card in client.get("/settings/integrations", headers=headers).json()["cards"]}

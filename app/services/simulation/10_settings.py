@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+PRINTER_KEY = "ticket_printer"
+PRINTER_FIELDS = ("printer_adapter", "printer_name")
+
 def parking_settings(db: Session) -> dict:
     cached = db.info.get("smartpark.parking_settings") if hasattr(db, "info") else None
     if isinstance(cached, dict):
@@ -8,6 +11,10 @@ def parking_settings(db: Session) -> dict:
     merged = dict(DEFAULT_PARKING_SETTINGS)
     if row and isinstance(row.value, dict):
         merged.update(row.value)
+    # Each computer prints on its own printer: what was chosen on one says nothing about another.
+    own = db.get(SiteSetting, own_key(PRINTER_KEY))
+    if own is not None and isinstance(own.value, dict):
+        merged.update({key: own.value[key] for key in PRINTER_FIELDS if key in own.value})
     # Physical lanes must wait for the passage sensor and require a usable
     # receipt before opening.  The development profile intentionally retains
     # the simulator defaults so fixture tests and commissioning remain usable.
@@ -54,18 +61,25 @@ def save_parking_settings(db: Session, payload: dict) -> dict:
         current["receipt_policy"] = (
             "REQUIRE_TAKEN_BEFORE_OPEN" if payload["receipt_required_before_open"] else "PRINT_AND_OPEN"
         )
-    row = db.get(SiteSetting, "parking")
-    if row is None:
-        row = SiteSetting(key="parking", value=current)
-        db.add(row)
-    else:
-        row.value = current
     if current.get("printer_name") and str(current.get("printer_adapter") or "simulated") == "simulated":
         current["printer_adapter"] = "system"
-        row.value = current
     if not current.get("printer_name") and str(current.get("printer_adapter") or "") in {"system", "usb", "a4", "thermal"}:
         current["printer_adapter"] = "simulated"
-        row.value = current
+    row = db.get(SiteSetting, "parking")
+    before = row.value if row is not None and isinstance(row.value, dict) else {}
+    # The site's row keeps the printer from before every computer had its own; those that never chose one still use it.
+    shared = {key: value for key, value in current.items() if key not in PRINTER_FIELDS}
+    shared.update({key: before[key] for key in PRINTER_FIELDS if key in before})
+    if row is None:
+        db.add(SiteSetting(key="parking", value=shared))
+    else:
+        row.value = shared
+    if any(payload.get(key) is not None for key in PRINTER_FIELDS):
+        own, chosen = db.get(SiteSetting, own_key(PRINTER_KEY)), {key: current[key] for key in PRINTER_FIELDS}
+        if own is None:
+            db.add(SiteSetting(key=own_key(PRINTER_KEY), value=chosen))
+        else:
+            own.value = chosen
     db.commit()
     if hasattr(db, "info"):
         db.info.pop("smartpark.parking_settings", None)

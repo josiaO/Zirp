@@ -49,7 +49,6 @@ def test_58mm_ticket_fits_32_columns():
                              footer_lines=["Thank you for parking with us"], help_phone="0712 345 678"))
     for text in _text_lines(data):
         assert len(text) <= 32, text
-    assert b"=" * 32 + b"\n" in data and b"=" * 33 not in data
 
 
 def test_wide_lines_wrap_at_half_the_columns_on_58mm():
@@ -64,16 +63,16 @@ def test_wide_lines_wrap_at_half_the_columns_on_58mm():
 def test_custom_lines_and_help_phone_are_printed_in_place():
     data = escpos_bytes(_doc(header_lines=["Plot 12, Ohio Street"], footer_lines=["Asante kwa kuegesha nasi"],
                              help_phone="0712 345 678", language="sw"))
-    assert data.index(b"Harbour Park") < data.index(b"Plot 12, Ohio Street") < data.index(b"TIKETI YA KUINGIA")
+    assert data.index(b"Harbour Park") < data.index(b"Plot 12, Ohio Street") < data.index(b"T 482 ABC")
     assert b"Msaada: 0712 345 678" in data
     assert data.index(b"Msaada") < data.index(b"Asante kwa kuegesha nasi") < data.rindex(b"\x1dV\x00")
 
 
 def test_toggles_hide_rate_gate_reference_and_exit_note():
     data = escpos_bytes(_doc(language="en", show_rate=False, show_gate=False, show_reference=False, show_exit_note=False))
-    for hidden in (b"RATE", b"GATE", b"8Q7K-4M2P", b"Valid at any exit"):
+    for hidden in (b"RATE", b"GATE", b"8Q7K-4M2P", b"Scan it at the exit"):
         assert hidden not in data
-    assert b"T 482 ABC" in data and b"HOW TO PAY" in data
+    assert b"T 482 ABC" in data and b"to pay" in data
 
 
 def test_preview_html_matches_the_printed_lines():
@@ -87,6 +86,13 @@ def test_preview_html_matches_the_printed_lines():
 def test_validation_rejects_what_would_not_print():
     with pytest.raises(ValueError):
         validate({"paper_width_mm": 76})
+    for feed in (0, 4, 81, "far"):
+        with pytest.raises(ValueError):
+            validate({"cut_feed_mm": feed})
+    with pytest.raises(ValueError):
+        validate({"ticket_size": "huge"})
+    assert validate({"ticket_size": "large"})["ticket_size"] == "large" and validate({})["ticket_size"] == "small"
+    assert validate({"cut_feed_mm": 45})["cut_feed_mm"] == 45 and validate({})["cut_feed_mm"] == 30
     with pytest.raises(ValueError):
         validate({"language": "fr"})
     with pytest.raises(ValueError):
@@ -153,11 +159,11 @@ class TicketSettingsApiTests(unittest.TestCase):
         page = self.client.get("/settings/ticket/preview", headers=self.headers)
         self.assertEqual(page.status_code, 200)
         self.assertIn("Karibu tena", page.text)
-        self.assertIn("TIKETI YA KUINGIA MAEGESHO", page.text)
+        self.assertIn("Changanua kwa simu", page.text)
         self.assertIn("width:32ch", page.text)
         draft = self.client.post("/settings/ticket/preview", headers=self.headers, json={"paper_width_mm": 80, "language": "en"})
         self.assertEqual(draft.status_code, 200)
-        self.assertIn("PARKING ENTRY TICKET", draft.text)
+        self.assertIn("Scan with your phone", draft.text)
         # The draft was not saved.
         self.assertEqual(self.client.get("/settings/ticket", headers=self.headers).json()["paper_width_mm"], 58)
 

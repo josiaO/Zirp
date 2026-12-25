@@ -11,13 +11,18 @@ async function loadSessions() {
   if (wrap) wrap.hidden = !canBrowseSessions();
   if (!canBrowseSessions()) return;
   try {
-    const rows = await api("/sessions");
+    const choice = document.getElementById("session-view").value;
+    const rows = await api(choice === "all" ? "/sessions?photos=false&limit=200" : "/sessions?open_only=true&photos=false&limit=5000");
+    if (choice !== document.getElementById("session-view").value) return;
+    document.getElementById("session-count").textContent = choice === "all"
+      ? `The newest ${rows.length} visits`
+      : `${rows.length} inside, ${rows.filter((s) => Number(s.due_now || 0) > 0).length} owing`;
     document.getElementById("session-rows").innerHTML = rows.map((s) => {
       const due = Number(s.amount_due || 0);
       const paid = Number(s.amount_paid || 0);
       const pay = due <= 0 && paid <= 0 ? (s.status || "OPEN") : (paid >= due && due > 0 ? "PAID" : (paid > 0 ? "PENDING" : "UNPAID"));
       return `<tr data-id="${s.id}"><td><span class="plate">${s.plate || ""}</span></td><td>${s.parker_kind || "Casual"}</td><td>${paymentChip(pay)}</td><td>${s.receipt_status || "—"}</td><td><code>${s.public_token || "—"}</code></td><td>${formatWhen(s.entry_time)}</td><td>${moneyLabel(s.amount_due, s.currency)}</td><td>${moneyLabel(s.amount_paid, s.currency)}</td></tr>`;
-    }).join("") || `<tr><td colspan="8"><div class="empty-state"><b>No sessions yet.</b><p>Parking visits appear here after a vehicle is detected at an entry.</p></div></td></tr>`;
+    }).join("") || `<tr><td colspan="8"><div class="empty-state"><b>${choice === "all" ? "No visits yet." : "No cars inside."}</b><p>A visit appears here when a car is detected at an entry.</p></div></td></tr>`;
     document.querySelectorAll("#session-rows tr[data-id]").forEach((tr) => {
       tr.addEventListener("click", () => {
         document.querySelectorAll("#session-rows tr").forEach((row) => row.classList.remove("selected"));
@@ -273,6 +278,12 @@ document.getElementById("park-test").addEventListener("click", async () => {
   try {
     const result = await api("/printers/test", { method: "POST", body: JSON.stringify(chosenPrinter()) });
     error.textContent = result.message || "Test page sent.";
+    while (result.watching) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const ticket = await api("/printers/test/ticket");
+      error.textContent = ticket.message + (ticket.seconds != null ? ` (${ticket.seconds} s)` : "");
+      if (ticket.done !== false) break;
+    }
   } catch (err) {
     error.textContent = err.message;
   }
@@ -354,6 +365,7 @@ document.getElementById("onboard-test").addEventListener("click", async () => {
 document.getElementById("add-vehicle").addEventListener("click", () => openVehicleDialog(null));
 document.getElementById("refresh-vehicles").addEventListener("click", loadVehicles);
 document.getElementById("refresh-sessions").addEventListener("click", loadSessions);
+document.getElementById("session-view").addEventListener("change", loadSessions);
 document.getElementById("refresh-payments").addEventListener("click", loadPayments);
 document.getElementById("print-session-receipt").addEventListener("click", async () => {
   const err = document.getElementById("session-error");

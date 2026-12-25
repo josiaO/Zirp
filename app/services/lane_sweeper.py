@@ -128,6 +128,16 @@ def sweep_once(db: Session, *, now: datetime | None = None, cfg: dict[str, Any] 
                     reason=f"entry not authorized within {int(stranded_minutes)} min (receipt/printer/driver left)",
                     parker_kind=row.parker_kind or "CASUAL", automatic=True, barrier_opened=False,
                 )
+    from app.services import ticket_watch
+    from app.services.receipts import policy_requires_taken, resolve_receipt_policy
+
+    counts["ticket_wait_lost"] = 0
+    if policy_requires_taken(resolve_receipt_policy(cfg)):
+        try:
+            counts["ticket_wait_lost"] = ticket_watch.call_staff_for_lost_waits(db, now)
+        except Exception as exc:
+            db.rollback()
+            log.warning("lost ticket waits sweep failed: %s", exc)
     from app.services.decisions import interrupt_stale_gate_requests
 
     try:

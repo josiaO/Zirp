@@ -18,7 +18,7 @@ from urllib.parse import quote
 from PySide6.QtCore import QDateTime
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDateTimeEdit, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app.desktop.api import api
@@ -26,6 +26,7 @@ from app.desktop.common import run_task
 from app.desktop.fold_help import add_help, with_help
 from app.desktop.presentation import configure_table
 from app.desktop.settings_help import HELP as SETTINGS_HELP, MODULE_HELP
+from app.desktop.states import confirm, framed
 
 REQUIRED_MODULES = {"core.identity", "core.sites"}
 DEVELOPER_COUNT_LABELS = (
@@ -140,7 +141,7 @@ class NodeAssignmentsBox(QGroupBox):
         super().__init__("Lane assignment (Edge Nodes)", parent)
         self.nodes: list[dict] = []
         self.gates: list[dict] = []
-        v = QVBoxLayout(self)
+        v = framed(self, "Lane assignment")
         note = QLabel("An Edge Node runs the cameras and barrier of the gate assigned to it. "
                       "A gate belongs to one active node at a time; assigning moves the node to that gate.")
         note.setWordWrap(True); note.setObjectName("muted"); v.addWidget(note)
@@ -167,9 +168,7 @@ class NodeAssignmentsBox(QGroupBox):
         self.status = _status(); v.addWidget(self.status)
 
     def refresh(self):
-        self.status.setText("Loading…")
-        run_task(self, lambda: (api.get("/nodes"), api.get("/gates")), self._show, buttons=self.refresh_btn,
-                 busy_text="Loading…", on_error=lambda message, _e: self.status.setText(message))
+        self.panel.read(self, lambda: (api.get("/nodes"), api.get("/gates")), self._show, self.refresh, buttons=self.refresh_btn)
 
     def _show(self, data):
         nodes, gates = data
@@ -203,8 +202,8 @@ class NodeAssignmentsBox(QGroupBox):
         if node is None:
             self.status.setText("Choose a node first."); return
         name = node.get("name") or node["node_id"]
-        if QMessageBox.question(self, "Revoke node", f"Revoke {name}? It stops processing its gate and must be "
-                                "set up again to come back.") != QMessageBox.StandardButton.Yes:
+        if not confirm(self, "Revoke node", f"Revoke {name}? It stops processing its gate and must be "
+                                "set up again to come back."):
             return
         nid = quote(str(node["node_id"]), safe="")
         run_task(self, lambda: api.post(f"/nodes/{nid}/revoke", {}),
@@ -223,7 +222,7 @@ class ModulesBox(QGroupBox):
         self.modules: list[dict] = []
         self.profiles: list[dict] = []
         self.boxes: dict[str, QCheckBox] = {}
-        v = QVBoxLayout(self)
+        v = framed(self, "Modules")
         form = QFormLayout()
         self.profile = QComboBox(); self.profile.currentIndexChanged.connect(self._render)
         form.addRow("Profile", self.profile)
@@ -238,9 +237,7 @@ class ModulesBox(QGroupBox):
         self.status = _status(); v.addWidget(self.status)
 
     def refresh(self):
-        self.status.setText("Loading…")
-        run_task(self, lambda: (api.get("/modules"), api.get("/modules/profiles")), self._show,
-                 buttons=self.refresh_btn, busy_text="Loading…", on_error=lambda message, _e: self.status.setText(message))
+        self.panel.read(self, lambda: (api.get("/modules"), api.get("/modules/profiles")), self._show, self.refresh, buttons=self.refresh_btn)
 
     def _show(self, data):
         body, profiles = data
@@ -305,7 +302,7 @@ class DeveloperDataBox(QGroupBox):
 
     def __init__(self, parent=None):
         super().__init__("Test data", parent)
-        v = QVBoxLayout(self)
+        v = framed(self, "Test data")
         self.counts = QLabel("—"); self.counts.setWordWrap(True); v.addWidget(self.counts)
         note = QLabel("Deleting needs Developer mode and Allow deleting test data switched on above. "
                       "Use it on test data only: a deleted session takes its receipts and payments with it.")
@@ -326,8 +323,7 @@ class DeveloperDataBox(QGroupBox):
         self.status = _status(); v.addWidget(self.status)
 
     def refresh(self):
-        run_task(self, lambda: api.get("/developer/summary"), self._show, buttons=self.refresh_btn,
-                 busy_text="Loading…", on_error=lambda message, _e: self.status.setText(message))
+        self.panel.read(self, lambda: api.get("/developer/summary"), self._show, self.refresh, buttons=self.refresh_btn)
 
     def _show(self, data):
         counts = (data or {}).get("counts") or {}
@@ -339,8 +335,7 @@ class DeveloperDataBox(QGroupBox):
         if not ids:
             self.status.setText("Type one or more ids first."); return
         what = "capture(s) and their image files" if kind == "captures" else "session(s) and their test ledger rows"
-        if QMessageBox.question(self, "Delete test data", f"Delete {len(ids)} {what}? This cannot be undone.") \
-                != QMessageBox.StandardButton.Yes:
+        if not confirm(self, "Delete test data", f"Delete {len(ids)} {what}? This cannot be undone."):
             return
         def done(result):
             field.clear()
@@ -358,7 +353,7 @@ class ProviderHealthBox(QGroupBox):
 
     def __init__(self, parent=None):
         super().__init__("Mobile money provider", parent)
-        v = QVBoxLayout(self)
+        v = framed(self, "Mobile money provider", form=False)
         self.form = QFormLayout(); v.addLayout(self.form)
         row = QHBoxLayout()
         self.check_btn = QPushButton("Check pending now"); self.check_btn.clicked.connect(self.reconcile)
@@ -368,8 +363,7 @@ class ProviderHealthBox(QGroupBox):
         self.status = _status(); v.addWidget(self.status)
 
     def refresh(self):
-        run_task(self, lambda: api.get("/payments/health"), self._show, buttons=self.refresh_btn,
-                 busy_text="Loading…", on_error=lambda message, _e: self.status.setText(message))
+        self.panel.read(self, lambda: api.get("/payments/health"), self._show, self.refresh, buttons=self.refresh_btn)
 
     def _show(self, health):
         while self.form.rowCount():

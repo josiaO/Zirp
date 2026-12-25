@@ -392,6 +392,13 @@ KISWAHILI: dict[str, str] = {
     "Find a visit by scanning the receipt QR or typing the plate. Compare the photo and the time inside before taking money. Payment stays off when nothing is owed.":
         "Tafuta gari kwa kuskani QR ya risiti au kuandika namba. Linganisha picha na muda wa kukaa ndani kabla ya kupokea pesa. Malipo hayawezekani pasipo deni.",
     "Find visit": "Tafuta gari",
+    "Visits": "Magari",
+    "Inside now": "Yaliyo ndani sasa",
+    "All visits": "Yote",
+    "Part of a plate": "Sehemu ya namba",
+    "Load older visits": "Onyesha ya zamani zaidi",
+    "{} inside, {} owing": "{} ndani, {} yanadaiwa",
+    "{} visits shown, newest first": "Magari {} yameonyeshwa, mapya kwanza",
     "Scan QR, paste the receipt link, or type the plate": "Skani QR, bandika kiungo cha risiti, au andika namba ya gari",
     "No entry photo stored.": "Hakuna picha ya kuingia iliyohifadhiwa.",
     "Scan a receipt or pick a session.": "Skani risiti au chagua gari kwenye orodha.",
@@ -989,4 +996,374 @@ KISWAHILI: dict[str, str] = {
     "asked {} times": "imeombwa mara {}",
     "Speaks Kiswahili": "Anaongea Kiswahili",
     "Speaks English": "Anaongea Kiingereza",
+
+    # ---- Screen states, results and questions -----------------------------
+    "Updating…": "Inasasisha…",
+    "Try again": "Jaribu tena",
+    "Show details": "Onyesha maelezo",
+    "Hide details": "Ficha maelezo",
+    "Copy for support": "Nakili kwa msaada wa kiufundi",
+    "Clear filters": "Ondoa vichujio",
+    "View only": "Kuangalia tu",
+    "Close this message": "Funga ujumbe huu",
+    "Nothing matches these filters.": "Hakuna kinacholingana na vichujio hivi.",
+    "Data is {} old": "Taarifa ni za {} zilizopita",
+    "{} s": "sekunde {}",
+    "{} min": "dakika {}",
+    "{} h": "saa {}",
+    "{} days": "siku {}",
+    "Your account may not see this. Ask an administrator if you need it.":
+        "Akaunti yako hairuhusiwi kuona hii. Muulize msimamizi ukiihitaji.",
+    "Your account may not do this. Ask an administrator if you need it.":
+        "Akaunti yako hairuhusiwi kufanya hivi. Muulize msimamizi ukihitaji.",
+    "Your account can look at this page and not change it.": "Akaunti yako inaweza kuangalia ukurasa huu lakini si kuubadilisha.",
+    "The answer from the Site Server could not be read. This app and the Site Server may be different versions.":
+        "Jibu la Seva ya Eneo halikusomeka. Huenda programu hii na Seva ya Eneo ni matoleo tofauti.",
+    "Connection to the Site Server lost. Trying again…": "Mawasiliano na Seva ya Eneo yamekatika. Inajaribu tena…",
+    "Site Server not reachable.": "Seva ya Eneo haipatikani.",
+    "Next try in {} s.": "Itajaribu tena baada ya sekunde {}.",
+    "Trying now…": "Inajaribu sasa…",
+    "Connected": "Imeunganishwa",
+    "Reconnecting": "Inaunganisha tena",
+    "Server not reachable": "Seva haipatikani",
+    "Signed out": "Umetoka",
+    "development": "ya majaribio",
+    "Your sign-in has ended. Sign in again to go on. What you typed is still here, and the lanes keep running.":
+        "Muda wako wa kuingia umeisha. Ingia tena ili uendelee. Ulichoandika bado kipo, na njia zinaendelea kufanya kazi.",
+    "Your sign-in has ended. Sign in again to go on where you were.":
+        "Muda wako wa kuingia umeisha. Ingia tena ili uendelee ulipoishia.",
+    "Lock when idle": "Funga skrini isipotumika",
+    "Off": "Imezimwa",
+    "After 5 minutes": "Baada ya dakika 5",
+    "After 15 minutes": "Baada ya dakika 15",
+    "After 30 minutes": "Baada ya dakika 30",
+    "Locked": "Imefungwa",
+    "Locked. Signed in as {}.": "Imefungwa. Ameingia {}.",
+    "The lanes keep running.": "Njia zinaendelea kufanya kazi.",
+    "Unlock": "Fungua",
+    "Lanes and alerts not updated": "Njia na tahadhari hazijasasishwa",
+    "Figures not updated": "Takwimu hazijasasishwa",
+    "Splits not updated": "Mgawanyo haujasasishwa",
+    "No gate or camera is set up yet. The checklist shows what to do, in order.":
+        "Bado hakuna lango wala kamera iliyowekwa. Orodha ya hatua inaonyesha cha kufanya, kwa mpangilio.",
+    "No gate or camera is set up yet. Ask an administrator to finish the setup.":
+        "Bado hakuna lango wala kamera iliyowekwa. Mwombe msimamizi amalizie usanidi.",
+    "Open the setup checklist": "Fungua orodha ya hatua za usanidi",
+    "Frozen for {}. This is an old picture.": "Imeganda kwa {}. Hii ni picha ya zamani.",
+    "Plate recognition: running": "Usomaji wa namba: unafanya kazi",
+    "Plate recognition: problem": "Usomaji wa namba: una tatizo",
+    "Plate recognition: stuck": "Usomaji wa namba: umekwama",
+    "Plate recognition: waiting for video": "Usomaji wa namba: unasubiri video",
+    "Closing…": "Inafunga…",
+    "Open command sent": "Amri ya kufungua imetumwa",
+    "Close command sent": "Amri ya kufunga imetumwa",
+    "Not known if the barrier moved": "Haijulikani kama kizuizi kilisogea",
+    "No answer in time. Look at the barrier before you press again.":
+        "Hakuna jibu kwa wakati. Angalia kizuizi kabla ya kubonyeza tena.",
+    "Barrier did not open": "Kizuizi hakikufunguka",
+    "Barrier did not close": "Kizuizi hakikufunga",
+    "Reading the plate and printing the ticket…": "Inasoma namba na kuchapisha tiketi…",
+    "No ticket": "Hakuna tiketi",
+    "Ticket for {}": "Tiketi ya {}",
+    "Checking the ticket…": "Inakagua tiketi…",
+    "Payment needed before this car can leave.": "Malipo yanahitajika kabla gari hili kutoka.",
+    "Plate saved.": "Namba imehifadhiwa.",
+    "Revoke node": "Ondoa ruhusa ya kompyuta ya njia",
+    "Revoke {}? It stops processing its gate and must be set up again to come back.":
+        "Ondoa ruhusa ya {}? Itaacha kushughulikia lango lake na itahitaji kusanidiwa upya ili irudi.",
+    "Delete test data": "Futa taarifa za majaribio",
+    "Delete {} {}? This cannot be undone.": "Futa {} {}? Hili haliwezi kutenduliwa.",
+    "Capture calibration": "Urekebishaji wa kamera",
+    "Remove this camera's calibration? It goes back to the whole picture with no size or quality limits.":
+        "Ondoa urekebishaji wa kamera hii? Itarudi kutumia picha nzima bila mipaka ya ukubwa au ubora.",
+    "Discard unsaved changes for the previous camera?": "Achana na mabadiliko ya kamera iliyotangulia ambayo hayajahifadhiwa?",
+    "No capture zone is drawn, so the whole picture counts. Save anyway?":
+        "Hakuna eneo la kunasa lililochorwa, kwa hiyo picha nzima inahesabika. Hifadhi hata hivyo?",
+    "Test mode": "Hali ya majaribio",
+    "While test mode is on this camera's reads are only shown here: no parking session is created and its barrier is not opened by recognition. Start?":
+        "Hali ya majaribio ikiwa imewashwa, usomaji wa kamera hii unaonyeshwa hapa tu: hakuna maegesho yanayoandikwa na usomaji haufungui kizuizi chake. Anza?",
+    "Close without saving this camera's changes?": "Funga bila kuhifadhi mabadiliko ya kamera hii?",
+    "Please confirm": "Tafadhali thibitisha",
+    "{}\n\nSave anyway?": "{}\n\nHifadhi hata hivyo?",
+    "Printing is not available on this computer.\n\n{}": "Uchapishaji haupatikani kwenye kompyuta hii.\n\n{}",
+    "Show a report first.": "Onyesha ripoti kwanza.",
+    "Show a report first, then print all.": "Onyesha ripoti kwanza, kisha chapisha zote.",
+    "Saved {}": "Imehifadhiwa {}",
+    "The picture could not be saved to {}.": "Picha haikuweza kuhifadhiwa kwenye {}.",
+    "Select a group first.": "Chagua kikundi kwanza.",
+    "Enter the plate.": "Andika namba ya gari.",
+    "Revoke": "Ondoa ruhusa",
+    "Select a pass first.": "Chagua pasi kwanza.",
+    "Confirm exit": "Thibitisha kutoka",
+    "Enter a reason (at least 3 characters).": "Andika sababu (angalau herufi 3).",
+    "No visit found.": "Hakuna maegesho yaliyopatikana.",
+    "Select a vehicle first.": "Chagua gari kwanza.",
+    "Camera found": "Kamera imepatikana",
+    "Cameras found on the network": "Kamera zilizopatikana kwenye mtandao",
+    "Connect all": "Unganisha zote",
+    "IP cameras": "Kamera za IP",
+    "Add and connect {} web/RTSP camera(s)? HVX cameras stay on NetSDK.":
+        "Ongeza na uunganishe kamera {} za wavuti/RTSP? Kamera za HVX zinabaki kwenye NetSDK.",
+    "Discover": "Tafuta",
+    "Onboard": "Ongeza kamera",
+    "Edit camera": "Hariri kamera",
+    "Delete camera": "Futa kamera",
+    "Delete the camera {}? Its live picture and plate reading stop. Visits already recorded stay.":
+        "Futa kamera {}? Picha yake ya moja kwa moja na usomaji wa namba vitasimama. Maegesho yaliyokwisha andikwa yatabaki.",
+    "Disconnect camera": "Tenganisha kamera",
+    "Disconnect this camera? Live video for it stops until someone connects it again.":
+        "Tenganisha kamera hii? Video yake itasimama hadi mtu aiunganishe tena.",
+    "Assign recognition": "Kabidhi usomaji wa namba",
+    "Choose one gate, not All cameras.": "Chagua lango moja, si Kamera zote.",
+    "Assign this PC to {} entry and exit only? Other gates will not be recognized on this PC.":
+        "Kabidhi kompyuta hii kuingia na kutoka kwa {} pekee? Malango mengine hayatasomwa na kompyuta hii.",
+    "Load example cameras": "Pakia kamera za mfano",
+    "Add example gates and cameras as a setup shortcut? Review and edit their addresses and assignments before use. Existing cameras are preserved. This does not connect cameras or assign recognition.":
+        "Ongeza malango na kamera za mfano kama njia ya mkato ya usanidi? Kagua na uhariri anwani na majukumu yake kabla ya kutumia. Kamera zilizopo zinabaki. Hii haiunganishi kamera wala kukabidhi usomaji.",
+    "Example cameras": "Kamera za mfano",
+    "Recognition assignment failed": "Kukabidhi usomaji kumeshindikana",
+    "Added {} cameras; kept {} existing cameras. Review the setup before connecting.":
+        "Kamera {} zimeongezwa; kamera {} zilizopo zimebaki. Kagua usanidi kabla ya kuunganisha.",
+    "Add Camera": "Ongeza Kamera",
+    "Added {}. Connected {}. HVX unchanged.": "Zimeongezwa {}. Zimeunganishwa {}. HVX hazijabadilika.",
+    "Receipt is ready at:\n{}\n\n{}": "Risiti iko tayari kwenye:\n{}\n\n{}",
+    "Kiosk enrolment": "Usajili wa kioski",
+    "Signed in, but the credential could not be saved on this PC: {}":
+        "Umeingia, lakini kitambulisho hakikuweza kuhifadhiwa kwenye kompyuta hii: {}",
+    "Barrier control": "Udhibiti wa kizuizi",
+    "Select a lane first.": "Chagua njia kwanza.",
+    "Edit gate": "Hariri lango",
+    "Select a gate first.": "Chagua lango kwanza.",
+    "Delete gate": "Futa lango",
+    "Delete the gate {}? Its lanes stop checking cars in and out. Visits already recorded stay.":
+        "Futa lango {}? Njia zake zitaacha kuandikisha magari yanayoingia na kutoka. Maegesho yaliyokwisha andikwa yatabaki.",
+    "LED": "LED",
+    "No cameras on this lane.": "Hakuna kamera kwenye njia hii.",
+    "Payment not completed ({}). Try again or take cash.": "Malipo hayajakamilika ({}). Jaribu tena au pokea pesa taslimu.",
+    "Tariff": "Ushuru",
+    "Tariff saved.": "Ushuru umehifadhiwa.",
+    "Simulation": "Majaribio",
+    "Type a number plate first.": "Andika namba ya gari kwanza.",
+    "Add a lane first.": "Ongeza njia kwanza.",
+    "Choose a JPEG photo of the car first.": "Chagua picha ya JPEG ya gari kwanza.",
+    "Add site cameras so a lane exists, then try again.": "Ongeza kamera za eneo ili njia iwepo, kisha jaribu tena.",
+    "Upload an ENTRY photo first.": "Pakia picha ya KUINGIA kwanza.",
+    "Edit user": "Hariri mtumiaji",
+    "Select a user first.": "Chagua mtumiaji kwanza.",
+    "Delete user": "Futa mtumiaji",
+    "Delete the account {}? This person can no longer sign in. What they did stays in the records.":
+        "Futa akaunti {}? Mtu huyu hataweza kuingia tena. Alichofanya kinabaki kwenye kumbukumbu.",
+    "Remove {}? It pays the normal fee from its next visit.": "Ondoa {}? Litalipa ada ya kawaida kuanzia ziara ijayo.",
+    "Remove {} registered plate(s)? They pay the normal fee from their next visit.":
+        "Ondoa namba {} zilizosajiliwa? Zitalipa ada ya kawaida kuanzia ziara ijayo.",
+    "Kiosk pairing": "Kuunganisha kioski",
+    "Select a waiting kiosk first.": "Chagua kioski kinachosubiri kwanza.",
+    "This kiosk is already approved; it finishes by itself.": "Kioski hiki kimeshakubaliwa; kitamaliza chenyewe.",
+    "Approve kiosk": "Kubali kioski",
+    "Does the kiosk screen show the number {}?\n\nApprove \"{}\" ({}) as a cash kiosk?":
+        "Je, skrini ya kioski inaonyesha namba {}?\n\nKubali \"{}\" ({}) kama kioski cha pesa taslimu?",
+    "Revoke kiosk": "Ondoa ruhusa ya kioski",
+    "Select a kiosk first.": "Chagua kioski kwanza.",
+    "Revoke {} ({})? It is signed out at once.": "Ondoa ruhusa ya {} ({})? Kitatolewa mara moja.",
+    "Delete kiosk": "Futa kioski",
+    "Delete {} ({})?\n\nIt is signed out at once and removed from this list. To use it again, pair it again. Cash it already took stays in the reports.":
+        "Futa {} ({})?\n\nKitatolewa mara moja na kuondolewa kwenye orodha hii. Ili kukitumia tena, kiunganishe upya. Pesa ambazo kimeshapokea zinabaki kwenye ripoti.",
+    "Activated": "Imewashwa",
+    "Deployment activated. Restart navigation by signing out and back in if needed.":
+        "Usanidi umewashwa. Toka na uingie tena ikihitajika ili kurasa zionekane.",
+    "Real money": "Pesa halisi",
+    "{}\n\nContinue?": "{}\n\nEndelea?",
+    "Deployment saved but runtime could not restart": "Usanidi umehifadhiwa lakini huduma hazikuanza upya",
+    "The new configuration was saved, but local services did not restart. Correct the configuration, then close and reopen Zirp.":
+        "Usanidi mpya umehifadhiwa, lakini huduma za kompyuta hii hazikuanza upya. Rekebisha usanidi, kisha funga na ufungue Zirp tena.",
+    "My sign-in": "Kuingia kwangu",
+    "Your password was changed. Other computers must sign in again.":
+        "Nenosiri lako limebadilishwa. Kompyuta nyingine lazima ziingie tena.",
+    "Select a plan first.": "Chagua mpango kwanza.",
+    "Select an application that is waiting for review.": "Chagua ombi linalosubiri kukaguliwa.",
+    "Decline": "Kataa",
+    "Payment link": "Kiungo cha malipo",
+    "Recorded": "Imeandikwa",
+    "Paid until {}.": "Imelipiwa hadi {}.",
+
+    # ---- More of the same -------------------------------------------------
+    "Add example gates and cameras as a setup shortcut? Review and edit their addresses and assignments before use. Existing cameras are preserved. This does not connect cameras or assign recognition to this PC.":
+        "Ongeza malango na kamera za mfano kama njia ya mkato ya usanidi? Kagua na uhariri anwani na majukumu yake kabla ya kutumia. Kamera zilizopo zinabaki. Hii haiunganishi kamera wala kuikabidhi kompyuta hii usomaji.",
+    "{} approved. Payment link for the customer:\n\n{}\n\nIt was sent by SMS if SMS is set up; it is also on their application status page.":
+        "{} imekubaliwa. Kiungo cha malipo cha mteja:\n\n{}\n\nKimetumwa kwa SMS kama SMS imewekwa; pia kipo kwenye ukurasa wa hali ya ombi lake.",
+
+    # ---- Payments, exports and printers -----------------------------------
+    "Preparing the report…": "Inaandaa ripoti…",
+    "Nothing was recorded on these days. Choose other days above.":
+        "Hakuna kilichorekodiwa siku hizi. Chagua siku nyingine hapo juu.",
+    "Take {} for {}?": "Pokea {} kwa {}?",
+    "No payments on these days. Choose other days above.": "Hakuna malipo siku hizi. Chagua siku nyingine hapo juu.",
+    "No car is inside now. A car appears here when it comes in.": "Hakuna gari ndani sasa. Gari huonekana hapa linapoingia.",
+    "Show all visits": "Onyesha ziara zote",
+    "No visits yet. The first car that comes in appears here.":
+        "Hakuna ziara bado. Gari la kwanza litakaloingia litaonekana hapa.",
+    "Only the newest 1,000 are shown and added up. Choose fewer days to see them all.":
+        "Ni 1,000 za karibuni tu zinazoonyeshwa na kujumlishwa. Chagua siku chache zaidi kuziona zote.",
+    "Waiting for the provider to confirm the phone payment ({} s left). Ask the driver to approve it on their phone. Do not take cash meanwhile.":
+        "Inasubiri mtoa huduma athibitishe malipo ya simu (zimebaki sekunde {}). Mwombe dereva ayaidhinishe kwenye simu yake. Usipokee fedha taslimu kwa sasa.",
+    "Phone payment waiting for confirmation": "Malipo ya simu yanasubiri uthibitisho",
+    "Stop waiting": "Acha kusubiri",
+    "This visit changed while you were looking at it. The new details are shown.":
+        "Ziara hii imebadilika ulipokuwa ukiitazama. Taarifa mpya zinaonyeshwa.",
+    "Not known if the payment was recorded: no answer in time. Look this visit up again before taking money a second time.":
+        "Haijulikani kama malipo yamerekodiwa: hakuna jibu kwa wakati. Tafuta ziara hii tena kabla ya kupokea fedha mara ya pili.",
+    "Saving: {} of {}": "Inahifadhi: {} kati ya {}",
+    "Saving: {}": "Inahifadhi: {}",
+    "Stopping…": "Inasimamisha…",
+    "Stopped. Nothing was saved.": "Imesimamishwa. Hakuna kilichohifadhiwa.",
+    "The Site Server is preparing the file…": "Seva ya Eneo inaandaa faili…",
+    "Older visits": "Ziara za zamani",
+    "Look again": "Tafuta tena",
+    "Looking…": "Inatafuta…",
+    "USB printer": "Printa ya USB",
+    "not found now": "haipatikani sasa",
+    "switched off or not connected": "imezimwa au haijaunganishwa",
+    "The list of printers could not be read: {}": "Orodha ya printa haikuweza kusomwa: {}",
+    "No USB printer is found on the Site Server computer. Plug it into that computer, switch it on and press Look again. A printer plugged into another computer cannot be used here.":
+        "Hakuna printa ya USB iliyopatikana kwenye kompyuta ya Seva ya Eneo. Iunganishe kwenye kompyuta hiyo, iwashe, kisha bonyeza Tafuta tena. Printa iliyounganishwa kwenye kompyuta nyingine haiwezi kutumika hapa.",
+    "Pick the printer, press Print test ticket, then save.":
+        "Chagua printa, bonyeza Chapisha tiketi ya majaribio, kisha hifadhi.",
+    "Saved as a file only. No printer is chosen, so no paper comes out.":
+        "Imehifadhiwa kama faili tu. Hakuna printa iliyochaguliwa, kwa hiyo karatasi haitoki.",
+    "Sent to the printer. If no paper came out, check its paper, its cover and that it is switched on.":
+        "Imetumwa kwa printa. Kama karatasi haikutoka, angalia karatasi yake, kifuniko chake na kwamba imewashwa.",
+    "The test ticket did not print. {}": "Tiketi ya majaribio haikuchapishwa. {}",
+    "The USB printer is not connected or is switched off": "Printa ya USB haijaunganishwa au imezimwa",
+    "The USB printer did not answer. Check its paper and its cover":
+        "Printa ya USB haikujibu. Angalia karatasi yake na kifuniko chake",
+    "Two USB printers of this kind are connected. Choose one again in Settings":
+        "Printa mbili za USB za aina hii zimeunganishwa. Chagua moja tena kwenye Mipangilio",
+
+    # ---- Page states, second part -----------------------------------------
+    "Linked vehicles": "Magari yaliyounganishwa",
+    "Cameras": "Kamera",
+    "Lanes": "Njia",
+    "Users": "Watumiaji",
+    "Loading users…": "Inapakia watumiaji…",
+    "Kiosk devices": "Vifaa vya kioski",
+    "Loading cameras…": "Inapakia kamera…",
+    "Plans": "Mipango",
+    "Lane assignment": "Ugawaji wa njia",
+    "Modules": "Moduli",
+    "Test data": "Data ya majaribio",
+    "Internet access": "Ufikiaji wa intaneti",
+    "Companies and groups": "Kampuni na vikundi",
+    "Roles": "Majukumu",
+    "Loading tariff…": "Inapakia ada…",
+    "No lanes yet. An administrator adds them.": "Bado hakuna njia. Msimamizi huziongeza.",
+    "No lanes yet. Add a gate to start.": "Bado hakuna njia. Ongeza geti ili kuanza.",
+    "No registered vehicles yet. A registered plate can be let in without a ticket.":
+        "Bado hakuna magari yaliyosajiliwa. Namba iliyosajiliwa inaweza kuingia bila tiketi.",
+    "No users yet. Add one for each person who signs in.":
+        "Bado hakuna watumiaji. Ongeza mmoja kwa kila mtu anayeingia kwenye mfumo.",
+    "No kiosks yet. Press Show setup code below, or enrol one by hand.":
+        "Bado hakuna vioski. Bonyeza Onyesha msimbo wa usanidi hapa chini, au sajili kimoja mwenyewe.",
+    "No detections yet. Detected vehicles will appear here automatically.":
+        "Bado hakuna magari yaliyoonekana. Yataonekana hapa yenyewe.",
+    "No cameras yet. Add them under Live Gates, Devices.": "Bado hakuna kamera. Ziongeze kwenye Mageti ya moja kwa moja, Vifaa.",
+    "No groups yet. A group links the cars of one owner or one company.":
+        "Bado hakuna vikundi. Kikundi huunganisha magari ya mmiliki mmoja au kampuni moja.",
+    "No visitor passes yet. Fill in the plate above and press Create pass.":
+        "Bado hakuna pasi za wageni. Jaza namba hapo juu kisha bonyeza Unda pasi.",
+    "No linked vehicle is inside now.": "Hakuna gari lililounganishwa ndani sasa.",
+    "No plans yet. Customers can apply once there is one.": "Bado hakuna mipango. Wateja wanaweza kuomba ukishakuwepo mmoja.",
+    "No applications yet. Customers send them from the portal.": "Bado hakuna maombi. Wateja huyatuma kutoka kwenye tovuti.",
+    "No applications with this status.": "Hakuna maombi yenye hali hii.",
+    "Show all": "Onyesha yote",
+    "No paid periods yet.": "Bado hakuna vipindi vilivyolipiwa.",
+    "Nothing here for this period.": "Hakuna kitu hapa kwa kipindi hiki.",
+    "Load older reads": "Pakia za zamani zaidi",
+    "Not known if it was saved: no answer in time. Look at the list before you save it a second time.":
+        "Haijulikani kama imehifadhiwa: hakuna jibu kwa wakati. Angalia orodha kabla ya kuhifadhi mara ya pili.",
+    "Not known if the barrier moved. No answer in time. Look at the barrier before you press again.":
+        "Haijulikani kama kizuizi kimesogea. Hakuna jibu kwa wakati. Angalia kizuizi kabla ya kubonyeza tena.",
+    "Waiting kiosks could not be read:": "Vioski vinavyosubiri havikuweza kusomwa:",
+    "Not known: this camera's calibration could not be read": "Haijulikani: urekebishaji wa kamera hii haukuweza kusomwa",
+    "Change server address…": "Badilisha anwani ya seva…",
+    "Can't reach the Site Server at {}. Check this computer's network connection and that the Site Server PC is on.":
+        "Seva ya Eneo haifikiki kwenye {}. Angalia mtandao wa kompyuta hii na kwamba kompyuta ya Seva ya Eneo imewashwa.",
+    "This computer has {} and the Site Server has {}. Update this computer.":
+        "Kompyuta hii ina {} na Seva ya Eneo ina {}. Sasisha kompyuta hii.",
+    "This computer has {} and the Site Server has {}. Update the Site Server first.":
+        "Kompyuta hii ina {} na Seva ya Eneo ina {}. Sasisha Seva ya Eneo kwanza.",
+    "Too many failed sign-in attempts. Try again in {} seconds.":
+        "Umejaribu kuingia mara nyingi bila kufaulu. Jaribu tena baada ya sekunde {}.",
+    "Show setup code": "Onyesha msimbo wa usanidi",
+    "never": "kamwe",
+    "not paid": "haijalipwa",
+
+    # ---- System Health ----------------------------------------------------
+    "Last heard before that:": "Taarifa ya mwisho kabla ya hapo:",
+
+    # ---- Tickets ----------------------------------------------------------
+    "Blank paper before the cut": "Karatasi tupu kabla ya kukata",
+
+    # ---- Tickets ----------------------------------------------------------
+    "Ticket size": "Ukubwa wa tiketi",
+    "Small": "Ndogo",
+    "Large": "Kubwa",
+
+    # ---- Ticket taken -----------------------------------------------------
+    "Ticket-taken signal": "Ishara ya tiketi kuchukuliwa",
+    "No printer is chosen.": "Hakuna printa iliyochaguliwa.",
+    "Working. The printer reports when a ticket is taken.": "Inafanya kazi. Printa inaripoti tiketi ikichukuliwa.",
+    "Last ticket taken: {}": "Tiketi ya mwisho kuchukuliwa: {}",
+    "It took {} seconds.": "Ilichukua sekunde {}.",
+    "Not tested. Press Print test ticket, leave the ticket in the printer, and take it when this line says so.":
+        "Haijajaribiwa. Bonyeza Chapisha tiketi ya majaribio, iache tiketi kwenye printa, na uichukue mstari huu ukisema.",
+    "Printing. Leave the ticket in the printer.": "Inachapisha. Iache tiketi kwenye printa.",
+    "Take the ticket now.": "Chukua tiketi sasa.",
+    "Ticket taken. The printer reported it, so the gate can wait for it.":
+        "Tiketi imechukuliwa. Printa imeripoti, kwa hiyo geti linaweza kuisubiri.",
+    "Ticket taken, and the printer reported it. Print one more test ticket to make sure.":
+        "Tiketi imechukuliwa na printa imeripoti. Chapisha tiketi moja zaidi ya majaribio kuhakikisha.",
+    "The ticket was not taken within a minute. Nothing was changed. Print another one to try again.":
+        "Tiketi haikuchukuliwa ndani ya dakika moja. Hakuna kilichobadilishwa. Chapisha nyingine ujaribu tena.",
+    "The ticket was sent, but this printer does not report when a ticket is taken. With 'wait until the driver takes it', staff has to let every car in.":
+        "Tiketi imetumwa, lakini printa hii hairipoti tiketi ikichukuliwa. Ukichagua 'subiri dereva aichukue', mhudumu atalazimika kuruhusu kila gari.",
+    "The ticket was sent, but this printer does not answer questions about its state, so it cannot report when a ticket is taken. With 'wait until the driver takes it', staff has to let every car in.":
+        "Tiketi imetumwa, lakini printa hii haijibu maswali kuhusu hali yake, kwa hiyo haiwezi kuripoti tiketi ikichukuliwa. Ukichagua 'subiri dereva aichukue', mhudumu atalazimika kuruhusu kila gari.",
+    "The ticket was sent, but this printer has no way to tell Zirp when a ticket is taken.":
+        "Tiketi imetumwa, lakini printa hii haina njia ya kuijulisha Zirp tiketi ikichukuliwa.",
+    "A driver is taking a ticket from this printer now. Try again in a moment.":
+        "Dereva anachukua tiketi kwenye printa hii sasa. Jaribu tena baada ya muda mfupi.",
+    "A test ticket is still in the printer. Take it first.": "Tiketi ya majaribio bado ipo kwenye printa. Ichukue kwanza.",
+    "Every car will wait for staff": "Kila gari litamsubiri mhudumu",
+    "This printer has not shown that it can report a taken ticket. With this rule the gate stays closed until staff lets each car in from Sessions.\n\nSave anyway?":
+        "Printa hii haijaonyesha kwamba inaweza kuripoti tiketi iliyochukuliwa. Kwa kanuni hii geti hubaki limefungwa hadi mhudumu aruhusu kila gari kwenye Ziara.\n\nUhifadhi hata hivyo?",
+    "Not saved. Print a test ticket first.": "Haijahifadhiwa. Chapisha tiketi ya majaribio kwanza.",
+
+    # ---- Test money and bank ----------------------------------------------
+    "Off — no payment by phone or bank": "Imezimwa — hakuna malipo kwa simu au benki",
+    "Test money — nobody is charged, ClickPesa is not used": "Pesa za majaribio — hakuna anayetozwa, ClickPesa haitumiki",
+    "Offer bank payment with a control number": "Ruhusu malipo ya benki kwa namba ya malipo",
+    "With test money the exit opens although nobody pays. Choose ClickPesa before real drivers use this site.":
+        "Kwa pesa za majaribio geti la kutoka hufunguka ingawa hakuna anayelipa. Chagua ClickPesa kabla ya madereva halisi kutumia kituo hiki.",
+    "TEST MONEY: nobody is charged, the exit still opens": "PESA ZA MAJARIBIO: hakuna anayetozwa, geti la kutoka hufunguka",
+    "Phones can be tried out. Nobody is charged, and the exit still opens.":
+        "Simu zinaweza kujaribiwa. Hakuna anayetozwa, na geti la kutoka bado hufunguka.",
+    "Drivers pay cash or at a kiosk.": "Madereva hulipa taslimu au kwenye kioski.",
+
+    # ---- gate alerts ------------------------------------------------------
+    "A ticket is still in the printer. The driver has not taken it.": "Tiketi bado iko kwenye printa. Dereva hajaichukua.",
+    "A car is waiting at the entry. Its ticket needs staff.": "Gari linasubiri mlango wa kuingia. Tiketi yake inahitaji mhudumu.",
+    "The ticket printer is out of paper. Put in a new roll.": "Printa ya tiketi imeishiwa karatasi. Weka karatasi mpya.",
+    "The ticket printer is open. Close its cover.": "Printa ya tiketi iko wazi. Funga kifuniko chake.",
+    "The ticket printer is not printing or does not answer. Check its power, its cable and its paper.":
+        "Printa ya tiketi haichapishi au haijibu. Angalia umeme, waya na karatasi yake.",
+    "The paper in the ticket printer is almost finished. Get a new roll ready.":
+        "Karatasi ya printa ya tiketi inakaribia kuisha. Andaa karatasi mpya.",
+    "Gate alerts": "Tahadhari za geti",
+    "Silence": "Nyamazisha",
+    "Stop the sound on this computer until something new happens": "Zima mlio kwenye kompyuta hii hadi kitu kipya kitokee",
+    "Sound for gate alerts": "Mlio wa tahadhari za geti",
+    "Alert when a ticket is not taken after": "Toa tahadhari tiketi isipochukuliwa baada ya",
+    "Sound the alert when a ticket hangs in the printer this long (0 = never).":
+        "Toa mlio tiketi ikining'inia kwenye printa kwa muda huu (0 = kamwe).",
+    "Alert when the paper is almost finished": "Toa tahadhari karatasi inapokaribia kuisha",
 }

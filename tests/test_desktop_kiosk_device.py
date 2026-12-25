@@ -188,7 +188,7 @@ def test_admin_approves_a_waiting_kiosk_after_checking_its_number():
         assert box.pair_table.rowCount() == 1 and box.pair_table.item(0, 1).text() == "4821"
         # The setup code: shown as a QR that a scanner really reads back, or an explanation.
         told, shown = [], []
-        with patch.object(desktop.QMessageBox, "information", new=lambda _p, _t, text, *_a: told.append(text)), \
+        with patch.object(desktop, "say", new=lambda _p, _t, text: told.append(text)), \
              patch.object(desktop.SetupCodeDialog, "exec", new=lambda self: shown.append(self)):
             box.show_setup_code()
             assert told == [desktop.NO_CODE] and not shown

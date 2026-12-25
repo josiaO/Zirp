@@ -9,17 +9,19 @@ from __future__ import annotations
 from html import escape
 from urllib.parse import urlencode
 
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, Signal
 from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import (
-    QComboBox, QDateEdit, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QComboBox, QDateEdit, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
     QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from .api import api
+from .api import Cancelled, api
 from .common import run_task, show_status
+from .i18n import tr
 from .presentation import label_for
 from app.branding import PRODUCT_NAME
+from .states import FreshnessLabel, StatePanel, hint, problem, say
 
 BACKUP_TIMEOUT = 2 * 3600
 
@@ -205,7 +207,7 @@ def print_text(parent, title: str, body: str, *, html: bool = False) -> None:
             doc.print_(printer)
             return
     except Exception as exc:
-        QMessageBox.warning(parent, title, f"Printing is not available on this computer.\n\n{exc}")
+        problem(parent, title, f"Printing is not available on this computer.\n\n{exc}")
 
 
 def backup_lines(status: dict) -> list[str]:
@@ -220,6 +222,68 @@ def backup_lines(status: dict) -> list[str]:
     if status.get("last_test_message") and status.get("last_test_ok") is not False:
         lines.append(f"{str(status.get('last_test_at') or '')[:10]}: {status['last_test_message']}")
     return [line for line in lines if line]
+
+
+class ExportBar(QWidget):
+    """A file on its way from the server: how far it is, and a way to stop it."""
+
+    _moved = Signal(object, object)
+
+    def __init__(self):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.text = QLabel("")
+        self.bar = QProgressBar()
+        self.bar.setMaximumWidth(260)
+        self.bar.setTextVisible(False)
+        self.stop_btn = QPushButton("Cancel")
+        self.stop_btn.clicked.connect(self._stop)
+        for widget in (self.text, self.bar, self.stop_btn):
+            row.addWidget(widget)
+        row.addStretch()
+        self._stopped = False
+        self._moved.connect(self._show)
+        self.hide()
+
+    def run(self, owner, path, target, button, *, timeout, title, done) -> None:
+        self._stopped = False
+        self.bar.setRange(0, 0)
+        self.text.setText("The Site Server is preparing the file…")
+        self.stop_btn.setEnabled(True)
+        self.show()
+
+        def moved(got, total):
+            self._moved.emit(got, total)
+            return not self._stopped
+
+        def finished(_target):
+            self.hide()
+            say(owner, title, tr("Saved {}").format(target))
+            done()
+
+        def failed(message, exc):
+            self.hide()
+            if isinstance(exc, Cancelled):
+                say(owner, title, message)
+            else:
+                problem(owner, title, message, exc)
+
+        run_task(owner, lambda: api.download(path, target, timeout=timeout, progress=moved), finished,
+                 buttons=button, busy_text="Saving…", on_error=failed)
+
+    def _show(self, got, total) -> None:
+        if self._stopped:
+            return
+        size = lambda number: f"{number / 1048576:,.1f} MB"  # noqa: E731
+        self.text.setText(tr("Saving: {} of {}").format(size(got), size(total)) if total else tr("Saving: {}").format(size(got)))
+        self.bar.setRange(0, 1000 if total else 0)
+        self.bar.setValue(int(1000 * got / total) if total else 0)
+
+    def _stop(self) -> None:
+        self._stopped = True
+        self.stop_btn.setEnabled(False)
+        self.text.setText("Stopping…")
 
 
 class ReportsPage(QWidget):
@@ -286,7 +350,12 @@ class ReportsPage(QWidget):
         self.body.setPlaceholderText("Choose a report and date range, then select Show report.")
         self.body.setReadOnly(True)
         self.body.setMinimumHeight(400)
-        layout.addWidget(self.body, 1)
+        self.export = ExportBar()
+        layout.addWidget(self.export)
+        self.fresh = FreshnessLabel(amber=3600, red=86400)      # a report is of its moment; it says when it was made
+        layout.addWidget(self.fresh)
+        self.state = StatePanel(self.body, what="Reports", freshness=self.fresh, loading="Preparing the report…")
+        layout.addWidget(self.state, 1)
         # Backup is the desk's work: someone who only reads reports does not see it.
         backup = QWidget()
         layout.addWidget(backup)
@@ -400,13 +469,15 @@ class ReportsPage(QWidget):
     def _show_site_report(self, report):
         self.shown_html = site_report_html(report or {})
         self.body.setHtml(self.shown_html)
+        self.state.show_ready()
 
     def show_report(self):
         self.shown_html = ""
-        self.body.setPlainText("Preparing the report…")
-        def failed(message, _exc):
-            self.body.setPlainText(message)
-            QMessageBox.warning(self, "Reports", message)
+        self.body.clear()
+        self.state.has_data = False         # another report: the last one does not belong under this title
+        self.state.show_loading()
+        def failed(message, exc):
+            self.state.show_error(exc or message, self.show_report)
         kind, query = self.kind.currentData(), self._range()
         if kind in SITE_REPORTS:
             run_task(self, lambda: api.get(f"/reports/{kind}{query}", timeout=30), self._show_site_report,
@@ -420,10 +491,22 @@ class ReportsPage(QWidget):
         kind = self.kind.currentData()
         sheet = next((item for item in (self.pack.get("reports") or []) if item.get("id") == kind), None)
         self.body.setPlainText(format_sheet(sheet))
+        if sheet and sheet.get("columns") and not sheet.get("rows") and not sheet.get("sections"):
+            if any(box.currentData() for box in self.filters.values()):
+                self.state.show_no_match(self._clear_filters)
+            else:
+                self.state.show_empty("Nothing was recorded on these days. Choose other days above.")
+            return
+        self.state.show_ready()
+
+    def _clear_filters(self):
+        for box in self.filters.values():
+            box.setCurrentIndex(0)
+        self.show_report()
 
     def print_current(self):
         if not self.body.toPlainText().strip():
-            QMessageBox.information(self, "Reports", "Show a report first.")
+            hint(self, "Reports", "Show a report first.")
             return
         if self.shown_html:
             print_text(self, f"{PRODUCT_NAME} report", self.shown_html, html=True)
@@ -433,7 +516,7 @@ class ReportsPage(QWidget):
     def print_pack(self):
         sheets = (self.pack or {}).get("reports") or []
         if not sheets:
-            QMessageBox.information(self, "Reports", "Show a report first, then print all.")
+            hint(self, "Reports", "Show a report first, then print all.")
             return
         print_text(self, f"{PRODUCT_NAME} audit pack", "\n\n".join(format_sheet(sheet) for sheet in sheets))
 
@@ -443,15 +526,10 @@ class ReportsPage(QWidget):
             path_, name = f"/reports/{kind}{query}&format={form}", f"zirp-{kind}-{self.start.text()}.{form}"
         else:
             path_, name = f"/reports/export.{form}{query}&kind={kind}", f"smartpark-{kind}.{form}"
-        def save(data):
-            path, _ = QFileDialog.getSaveFileName(self, "Save report", name, f"{form.upper()} (*.{form})")
-            if not path:
-                return
-            with open(path, "wb") as handle:
-                handle.write(data)
-            QMessageBox.information(self, "Reports", f"Saved {path}")
-        run_task(self, lambda: api.get_bytes(path_, timeout=60), save,
-                 buttons=self.pdf_btn if form == "pdf" else self.download_btn, busy_text="Downloading…", title="Reports")
+        path, _ = QFileDialog.getSaveFileName(self, "Save report", name, f"{form.upper()} (*.{form})")
+        if path:
+            self.export.run(self, path_, path, self.pdf_btn if form == "pdf" else self.download_btn, timeout=180, title="Reports",
+                            done=lambda: None)
 
     def _apply_backup(self, status: dict):
         status = status or {}
@@ -497,12 +575,8 @@ class ReportsPage(QWidget):
         path, _ = QFileDialog.getSaveFileName(self, "Save offline backup", f"smartpark-backup.{kind}", f"Backup (*.{kind})")
         if not path:
             return
-        def saved(_path):
-            self._load_backup()
-            QMessageBox.information(self, "Backup", f"Saved {path}")
         # The server first makes the backup, then sends it: a big site takes minutes, not seconds.
-        run_task(self, lambda: api.download("/backup/download", path, timeout=BACKUP_TIMEOUT), saved,
-                 buttons=self.offline_btn, busy_text="Preparing backup…", title="Backup")
+        self.export.run(self, "/backup/download", path, self.offline_btn, timeout=BACKUP_TIMEOUT, title="Backup", done=self._load_backup)
 
     def run_cloud(self):
         run_task(self, lambda: api.post("/backup/cloud", {}, timeout=BACKUP_TIMEOUT), self._apply_backup,
@@ -513,7 +587,7 @@ class ReportsPage(QWidget):
                  buttons=self.copy_btn, busy_text="Copying…", title="Backup", on_error=self._copy_failed)
 
     def _copy_failed(self, message, _exc):
-        QMessageBox.warning(self, "Backup", message)
+        problem(self, "Backup", message)
         self._load_backup()
 
     def snooze(self):

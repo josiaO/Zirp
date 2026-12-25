@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import socket
 import subprocess
 from dataclasses import dataclass, field
 from io import BytesIO
-from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from app.config import settings
+from app.infrastructure.hardware.printer_turn import printing
 
 
 @dataclass
@@ -39,6 +38,8 @@ class ReceiptDocument:
     show_gate: bool = True
     show_reference: bool = True
     show_exit_note: bool = True
+    cut_feed_mm: int = 30              # paper pushed out after the last line, before the cut
+    ticket_size: str = "small"         # "small" or "large" (taller text and a bigger QR)
 
     @property
     def columns(self) -> int:
@@ -107,7 +108,7 @@ def receipt_html(document: ReceiptDocument) -> str:
         elif line.kind == "qr":
             rows.append(f'<div class="qr"><img src="{_html.escape(uri, quote=True)}" alt="QR"></div>' if uri else "")
         elif line.kind == "row":
-            rows.append(f'<div class="row"><span>{_html.escape(line.text.upper())}</span>'
+            rows.append(f'<div class="row {line.size}"><span>{_html.escape(line.text.upper())}</span>'
                         f'<span>{_html.escape(line.value)}</span></div>')
         else:
             classes = " ".join(c for c in (line.align, line.size, "bold" if line.bold else "") if c)
@@ -125,13 +126,15 @@ def receipt_html(document: ReceiptDocument) -> str:
         "conic-gradient(from 135deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/12px 8px repeat-x}"
         ".paper div{white-space:pre-wrap;word-break:break-word;min-height:1.35em}"
         ".center{text-align:center}.bold{font-weight:700}"
+        ".tall{line-height:1.7;font-weight:600}"
         ".wide{font-size:1.5em;letter-spacing:.06em}"
         ".big{font-size:2.1em;letter-spacing:.08em;line-height:1.2}"
         ".rule{border-top:2px solid #111;margin:6px 0;min-height:0!important}"
         ".dashes{border-top:2px dashed #888;margin:8px 0;min-height:0!important}"
         ".feed{min-height:.6em!important}"
         ".row{display:flex;justify-content:space-between;gap:1ch}.row span:last-child{text-align:right}"
-        ".qr{text-align:center;margin:10px 0}.qr img{width:min(190px,70%);image-rendering:pixelated}"
+        f".qr{{text-align:center;margin:6px 0}}.qr img{{width:{40 if document.ticket_size == 'large' else 26}mm;"
+        "image-rendering:pixelated}"
         "@media print{body{background:#fff;padding:0}.paper{box-shadow:none;-webkit-mask:none}}"
         "</style></head><body>"
         f"<div class='paper' aria-label='Parking ticket'>{''.join(rows)}</div>"
@@ -158,8 +161,8 @@ def store_slip_files(document: ReceiptDocument) -> str:
     return str(html_path)
 
 
-def qr_png_bytes(payload: str) -> bytes:
-    """PNG bitmap for a QR code. Used for slip storage and thermal raster printing."""
+def qr_png_bytes(payload: str, *, box_size: int = 6, border: int = 2) -> bytes:
+    """PNG bitmap for a QR code: ``box_size`` pixels for each of its squares, ``border`` squares of white around it."""
     payload = (payload or "").strip()
     if not payload:
         return b""
@@ -170,8 +173,8 @@ def qr_png_bytes(payload: str) -> bytes:
     try:
         qr = qrcode.QRCode(
             version=None,
-            box_size=6,
-            border=2,
+            box_size=box_size,
+            border=border,
             error_correction=qrcode.constants.ERROR_CORRECT_M,
         )
         qr.add_data(payload)
@@ -203,17 +206,30 @@ def _prepare_qr_bitmap(png_bytes: bytes, *, max_width: int | None = None):
         ratio = width_dots / float(w)
         im = im.resize((width_dots, max(1, int(h * ratio))), Image.Resampling.LANCZOS)
     im = ImageOps.invert(im)
-    return im.convert("1")
+    return im.point(lambda level: 255 if level > 127 else 0).convert("1")       # no dithering: squares stay squares
 
 
-def _document_qr_png(document: ReceiptDocument) -> bytes:
-    if document.qr_png.startswith(b"\x89PNG"):
-        return document.qr_png
+# Dots for one square of the ticket's QR: 0.6 mm at 203 dpi, so about 23 mm in all.
+# Smaller squares run together on worn thermal heads and stop scanning.
+QR_DOTS = 5
+QR_DOTS_LARGE = 8
+
+
+def _ticket_qr(document: ReceiptDocument) -> tuple[bytes, int]:
+    """The QR as it is printed, one pixel per dot, with the four white squares around it that scanners need;
+    and the dots for one square. The large one is as large as a 58 mm head can print without shrinking it."""
+    from PIL import Image
+
     payload = (document.qr_payload or document.public_url or "").strip()
-    return qr_png_bytes(payload)
+    if document.ticket_size == "large":
+        for dots in range(QR_DOTS_LARGE, QR_DOTS, -1):
+            png = qr_png_bytes(payload, box_size=dots, border=4)
+            if png and Image.open(BytesIO(png)).width <= (_qr_width(document) or int(settings.printer_width_dots or 384)):
+                return png, dots
+    return qr_png_bytes(payload, box_size=QR_DOTS, border=4) or document.qr_png, QR_DOTS
 
 
-def escpos_qr_native(data: str, *, module_size: int = 5, error_level: int = 49) -> bytes:
+def escpos_qr_native(data: str, *, module_size: int = QR_DOTS, error_level: int = 49) -> bytes:
     """Epson-style ESC/POS QR (model 2). Works on most 58/80 mm thermal printers."""
     payload = (data or "").encode("utf-8", "replace")
     if not payload:
@@ -247,7 +263,11 @@ def escpos_qr_raster(png_bytes: bytes, *, max_width: int | None = None) -> bytes
 
 
 def escpos_qr_column(png_bytes: bytes, *, max_width: int | None = None) -> bytes:
-    """ESC * column-format QR bitmap — works on more 58/80 mm printers than GS v 0."""
+    """ESC * column-format QR bitmap — works on more 58/80 mm printers than GS v 0.
+
+    Mode 33 (24 dots high, double density) prints one pixel as one dot. The
+    8-dot mode used before made every pixel two dots wide and three high.
+    """
     if not png_bytes.startswith(b"\x89PNG"):
         return b""
     from PIL import Image
@@ -256,8 +276,8 @@ def escpos_qr_column(png_bytes: bytes, *, max_width: int | None = None) -> bytes
     width_pixels = im.size[0]
     im = im.transpose(Image.ROTATE_270).transpose(Image.FLIP_LEFT_RIGHT)
     transposed_width, height_pixels = im.size
-    line_height = 8
-    header = bytes([0x1B, 0x2A, 0x00, width_pixels % 256, width_pixels // 256])
+    line_height = 24
+    header = bytes([0x1B, 0x2A, 33, width_pixels % 256, width_pixels // 256])
     parts = [b"\x1b3\x10"]
     left = 0
     while left < transposed_width:
@@ -272,13 +292,13 @@ def escpos_qr_column(png_bytes: bytes, *, max_width: int | None = None) -> bytes
 def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR", max_width: int | None = None) -> bytes:
     """Printable QR block for thermal ESC/POS printers."""
     payload = (document.qr_payload or document.public_url or "").strip()
-    png = _document_qr_png(document)
+    png, dots = _ticket_qr(document)
     if not payload and not png:
         return b""
     mode = (settings.printer_qr_mode or "auto").strip().lower()
     block = b""
     if mode == "native":
-        block = escpos_qr_native(payload) if payload else b""
+        block = escpos_qr_native(payload, module_size=dots) if payload else b""
     elif mode == "raster":
         block = escpos_qr_raster(png, max_width=max_width) if png else b""
     elif mode == "column":
@@ -286,7 +306,7 @@ def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR", m
     elif mode == "both":
         parts = []
         if payload:
-            parts.append(escpos_qr_native(payload))
+            parts.append(escpos_qr_native(payload, module_size=dots))
         if png:
             parts.append(escpos_qr_column(png, max_width=max_width) or escpos_qr_raster(png, max_width=max_width))
         block = b"".join(parts)
@@ -295,11 +315,11 @@ def escpos_qr_block(document: ReceiptDocument, *, caption: bytes = b"Scan QR", m
         if png:
             block = escpos_qr_column(png, max_width=max_width) or escpos_qr_raster(png, max_width=max_width)
         elif payload:
-            block = escpos_qr_native(payload)
+            block = escpos_qr_native(payload, module_size=dots)
     if not block:
         return b""
-    head = b"\n" + caption + b"\n\n" if caption else b"\n"
-    return b"\x1ba\x01" + head + block + b"\n\n\x1ba\x00"
+    head = b"\n" + caption + b"\n\n" if caption else b""
+    return b"\x1ba\x01" + head + block + b"\n\x1ba\x00"
 
 
 TICKET_COLUMNS = 48                    # 80 mm paper, font A (32 on 58 mm)
@@ -320,17 +340,17 @@ class TicketLine:
     text: str = ""
     value: str = ""
     align: str = "left"          # left | center
-    size: str = ""               # "" | wide (double width) | big (double width and height)
+    size: str = ""               # "" | tall (double height) | wide (double width) | big (both)
     bold: bool = False
 
 
 def ticket_layout(document: ReceiptDocument) -> list[TicketLine]:
     """The entry ticket, line by line: what ESC/POS prints and the preview shows.
 
-    Big plate, entry facts, the pay QR and the reference; the site's own
-    header and footer lines and help phone from Settings → Tickets.
-    ``document.language``: "en", "sw" or "both" (labels side by side, each
-    instruction in English then Swahili).
+    Short on purpose: big plate, entry facts, a small pay QR, the reference
+    and one line for each instruction; the site's own header and footer lines
+    and help phone from Settings → Tickets. ``document.language``: "en", "sw"
+    or "both" (labels side by side, each instruction in English then Swahili).
     """
     import textwrap
 
@@ -352,40 +372,35 @@ def ticket_layout(document: ReceiptDocument) -> list[TicketLine]:
     out += text(document.site_name or "Parking", align="center", size="wide", bold=True)
     for extra in document.header_lines:
         out += text(extra, align="center")
-    for title in ticket_phrases("title", lang):
-        out += text(title, align="center", bold=True)
-    out += text(" / ".join(ticket_phrases("keep", lang)), align="center")
-    out += [TicketLine("rule")]
     out += text(_spaced_plate(plate), align="center", size="big", bold=True)
-    out += [TicketLine("rule")]
     out.append(TicketLine("row", ticket_label("entry", lang), document.entry_time))
     if document.show_gate:
         out.append(TicketLine("row", ticket_label("gate", lang), document.entry_gate))
     if document.rate and document.show_rate:
         out.append(TicketLine("row", ticket_label("rate", lang), document.rate))
-    out.append(TicketLine("dashes"))
-    out += text(ticket_label("how", lang).upper(), align="center", bold=True)
-    out += para("pay", align="center")
     if document.qr_payload or document.public_url or document.qr_png:
         out.append(TicketLine("qr"))
+        out += text("SCAN", align="center", size="wide", bold=True)
     if document.public_reference and document.show_reference:
         ref = ticket_label("ref", lang).upper() + " " + document.public_reference
-        # Double width only when it fits on one line (a 58 mm roll fits 16 characters).
-        out += text(ref, align="center", size="wide" if len(ref) <= half else "", bold=True)
-    out.append(TicketLine("dashes"))
+        out += text(ref, align="center", bold=True)
+    out += para("pay", align="center")
     if document.show_exit_note:
         out += para("valid", align="center")
     if document.help_phone:
         out += text(f"{ticket_label('help', lang)}: {document.help_phone}", align="center", bold=True)
     for extra in document.footer_lines:
         out += text(extra, align="center")
+    if document.ticket_size == "large":
+        for line in out:
+            line.size = {"": "tall", "wide": "big"}.get(line.size, line.size)       # same width, so the same line breaks
     return out
 
 
 def escpos_bytes(document: ReceiptDocument) -> bytes:
     """ESC/POS for a 58 or 80 mm thermal printer, from :func:`ticket_layout`."""
     cols = document.columns
-    sizes = {"": b"\x1d!\x00", "wide": b"\x1d!\x10", "big": b"\x1d!\x11"}
+    sizes = {"": b"\x1d!\x00", "tall": b"\x1d!\x01", "wide": b"\x1d!\x10", "big": b"\x1d!\x11"}
     # Thermal code pages have no "·" or "—": print plain ASCII separators.
     enc = lambda value: str(value or "").replace("·", "-").replace("—", "-").encode("utf-8", "replace")  # noqa: E731
     parts = [b"\x1b@"]
@@ -411,14 +426,17 @@ def escpos_bytes(document: ReceiptDocument) -> bytes:
         elif line.kind == "feed":
             parts.append(b"\n")
         elif line.kind == "row":
-            parts.append(_row(line.text, line.value, cols))
-        elif line.size in ("wide", "big"):
+            row = _row(line.text, line.value, cols)
+            parts.append(sizes["tall"] + row + sizes[""] if line.size == "tall" else row)
+        elif line.size:
             parts += [sizes[line.size], enc(line.text) + b"\n", sizes[""]]
         else:
             parts.append(enc(line.text) + b"\n")
     if bold:
         parts.append(b"\x1bE\x00")
-    parts += [b"\n\n", b"\x1ba\x00", b"\x1dV\x00"]
+    # The blade sits above the print head: what has not passed it when it cuts comes out on the next car's
+    # ticket. Line feeds, because every printer knows them (4 mm each, a little more on some).
+    parts += [b"\x1b2", b"\n" * max(1, -(-int(document.cut_feed_mm) // 4)), b"\x1ba\x00", b"\x1dV\x00"]
     return b"".join(parts)
 
 
@@ -437,55 +455,57 @@ def _spaced_plate(plate: str) -> str:
     return f"{m[1]} {m[2]} {m[3]}" if m else plate
 
 def render_a4_png(document: ReceiptDocument) -> bytes:
-    """A4 page at 150 dpi so a normal USB office printer can print it."""
+    """The same ticket on an office printer: ticket size, at the top of a page at 200 dpi."""
     from PIL import Image, ImageDraw, ImageFont
 
-    width, height = 1240, 1754
+    width, height, left, right = 1654, 2339, 527, 1127
+    if document.ticket_size == "large":
+        left, right = 377, 1277
     page = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(page)
-    try:
-        title_font = ImageFont.truetype("arial.ttf", 48)
-        body_font = ImageFont.truetype("arial.ttf", 32)
-    except Exception:
-        try:
-            title_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 48)
-            body_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 32)
-        except Exception:
-            title_font = ImageFont.load_default()
-            body_font = title_font
+    fonts: dict[tuple[int, bool], Any] = {}
+
+    def font(points: int, bold: bool):
+        if (points, bold) not in fonts:
+            for name in (("arialbd.ttf", "DejaVuSans-Bold.ttf") if bold else ("arial.ttf", "DejaVuSans.ttf")):
+                try:
+                    fonts[points, bold] = ImageFont.truetype(name, points)
+                    break
+                except OSError:
+                    continue
+            else:
+                fonts[points, bold] = ImageFont.load_default(points)
+        return fonts[points, bold]
+
     y = 80
-    draw.text((80, y), document.site_name or "SmartPark", fill=(20, 30, 50), font=title_font)
-    y += 70
-    draw.text((80, y), "PARKING ENTRY", fill=(31, 94, 255), font=title_font)
-    y += 90
-    for line in (
-        f"Plate: {document.plate}",
-        f"Entry: {document.entry_time}",
-        f"Gate: {document.entry_gate}",
-        f"Reference: {document.public_reference}",
-        "",
-        document.payment_instructions or "",
-    ):
-        draw.text((80, y), line, fill=(23, 32, 51), font=body_font)
-        y += 48
-    png = document.qr_png if document.qr_png.startswith(b"\x89PNG") else qr_png_bytes(
-        document.qr_payload or document.public_url or ""
-    )
-    if png.startswith(b"\x89PNG"):
-        try:
-            qr = Image.open(BytesIO(png)).convert("RGB")
-            qr = qr.resize((360, 360))
-            page.paste(qr, (80, min(y + 20, height - 420)))
-        except Exception:
-            if document.public_url:
-                draw.text((80, y + 20), document.public_url, fill=(23, 32, 51), font=body_font)
+    for line in ticket_layout(document):
+        if line.kind in ("rule", "dashes"):
+            draw.line((left, y + 14, right, y + 14), fill="black", width=4 if line.kind == "rule" else 1)
+            y += 30
+            continue
+        if line.kind == "qr":
+            png, _dots = _ticket_qr(document)
+            if png:
+                code = Image.open(BytesIO(png)).convert("RGB")
+                page.paste(code, ((width - code.width) // 2, y))
+                y += code.height
+            continue
+        points = {"big": 54, "wide": 34, "tall": 36}.get(line.size, 24)
+        used = font(points, line.bold)
+        if line.align == "center":
+            draw.text((width / 2, y), line.text, fill="black", font=used, anchor="ma")
+        else:
+            draw.text((left, y), line.text, fill="black", font=used)
+        if line.kind == "row":
+            draw.text((right, y), line.value, fill="black", font=used, anchor="ra")
+        y += int(points * 1.4)
     buf = BytesIO()
     page.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
 
 
 def _send_tcp(host: str, port: int, payload: bytes, timeout: float = 3.0) -> None:
-    with socket.create_connection((host, int(port)), timeout=timeout) as sock:
+    with printing(), socket.create_connection((host, int(port)), timeout=timeout) as sock:
         sock.settimeout(timeout)
         sock.sendall(payload)
 
@@ -498,11 +518,6 @@ def _run(cmd: list[str], timeout: float = 12.0) -> subprocess.CompletedProcess[s
         timeout=timeout,
         check=False,
     )
-
-
-def _is_usb_port(port: str) -> bool:
-    p = (port or "").upper()
-    return p.startswith("USB") or "USB" in p or p.startswith("DOT4") or p.startswith("WSD")
 
 
 def list_system_printers() -> list[dict[str, Any]]:
@@ -524,65 +539,9 @@ def list_system_printers() -> list[dict[str, Any]]:
 
 
 def _windows_printers() -> list[dict[str, Any]]:
-    try:
-        import win32print  # type: ignore
-    except Exception:
-        win32print = None
-    rows: list[dict[str, Any]] = []
-    if win32print is not None:
-        try:
-            default = ""
-            try:
-                default = win32print.GetDefaultPrinter() or ""
-            except Exception:
-                default = ""
-            flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
-            for item in win32print.EnumPrinters(flags):
-                name = item[2]
-                port = ""
-                try:
-                    info = win32print.GetPrinter(win32print.OpenPrinter(name), 2)
-                    port = str(info.get("pPortName") or "")
-                except Exception:
-                    port = ""
-                rows.append({
-                    "name": name,
-                    "port": port,
-                    "is_usb": _is_usb_port(port) or _is_usb_port(name),
-                    "is_default": name == default,
-                    "offline": False,
-                })
-            if rows:
-                return rows
-        except Exception:
-            rows = []
-    script = (
-        "Get-CimInstance Win32_Printer | "
-        "Select-Object Name,PortName,Default,WorkOffline | ConvertTo-Json -Compress"
-    )
-    try:
-        proc = _run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], timeout=8)
-        text = (proc.stdout or "").strip()
-        if not text:
-            return rows
-        data = json.loads(text)
-        if isinstance(data, dict):
-            data = [data]
-        for item in data or []:
-            name = str(item.get("Name") or "").strip()
-            port = str(item.get("PortName") or "")
-            if not name:
-                continue
-            rows.append({
-                "name": name,
-                "port": port,
-                "is_usb": _is_usb_port(port) or _is_usb_port(name),
-                "is_default": bool(item.get("Default")),
-                "offline": bool(item.get("WorkOffline")),
-            })
-    except Exception:
-        return rows
-    return rows
+    from app.infrastructure.hardware import windows_printing
+
+    return windows_printing.printers()
 
 
 def _cups_printers() -> list[dict[str, Any]]:
@@ -626,64 +585,28 @@ def send_escpos_to_system_printer(printer_name: str, payload: bytes) -> None:
 
 
 def _windows_raw_print(printer_name: str, payload: bytes) -> None:
-    try:
-        import win32print  # type: ignore
-    except Exception:
-        win32print = None
-    if win32print is not None:
-        handle = win32print.OpenPrinter(printer_name)
-        try:
-            win32print.StartDocPrinter(handle, 1, ("SmartPark Receipt", None, "RAW"))
-            try:
-                win32print.StartPagePrinter(handle)
-                try:
-                    win32print.WritePrinter(handle, payload)
-                finally:
-                    win32print.EndPagePrinter(handle)
-            finally:
-                win32print.EndDocPrinter(handle)
-        finally:
-            win32print.ClosePrinter(handle)
-        return
-    import base64
-    import ctypes
-    from ctypes import wintypes
+    from app.infrastructure.hardware import windows_printing
 
-    encoded = base64.b64encode(payload).decode("ascii")
-    quoted_name = printer_name.replace("'", "''")
-    script = (
-        f"$name = '{quoted_name}'; $bytes = [Convert]::FromBase64String('{encoded}'); "
-        "Add-Type @'\n"
-        "using System; using System.Runtime.InteropServices;\n"
-        "public class RawPrinter {\n"
-        " [DllImport(\"winspool.drv\", CharSet=CharSet.Unicode, SetLastError=true)]\n"
-        " public static extern bool OpenPrinter(string p, out IntPtr h, IntPtr d);\n"
-        " [DllImport(\"winspool.drv\", SetLastError=true)] public static extern bool ClosePrinter(IntPtr h);\n"
-        " [DllImport(\"winspool.drv\", CharSet=CharSet.Unicode, SetLastError=true)]\n"
-        " public static extern bool StartDocPrinter(IntPtr h, int lvl, [In] ref DOCINFO di);\n"
-        " [DllImport(\"winspool.drv\", SetLastError=true)] public static extern bool EndDocPrinter(IntPtr h);\n"
-        " [DllImport(\"winspool.drv\", SetLastError=true)] public static extern bool StartPagePrinter(IntPtr h);\n"
-        " [DllImport(\"winspool.drv\", SetLastError=true)] public static extern bool EndPagePrinter(IntPtr h);\n"
-        " [DllImport(\"winspool.drv\", SetLastError=true)]\n"
-        " public static extern bool WritePrinter(IntPtr h, byte[] b, int n, out int w);\n"
-        " [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]\n"
-        " public struct DOCINFO { public string DocName; public string OutputFile; public string DataType; }\n"
-        "}\n"
-        "'@; "
-        "$h = [IntPtr]::Zero; if (-not [RawPrinter]::OpenPrinter($name, [ref]$h, [IntPtr]::Zero)) { throw 'OpenPrinter failed' }; "
-        "try { "
-        "$di = New-Object RawPrinter+DOCINFO; $di.DocName='SmartPark Receipt'; $di.DataType='RAW'; "
-        "if (-not [RawPrinter]::StartDocPrinter($h, 1, [ref]$di)) { throw 'StartDocPrinter failed' }; "
-        "try { "
-        "if (-not [RawPrinter]::StartPagePrinter($h)) { throw 'StartPagePrinter failed' }; "
-        "try { $written = 0; if (-not [RawPrinter]::WritePrinter($h, $bytes, $bytes.Length, [ref]$written)) { throw 'WritePrinter failed' } } "
-        "finally { [void][RawPrinter]::EndPagePrinter($h) } "
-        "} finally { [void][RawPrinter]::EndDocPrinter($h) } "
-        "} finally { [void][RawPrinter]::ClosePrinter($h) }"
-    )
-    proc = _run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], timeout=20)
-    if proc.returncode != 0:
-        raise RuntimeError((proc.stderr or proc.stdout or "Windows raw print failed").strip()[:300])
+    with printing():
+        windows_printing.print_raw(printer_name, payload)
+
+
+def print_page_if_office(printer_name: str, document: ReceiptDocument) -> bool:
+    """An office printer gets the ticket as a page. False: it is a ticket printer, send it ESC/POS."""
+    if os.name != "nt":
+        return False
+    from app.infrastructure.hardware import windows_printing
+
+    if printer_name.startswith(windows_printing.USB) or not windows_printing.is_office_printer(printer_name):
+        return False
+    windows_printing.print_page(printer_name, render_a4_png(document))
+    return True
+
+
+def _same_printer(chosen: str, row: dict[str, Any]) -> bool:
+    """A USB printer keeps its model when it moves to another socket, not the rest of its address."""
+    name = str(row.get("name") or "")
+    return name == chosen or (chosen.startswith("usb://") and name.split("#")[0] == chosen.split("#")[0])
 
 
 def _cups_raw_print(printer_name: str, payload: bytes) -> None:
@@ -691,45 +614,6 @@ def _cups_raw_print(printer_name: str, payload: bytes) -> None:
     proc = subprocess.run(cmd, input=payload, capture_output=True, timeout=15, check=False)
     if proc.returncode != 0:
         raise RuntimeError((proc.stderr or proc.stdout or "lp raw failed").decode("utf-8", "replace").strip()[:300])
-
-
-def send_to_system_printer(path: str, printer_name: str) -> None:
-    target = Path(path)
-    if not target.is_file():
-        raise FileNotFoundError(path)
-    name = (printer_name or "").strip()
-    if os.name == "nt":
-        _windows_print(target, name)
-        return
-    cmd = ["lp"]
-    if name:
-        cmd.extend(["-d", name])
-    cmd.extend(["-o", "media=A4", "-o", "fit-to-page", str(target)])
-    proc = _run(cmd, timeout=15)
-    if proc.returncode != 0:
-        raise RuntimeError((proc.stderr or proc.stdout or "lp failed").strip()[:300])
-
-
-def _windows_print(path: Path, printer_name: str) -> None:
-    name = (printer_name or "").strip()
-    if name:
-        quoted_file = str(path).replace("'", "''")
-        quoted_name = name.replace("'", "''")
-        script = (
-            f"$p = '{quoted_file}'; $n = '{quoted_name}'; "
-            "try { Start-Process -FilePath $p -Verb PrintTo -ArgumentList $n -WindowStyle Hidden -Wait } "
-            "catch { Get-Content -Raw $p | Out-Printer -Name $n }"
-        )
-        proc = _run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], timeout=20)
-        if proc.returncode == 0:
-            return
-        paint = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "mspaint.exe"
-        if paint.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".bmp"}:
-            painted = _run([str(paint), "/pt", str(path), name], timeout=20)
-            if painted.returncode == 0:
-                return
-        raise RuntimeError((proc.stderr or proc.stdout or "Windows print failed").strip()[:300])
-    os.startfile(str(path), "print")  # type: ignore[attr-defined]
 
 
 class SimulatedPrinterAdapter:
@@ -821,15 +705,16 @@ class SystemPrinterAdapter:
 
     async def health(self) -> dict[str, Any]:
         printers = list_system_printers()
-        names = {row["name"] for row in printers}
         chosen = self.printer_name
+        mine = [row for row in printers if _same_printer(chosen, row)]
         return {
-            "ok": bool(chosen) and (not names or chosen in names),
+            "ok": bool(chosen) and (not printers or (bool(mine) and not mine[0].get("offline"))),
+            "offline": bool(chosen and printers) and (not mine or bool(mine[0].get("offline"))),
             "adapter_id": self.id,
             "configured": bool(chosen),
             "printer_name": chosen,
             "printers": printers,
-            "note": "Plug in a USB thermal receipt printer (58 mm or 80 mm), pick it in Settings, then entry prints and the gate opens.",
+            "note": "The ticket printer is not connected or is switched off. Check its power and cable, or pick another one in Settings.",
         }
 
     async def print_receipt(self, document: ReceiptDocument) -> PrintResult:
@@ -844,12 +729,12 @@ class SystemPrinterAdapter:
                 simulated=True,
                 path=path,
             )
-        payload = escpos_bytes(document)
+        def send() -> None:
+            if not print_page_if_office(name, document):
+                send_escpos_to_system_printer(name, escpos_bytes(document))
+
         try:
-            await asyncio.wait_for(
-                asyncio.to_thread(send_escpos_to_system_printer, name, payload),
-                timeout=12.0,
-            )
+            await asyncio.wait_for(asyncio.to_thread(send), timeout=12.0)
             return PrintResult(
                 ok=True,
                 adapter_id=self.id,

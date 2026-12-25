@@ -368,7 +368,7 @@ class MobilePaymentFlowTests(unittest.TestCase):
 
     def test_a_provider_that_no_longer_exists_takes_no_money_and_credits_none(self):
         """An old settings file may still name one, and an old payment may still be waiting for it."""
-        self.assertEqual(list_payment_providers(), ["clickpesa", "kiosk_manual", "mobile_money", "simulated"])
+        self.assertEqual(list_payment_providers(), ["clickpesa", "kiosk_manual", "mobile_money", "simulated", "test"])
         with patch.object(settings, "payments_mobile_provider", "retired"):
             self.assertEqual(mobile_payments.active_mobile_provider_id(), "simulated")
         self.assertFalse(is_external_provider("retired"))

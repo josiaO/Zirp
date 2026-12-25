@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
 
-from app.desktop import daily_close, main  # noqa: E402
+from app.desktop import common, daily_close, main  # noqa: E402
 
 _APP = QApplication.instance() or QApplication([])
 
@@ -53,7 +53,8 @@ def page(monkeypatch):
     def make(answer):
         api = Api(answer)
         monkeypatch.setattr(daily_close, "api", api)
-        monkeypatch.setattr(daily_close, "run_task", lambda _owner, fn, done=None, **_kw: done(fn()) if done else fn())
+        for place in (daily_close, common):
+            monkeypatch.setattr(place, "run_task", lambda _owner, fn, done=None, **_kw: done(fn()) if done else fn())
         found = daily_close.DailyClose()
         found.refresh()
         return found, api

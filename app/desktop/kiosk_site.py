@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from app.desktop.api import api
 from app.desktop.common import run_task
+from app.desktop.states import framed
 from app.desktop.fold_help import add_help
 from app.desktop.presentation import configure_table
 from app.desktop.settings_help import HELP as SETTINGS_HELP
@@ -67,7 +68,7 @@ class KioskSitePage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.data: dict = {}
-        box = QVBoxLayout(self)
+        box = framed(self, "Kiosks")
         intro = QLabel("Set once here for every Android kiosk. A recording made on a kiosk itself is used before the one uploaded here. "
                        "A recording replaces the whole sentence, so leave out the amount (shown as …).")
         intro.setObjectName("muted"); intro.setWordWrap(True); box.addWidget(intro)
@@ -137,8 +138,7 @@ class KioskSitePage(QWidget):
 
     # ----------------------------------------------------------- showing --
     def load(self):
-        run_task(self, lambda: api.get("/settings/kiosks"), self.show_data, buttons=self.reload_button, busy_text="Loading…",
-                 on_error=self._failed)
+        self.panel.read(self, lambda: api.get("/settings/kiosks"), self.show_data, self.load, buttons=self.reload_button)
 
     def _failed(self, message, _error=None):
         self.status.setText(message)

@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
 from app.desktop.api import api
 from app.desktop.common import run_task
 from app.desktop.presentation import configure_table
+from app.desktop.site_format import site_day
+from app.desktop.states import StatePanel, ask_and_save, hint, report, say
 
 UNITS = [("MONTH", "Month"), ("WEEK", "Week"), ("DAY", "Day"), ("YEAR", "Year")]
 APP_STATUS = {"SUBMITTED": "Waiting for review", "APPROVED": "Approved", "DECLINED": "Declined"}
@@ -36,7 +38,7 @@ def _fill(table: QTableWidget, rows: list[list]) -> None:
 
 
 def _day(iso) -> str:
-    return (iso or "")[:10] or "—"
+    return site_day(iso, empty="—")
 
 
 # ----------------------------------------------------------------- plans
@@ -140,7 +142,7 @@ class PlansDialog(QDialog):
         note.setWordWrap(True); layout.addWidget(note)
         self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(["Plan", "Price", "Per", "Length", "Length discounts", "Car discounts", "Online", "Enabled"])
-        configure_table(self.table); layout.addWidget(self.table, 1)
+        configure_table(self.table); self.panel = StatePanel(self.table, what="Plans"); layout.addWidget(self.panel, 1)
         row = QHBoxLayout()
         manage = api.can("subscribers.manage")
         self.new_btn = QPushButton("New plan…"); self.new_btn.clicked.connect(self.new); self.new_btn.setVisible(manage)
@@ -153,10 +155,12 @@ class PlansDialog(QDialog):
         self.refresh()
 
     def refresh(self):
-        run_task(self, lambda: api.get("/subscription-plans"), self._show, title="Plans")
+        self.panel.read(self, lambda: api.get("/subscription-plans"), self._show, self.refresh)
 
     def _show(self, rows):
         self.rows = rows or []
+        self.panel.show_rows(self.rows, "No plans yet. Customers can apply once there is one.",
+                             ("New plan…", self.new) if api.can("subscribers.manage") else None)
         _fill(self.table, [[
             p["name"], _money(p["price_per_unit"], p["currency"]), p["unit_label"], f"{p['min_units']}–{p['max_units']}",
             p.get("length_discounts_text") or "—", p.get("car_discounts_text") or "—",
@@ -169,11 +173,8 @@ class PlansDialog(QDialog):
 
     def _open(self, plan=None):
         def loaded(access_plans):
-            d = PlanEditDialog(self, plan, access_plans or [])
-            if d.exec():
-                body = d.payload()
-                call = (lambda: api.patch(f"/subscription-plans/{plan['id']}", body)) if plan else (lambda: api.post("/subscription-plans", body))
-                run_task(self, call, lambda _r: self.refresh(), title="Save plan")
+            send = (lambda body: api.patch(f"/subscription-plans/{plan['id']}", body)) if plan else (lambda body: api.post("/subscription-plans", body))
+            ask_and_save(self, PlanEditDialog(self, plan, access_plans or []), send, lambda _r: self.refresh(), buttons=(self.new_btn, self.edit_btn))
         run_task(self, lambda: api.get("/access-plans"), loaded, title="Plans")
 
     def new(self):
@@ -182,7 +183,7 @@ class PlansDialog(QDialog):
     def edit(self):
         plan = self._selected()
         if not plan:
-            QMessageBox.information(self, "Edit", "Select a plan first."); return
+            hint(self, "Edit", "Select a plan first."); return
         self._open(plan)
 
 
@@ -228,7 +229,7 @@ class ApplicationsDialog(QDialog):
         layout.addLayout(top)
         self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(["Ref", "Date", "Applicant", "Personal / company", "Business inside", "Plan", "Cars", "Status"])
-        configure_table(self.table); layout.addWidget(self.table, 1)
+        configure_table(self.table); self.panel = StatePanel(self.table, what="Applications"); layout.addWidget(self.panel, 1)
         self.table.itemSelectionChanged.connect(self._details)
         self.detail = QTextEdit(); self.detail.setReadOnly(True); self.detail.setMaximumHeight(170)
         layout.addWidget(self.detail)
@@ -245,10 +246,12 @@ class ApplicationsDialog(QDialog):
 
     def refresh(self):
         status = self.filter.currentData() or ""
-        run_task(self, lambda: api.get(f"/subscription-applications?status={status}"), self._show, title="Applications")
+        self.panel.read(self, lambda: api.get(f"/subscription-applications?status={status}"), self._show, self.refresh)
 
     def _show(self, rows):
         self.rows = rows or []
+        self.panel.show_rows(self.rows, "No applications yet. Customers send them from the portal." if not self.filter.currentData()
+                             else "No applications with this status.", None if not self.filter.currentData() else ("Show all", lambda: self.filter.setCurrentIndex(1)))
         _fill(self.table, [[
             a["reference"], _day(a["created_at"]), a["applicant_name"],
             a["company_name"] if a["applicant_type"] == "COMPANY" else "Personal",
@@ -280,7 +283,7 @@ class ApplicationsDialog(QDialog):
     def approve(self):
         a = self._selected()
         if not a or a["status"] != "SUBMITTED":
-            QMessageBox.information(self, "Approve", "Select an application that is waiting for review."); return
+            hint(self, "Approve", "Select an application that is waiting for review."); return
 
         def loaded(plans):
             d = ApproveDialog(self, a, plans or [])
@@ -289,7 +292,7 @@ class ApplicationsDialog(QDialog):
 
                 def done(result):
                     url = (result or {}).get("link") or ""
-                    QMessageBox.information(self, "Approved",
+                    report(self, "Payment link",
                                             f"{a['reference']} approved. Payment link for the customer:\n\n{url}\n\n"
                                             "It was sent by SMS if SMS is set up; it is also on their application status page.")
                     self.refresh()
@@ -299,7 +302,7 @@ class ApplicationsDialog(QDialog):
     def decline(self):
         a = self._selected()
         if not a or a["status"] != "SUBMITTED":
-            QMessageBox.information(self, "Decline", "Select an application that is waiting for review."); return
+            hint(self, "Decline", "Select an application that is waiting for review."); return
         from PySide6.QtWidgets import QInputDialog
 
         note, ok = QInputDialog.getText(self, "Decline", f"Reason for {a['applicant_name']} (sent to the applicant):")
@@ -379,7 +382,7 @@ class AccountSubscriptionDialog(QDialog):
         self.summary = QLabel("…"); self.summary.setWordWrap(True); layout.addWidget(self.summary)
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(["Plan", "Length", "Cars", "Amount", "From", "Until", "State / source"])
-        configure_table(self.table); layout.addWidget(self.table, 1)
+        configure_table(self.table); self.panel = StatePanel(self.table, what="Subscription"); layout.addWidget(self.panel, 1)
         row = QHBoxLayout()
         manage = api.can("subscribers.manage")
         self.link_btn = QPushButton("Payment link…"); self.link_btn.clicked.connect(self.link); self.link_btn.setVisible(manage)
@@ -393,9 +396,10 @@ class AccountSubscriptionDialog(QDialog):
 
     def refresh(self):
         gid = self.group["id"]
-        run_task(self, lambda: api.get(f"/vehicle-groups/{gid}/subscriptions"), self._show, title="Subscription")
+        self.panel.read(self, lambda: api.get(f"/vehicle-groups/{gid}/subscriptions"), self._show, self.refresh)
 
     def _show(self, data):
+        self.panel.show_rows((data or {}).get("subscriptions"), "No paid periods yet.")
         s = (data or {}).get("summary") or {}
         if s.get("billing") != "SUBSCRIPTION":
             self.summary.setText("This account's access is managed by validity dates (not by subscription). "
@@ -440,6 +444,6 @@ class AccountSubscriptionDialog(QDialog):
             if d.exec():
                 body = d.payload()
                 run_task(self, lambda: api.post(f"/vehicle-groups/{gid}/subscriptions", body),
-                         lambda r: (QMessageBox.information(self, "Recorded",
+                         lambda r: (say(self, "Recorded",
                                     f"Paid until {_day(r['subscription']['ends_at'])}."), self.refresh()), title="Record payment")
         run_task(self, lambda: (api.get("/subscription-plans"), api.get(f"/vehicle-groups/{gid}")), loaded, title="Record payment")

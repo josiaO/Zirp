@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { money, normaliseTzPhone, prettyPhone } from "@/lib/format";
+import { STRINGS } from "@/lib/i18n";
 import { S, day, discountText, initialLang, unitWord, type AccountPage, type Lang, type Quote } from "@/lib/subscriptions";
 
 /*
@@ -95,7 +96,7 @@ export default function SubscribeView({ token, initial, siteName }: { token: str
   }, [flow, refresh]);
 
   const normalised = useMemo(() => normaliseTzPhone(phone), [phone]);
-  const testMode = ["MOCK", "SIMULATED"].includes(String(page.payment_mode || ""));
+  const testMode = page.payment_mode === "MOCK";
 
   async function pay(e: React.FormEvent) {
     e.preventDefault();
@@ -256,6 +257,8 @@ export default function SubscribeView({ token, initial, siteName }: { token: str
             </section>
 
             <section className="card space-y-3 p-4">
+              <p role="note" className="rounded-xl border-2 border-red-600 bg-red-50 px-3 py-2 text-[13px] font-extrabold leading-snug text-red-700">⚠ {STRINGS[lang].pinWarning}</p>
+              {testMode && <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800">{STRINGS[lang].testBanner}</p>}
               <div className="text-sm font-semibold">{t.payWith}</div>
               <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="0712 345 678"
                 autoComplete="tel" disabled={flow === "sending" || flow === "waiting"} />

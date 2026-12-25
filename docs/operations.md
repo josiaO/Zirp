@@ -226,15 +226,88 @@ restart.
 | --- | --- |
 | Language | English, Kiswahili, or both (labels side by side, each instruction in both) |
 | Paper | 80 mm roll (48 characters a line) or 58 mm roll (32). Pick the roll in the printer, or lines break badly |
+| Ticket size | Small (the default) or Large: taller words and a QR of up to about 3.7 cm. Both fit either roll |
+| Blank paper before the cut | How far the paper is pushed out before the blade falls (30 mm). Raise it when the last words of a ticket come out on the next one; lower it when the ticket ends in too much white |
 | Lines under the name | Up to 3: address, phone, TIN… The name itself is the site name from the **Site** tab |
 | Lines at the bottom | Up to 3: "Thank you · Asante", opening hours, the lost-ticket charge… |
 | Help phone | Printed as "Help: …" / "Msaada: …" |
-| Show rate, gate, reference, exit note | Hide what your site doesn't need. Keep the reference if drivers type tickets at the kiosk |
+| Show rate, gate, reference, "scan it at the exit" line | Hide what your site doesn't need. Keep the reference if drivers type tickets at the kiosk |
+
+The small ticket is about 10 cm long with a QR of about 2.3 cm. A smaller QR
+stops scanning when the print head is worn or the paper is creased.
 
 **Preview** renders a sample ticket (plate `T123ABC`, not a real visit) with
 the changes you haven't saved yet and opens it in the browser, laid out line
 for line like the thermal print. Parking rules → **Print test ticket** prints
 one on the real printer at the chosen paper width.
+
+**Which printer.** Settings → Parking rules → *Ticket and receipt printer*
+lists what is connected to the computer whose Zirp service this app talks to:
+the **Site Server**, or on a lane PC (Edge Node) that PC itself. Each of them has its own
+printer, its own test tickets and its own alerts; a printer plugged
+into a lane PC is not there. After plugging one in, press **Look again**.
+
+| Printer | How the ticket is sent |
+| --- | --- |
+| USB ticket printer (58 or 80 mm, ESC/POS) without a Windows driver | Straight to the USB port. It is listed as "USB printer" with its port |
+| Ticket printer that Windows has a printer for | ESC/POS through Windows |
+| Office printer (A4, Letter) | One page through its own driver. It cannot cut, and has no roll |
+| Network ticket printer | Its address is under Settings → Integrations |
+
+A USB printer that is not listed at all is not seen by Windows either: try
+another cable or socket, and look in Device Manager. A few cheap models show
+up as a serial (COM) port; those need their maker's Windows driver.
+
+### Opening the gate when the ticket is taken
+
+The rule *Print, wait until the driver takes it, then open* needs a printer that
+reports a taken ticket. Not every ticket printer has that sensor. To find out:
+
+1. Do this when no cars are coming, with no old ticket hanging in the printer.
+   Settings → Parking rules, choose the printer, press **Print test ticket**.
+2. Leave the ticket in the printer until **Ticket-taken signal** says *Take the
+   ticket now*, then pull it out.
+3. *Working* means the gate can wait for it. Some printers need a second test
+   ticket to make sure. *Does not report* means staff would have to let every
+   car in; use *Print and open* with such a printer.
+
+At the gate Zirp has to see the ticket in the printer and then see it gone. A
+printer that is switched off, unplugged, open or out of paper never opens the
+gate. When the ticket is not taken within 3 minutes, or the printer stops
+answering, the gate stays closed and the visit asks for staff in Sessions.
+Test again after changing the printer.
+
+### Gate alerts: a ticket left, paper low, paper out
+
+Every computer where staff is signed in to the desktop app shows a line and
+sounds a buzzer through its speakers when:
+
+| Alert | When | Sound |
+|---|---|---|
+| Ticket not taken | it hangs in the printer for 20 s (Settings → Parking rules) | every 10 s |
+| A car waits for staff | its ticket failed or was not taken | every 10 s |
+| Paper out | the printer has no paper | every 10 s |
+| Printer open | the cover stays open for 30 s | every 10 s |
+| Printer stopped | it neither prints nor answers for 20 s | every 10 s |
+| Paper low | the roll is almost finished | every 15 min |
+
+**Silence** stops the sound on that computer until something new happens. View →
+*Sound for gate alerts* turns it off on that computer. Turn up the speakers.
+
+The alerts start working after one **Print test ticket**: only a printer that
+answered then is asked again, because an office printer would print the question.
+Do it again after changing the printer. A printer without a sensor simply never
+raises that alert.
+
+**Other hardware later.** The parts do not know each other:
+
+- *Reading a printer:* `app/infrastructure/hardware/printer_state.py`. ESC/POS
+  printers work as they are; another kind needs one reader in `READERS`.
+- *What is wrong now:* `app/services/device_alerts.py`. A new sensor, such as an
+  ESP32, calls `report(source, problems)`.
+- *Who is told:* the desktop reads `GET /device-alerts`, which also gives one lamp
+  colour (`red`, `amber`, `green`) and `buzzer` (`true`, `false`). A buzzer or a
+  light on an ESP32 registers with `add_output`.
 
 The same settings are on the API: `GET`/`PATCH /settings/ticket`, and
 `GET /settings/ticket/preview` (saved) or `POST` with a draft.

@@ -1,11 +1,17 @@
 """Shared desktop tasks and formatting; no camera lifecycle ownership."""
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import QCoreApplication, QThread, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from app.branding import PRODUCT_NAME
+from . import connection, states
 from .api import api, friendly_error
 from .presentation import prepare_page
+from .site_format import money_label  # noqa: F401 - pages take it from here
+
+log = logging.getLogger("smartpark.desktop")
 
 
 def action_label(name: str, shortcut: str) -> str:
@@ -76,16 +82,6 @@ def source_label(source):
     if "native" in text or "camera" in text or "sdk" in text:
         return "Camera"
     return str(source) if is_technician() else "Recognition"
-
-
-def money_label(amount, currency=""):
-    try:
-        number = float(amount or 0)
-    except (TypeError, ValueError):
-        number = 0
-    text = f"{number:,.0f}" if number == int(number) else f"{number:,.2f}"
-    cur = str(currency or "").strip()
-    return f"{cur} {text}".strip()
 
 
 def method_label(method):
@@ -197,11 +193,14 @@ def _set_busy(widgets, busy, busy_text):
             continue
         try:
             if busy:
-                widget._idle_text = widget.text() if hasattr(widget, "text") else None
+                if not getattr(widget, "_busy", False):       # asked twice: keep the button's own words
+                    widget._idle_text = widget.text() if hasattr(widget, "text") else None
+                widget._busy = True
                 widget.setEnabled(False)
                 if busy_text and hasattr(widget, "setText"):
                     widget.setText(busy_text)
             else:
+                widget._busy = False
                 widget.setEnabled(True)
                 idle = getattr(widget, "_idle_text", None)
                 if idle is not None and hasattr(widget, "setText"):
@@ -246,7 +245,7 @@ def run_task(owner, fn, on_done=None, *, buttons=(), busy_text="Working…", tit
     While it runs the given buttons are disabled and show ``busy_text`` and
     the status bar says ``status``; afterwards the buttons come back,
     ``on_done(result)`` runs on the UI thread, and any failure is shown in
-    plain words (``on_error(message, exc)`` overrides the default dialog).
+    plain words in the window itself (``on_error(message, exc)`` overrides that).
 
     When the server wants the password again (a protected change), it is asked
     for here and ``fn`` runs once more; the server did nothing the first time.
@@ -270,11 +269,14 @@ def run_task(owner, fn, on_done=None, *, buttons=(), busy_text="Working…", tit
         if on_error is not None:
             on_error(message, exc)
             return
-        from PySide6.QtWidgets import QMessageBox, QWidget
-        parent = owner if isinstance(owner, QWidget) else None
-        QMessageBox.warning(parent, title or PRODUCT_NAME, message)
+        watch = connection.current()
+        if getattr(exc, "status_code", None) == 401 and watch is not None and watch.ended:
+            return                  # the window is already asking for the sign-in
+        states.problem(owner, title or PRODUCT_NAME, message, exc)
 
     def start(work):
+        if buttons or status:
+            states.forget(owner)
         _set_busy(buttons, True, busy_text)
         if TASKS_INLINE:
             try:
@@ -317,7 +319,7 @@ def _stop_thread(thread, wait_ms=0):
     try:
         thread.stop()
     except Exception:
-        pass
+        log.warning("A video reader did not take the request to stop; it is left to end by itself.", exc_info=True)
     if thread.isRunning() and not thread.wait(wait_ms):
         _retired_threads.add(thread)
         thread.finished.connect(lambda: _retired_threads.discard(thread))

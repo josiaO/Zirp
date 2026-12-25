@@ -93,6 +93,9 @@ def test_tickets_tab_round_trips_the_settings(page):
     settings_page.save_tickets()
     assert fake.patched == [payload]
     assert "Harbour Park" in settings_page.ticket_status.text()
+    settings_page._show_tickets({**data, "cut_feed_mm": 45, "ticket_size": "large"})        # the server above is an older one, without this setting
+    assert settings_page._ticket_payload()["cut_feed_mm"] == 45
+    assert settings_page._ticket_payload()["ticket_size"] == "large"
 
 
 def test_preview_renders_the_unsaved_draft_and_opens_it(page):

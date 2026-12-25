@@ -40,6 +40,7 @@ from app.services.led_udp import send_led_text
 
 from app.domain.receipt_engine import session_qr_payload
 
+from app.services.node_scope import own_key
 from app.services.parking_sessions import _allocate_identity
 
 from app.services.receipts import (
@@ -71,6 +72,9 @@ DEFAULT_PARKING_SETTINGS = {
     # (it reached the exit with "no session"). A plate read entering again
     # supersedes its abandoned attempt instead (entry_lane.supersede_abandoned_entry).
     "stranded_entry_minutes": 0,
+    # Alerts of the ticket printer (services/printer_monitor.py). 0 seconds: a ticket left in the printer is no alert.
+    "ticket_left_alert_seconds": 20,
+    "paper_low_alert": True,
     # False for an unattended kiosk: kiosk-device accounts cannot record cash.
     "kiosk_cash_enabled": True,
 }

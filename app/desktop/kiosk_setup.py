@@ -9,10 +9,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QVBoxLayout,
+    QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPushButton, QVBoxLayout,
 )
 
 from app.desktop.elevation import ElevationRefused, installer_role, run_zirpctl, zirpctl_path
+from app.desktop.states import problem, say
 
 NO_CODE = ("There is no setup code now: this computer has no network address, or its kiosk encryption is not working. "
            "Check the network cable or Wi-Fi, then press Refresh.")
@@ -54,7 +55,7 @@ class SetupCodeDialog(QDialog):
         if path:
             path = str(Path(path).with_suffix(".png"))
             if not self.picture.save(path, "PNG"):
-                QMessageBox.warning(self, "Kiosk setup code", f"The picture could not be saved to {path}.")
+                problem(self, "Kiosk setup code", f"The picture could not be saved to {path}.")
 
 
 # ------------------------------------------------------------------ kiosks on another network
@@ -155,5 +156,5 @@ class KioskNetworksDialog(QDialog):
 
 def open_kiosk_networks(parent, tls_port: int = 0) -> None:
     if installer_role() not in {"COMBINED", "SERVER"} or zirpctl_path() is None:
-        QMessageBox.information(parent, "Kiosk networks", NOT_HERE); return
+        say(parent, "Kiosk networks", NOT_HERE); return
     KioskNetworksDialog(parent, tls_port).exec()

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import logging
+
 import os
 
 from pathlib import Path
@@ -24,6 +26,8 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QTabWidget, QTableWidget, QTableWidgetItem, QTimeEdit, QToolButton, QVBoxLayout, QWidget, QInputDialog, QGroupBox
 )
 
+from datetime import datetime
+
 from app.services.live_pair import camera_label, lane_options, pair_lane_cameras
 
 from app.desktop.api import api, stream_http_error, friendly_error, ApiError, SiteServerUnreachable
@@ -45,6 +49,11 @@ from app.desktop.theme import APPEARANCES, apply_appearance, state_colour
 from app.desktop.presentation import VISITOR_KINDS, configure_table, label_for, page_viewport, prepare_page
 
 from app.desktop.shell import DesktopShell
+from app.desktop import api as api_module, connection, states
+from app.desktop.connection import PageTimer
+from app.desktop.site_format import site_clock, site_day, site_when, use_site
+from app.desktop.states import (ConnectionBanner, ErrorBox, FreshnessLabel, StatePanel, ask_and_save, confirm, explain, framed, hint, may, problem,
+                                report, safe_text, say, view_only, warn)
 from app.desktop import i18n as screen_language
 
 from app.desktop.common import (Worker, run_task, show_status, _stop_thread, action_label, available_screen, fit_window_to_screen,
@@ -83,8 +92,8 @@ def _receipt_print_html(body, qr_png=b""):
         uri = "data:image/png;base64," + base64.b64encode(qr_png).decode("ascii")
         qr = (
             '<p style="text-align:center;margin:16px 0">'
-            f'<img src="{uri}" width="200" height="200" alt="QR" '
-            'style="border:1px solid #ccc;padding:8px;background:#fff"></p>'
+            f'<img src="{uri}" width="100" height="100" alt="QR" '
+            'style="background:#fff"></p>'
             '<p style="text-align:center;font-size:12px">Scan this QR at the kiosk if the camera cannot read the plate.</p>'
         )
     return (
@@ -106,8 +115,8 @@ def show_printable_receipt(parent, body, path="", qr_url="", qr_payload=""):
         pix = QPixmap(); pix.loadFromData(qr_png)
         if not pix.isNull():
             qr_label = QLabel(); qr_label.setAlignment(Qt.AlignCenter)
-            qr_label.setMinimumHeight(220)
-            qr_label.setPixmap(pix.scaled(220, 220, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            qr_label.setMinimumHeight(140)
+            qr_label.setPixmap(pix.scaled(140, 140, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             layout.addWidget(qr_label)
             tip = QLabel("Scan this QR at the kiosk if the camera cannot read the plate.")
             tip.setWordWrap(True); tip.setAlignment(Qt.AlignCenter); layout.addWidget(tip)
@@ -130,7 +139,7 @@ def show_printable_receipt(parent, body, path="", qr_url="", qr_payload=""):
                 doc.print_(printer)
                 return
         except Exception:
-            pass
+            logging.getLogger("smartpark.desktop").warning("The print window failed; opening the receipt instead", exc_info=True)
         target=path
         if not target or not str(target).endswith(".html"):
             folder=os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp"
@@ -144,7 +153,7 @@ def show_printable_receipt(parent, body, path="", qr_url="", qr_payload=""):
                 import subprocess
                 subprocess.Popen(["xdg-open", target])
         except Exception as exc:
-            QMessageBox.information(dlg, "Receipt", f"Receipt is ready at:\n{target}\n\n{exc}")
+            warn(dlg, "Receipt", f"Receipt is ready at:\n{target}\n\n{exc}")
 
     print_btn.clicked.connect(do_print)
     close_btn.clicked.connect(dlg.accept)

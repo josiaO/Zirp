@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from app.desktop.api import api
 from app.desktop.common import run_task
 from app.desktop.integrations import STATES, words
+from app.desktop.states import framed, problem
 
 REASON = "Barrier test from the setup checklist"
 SIDES = {"ENTRY": "entry", "EXIT": "exit"}
@@ -62,7 +63,7 @@ class ChecklistPage(QWidget):
         self.rows: dict[str, QFrame] = {}
         self.tests: dict[tuple[int, str], QPushButton] = {}
         self.ways: dict[str, QPushButton] = {}
-        page = QVBoxLayout(self)
+        page = framed(self, "Setup checklist", form=False, loading="Checking…")
         head = QHBoxLayout()
         self.summary = words("Checking…"); self.summary.setObjectName("brand"); head.addWidget(self.summary, 1)
         self.again = QPushButton("Check again"); self.again.setObjectName("secondary"); self.again.clicked.connect(self.load); head.addWidget(self.again)
@@ -76,8 +77,7 @@ class ChecklistPage(QWidget):
             self.load()
 
     def load(self):
-        run_task(self, lambda: api.get("/setup/checklist", timeout=30), self.show_rows, buttons=self.again, busy_text="Checking…",
-                 on_error=lambda message, _e: self.status.setText(message))
+        self.panel.read(self, lambda: api.get("/setup/checklist", timeout=30), self.show_rows, self.load, buttons=self.again, busy_text="Checking…")
 
     def show_rows(self, data: dict | None):
         data = data or {}
@@ -140,7 +140,7 @@ class ChecklistPage(QWidget):
 
         def failed(message, _exc):
             self.status.setText(f"{name}: {message}")
-            QMessageBox.warning(self, "Barrier test", message)
+            problem(self, "Barrier test", message)
 
         # The computer that owns the hardware sends it, as on the Gates page.
         run_task(self, lambda: api.runtime_client().post(f"/gates/{item['gate_id']}/open", payload, timeout=20),

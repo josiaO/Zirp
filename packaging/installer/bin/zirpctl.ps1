@@ -1202,6 +1202,28 @@ function Test-Health([string]$R) {
     return $false
 }
 
+function Get-PortalProblem([string]$R, [int]$Seconds = 0) {
+    <# "" when the portal of the active version answers for its port. An older portal that somebody
+       started by hand keeps the port, and drivers go on seeing the old pages after an upgrade. #>
+    if ((Get-RoleInfo $R).Deployment -ne "SITE_SERVER") { return "" }
+    if (-not (Get-Service $PortalService -ErrorAction SilentlyContinue)) { return "The portal is not installed on this Site Server. Run the installer again." }
+    $port = 3000
+    foreach ($entry in (Get-PortalEnvironment (Get-ApiPort))) { if ($entry -match '^PORT=(\d+)$') { $port = [int]$Matches[1] } }
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    do {
+        $problem = "The portal does not answer on port $port. See $(Join-Path $ServiceLogDir "$PortalService.log")."
+        $line = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($line) {
+            $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($line.OwningProcess)" -ErrorAction SilentlyContinue
+            if ($owner -and ([string]$owner.ExecutablePath) -like "$Root\*") { return "" }
+            $problem = "Another program has the portal's port ${port}: $($owner.Name) (process $($line.OwningProcess)). Visitors see that program, not this version's portal. " +
+                "It is often an older portal started with start-portal.bat. Close it, stop it from starting with Windows, then run: Restart-Service $PortalService"
+        }
+        if ((Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+    } while ((Get-Date) -lt $deadline)
+    return $problem
+}
+
 # ------------------------------------------------------------------ database backup
 
 function Invoke-ReleaseTool([string]$VersionDir, [string[]]$Arguments) {
@@ -1413,6 +1435,9 @@ function Invoke-Activate {
         if ($info.Services -and (Test-Path (Join-Path $DataDir "deployment.json"))) {
             Start-ZirpServices
             if (-not (Test-Health $R)) { throw "Zirp $Version did not become healthy." }
+            # Parking runs without it, so this is a warning and no reason to go back.
+            $portalProblem = Get-PortalProblem $R 40
+            if ($portalProblem) { $Warnings.Add($portalProblem) }
         } elseif ($info.Services) {
             Write-Host "First installation: services are registered and start after the setup wizard (open Zirp)."
         }
@@ -1527,6 +1552,10 @@ function Show-Status {
     if ((Get-State).Role -and (Get-RoleInfo (Get-State).Role).Services) {
         try { $h = Invoke-WebRequest "http://127.0.0.1:$(Get-ApiPort)/health/live" -UseBasicParsing -TimeoutSec 5; Write-Host "Health       : $($h.StatusCode)" }
         catch { Write-Host "Health       : not answering" }
+        if ((Get-RoleInfo (Get-State).Role).Deployment -eq "SITE_SERVER") {
+            $portalProblem = Get-PortalProblem (Get-State).Role
+            Write-Host "Portal       : $(if ($portalProblem) { $portalProblem } else { 'this version' })"
+        }
     }
 }
 

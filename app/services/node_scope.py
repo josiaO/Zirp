@@ -21,11 +21,17 @@ NODE_HEARTBEAT_SECONDS = 10.0
 NODE_LIVENESS_SECONDS = 45.0
 
 
-def node_setting_key() -> str:
+def own_key(name: str) -> str:
+    """The site setting ``name`` of this computer alone. All computers of a site share one database."""
     import hashlib
 
     identity = str(settings.node_id).strip().lower()
-    return f"node:{hashlib.sha256(identity.encode()).hexdigest()[:32]}"
+    return f"{name}:{hashlib.sha256(identity.encode()).hexdigest()[:32]}"
+
+
+def node_setting_key() -> str:
+    return own_key("node")
+
 
 _ui_gate_id: int | None = None
 _ui_set = False

@@ -16,12 +16,13 @@ from typing import Any
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMessageBox, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 from app.desktop.api import api
 from app.desktop.common import run_task, show_status
 from app.desktop.fold_help import HelpToggle
+from app.desktop.states import StatePanel, confirm
 
 KEPT, UNSET = "Saved. Leave empty to keep it", "Not set"
 
@@ -209,9 +210,11 @@ class ControlCenter(QWidget):
         self.groups = QListWidget(); self.groups.setAccessibleName("Groups of settings"); self.groups.setFixedWidth(210); self.groups.setSpacing(4)
         self.groups.currentRowChanged.connect(lambda _row: self._filter(self.search.text()))
         middle.addWidget(self.groups)
+        # The other sections (extras) load by themselves and stay usable when this list cannot be read.
         self.area_scroll = QScrollArea(); self.area_scroll.setWidgetResizable(True); self.area_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.body = QWidget(); self.lines = QVBoxLayout(self.body); self.lines.setContentsMargins(0, 0, 8, 0); self.lines.setSpacing(4)
-        self.area_scroll.setWidget(self.body); middle.addWidget(self.area_scroll, 1)
+        self.area_scroll.setWidget(self.body)
+        self.panel = StatePanel(self.area_scroll, what="Settings", form=True); middle.addWidget(self.panel, 1)
         for _title, widget in self.extras.values():
             widget.hide(); middle.addWidget(widget, 1)
         box.addLayout(middle, 1)
@@ -233,9 +236,7 @@ class ControlCenter(QWidget):
 
     # ----------------------------------------------------------- loading --
     def load(self):
-        self.status.setText("Loading settings…")
-        run_task(self, lambda: api.get("/settings/control"), self.show_data, buttons=self.reload_button, busy_text="Loading…",
-                 on_error=lambda message, _e: self.status.setText(message))
+        self.panel.read(self, lambda: api.get("/settings/control"), self.show_data, self.load, buttons=self.reload_button)
 
     def show_data(self, data: dict | None):
         self.data = data or {}
@@ -330,7 +331,7 @@ class ControlCenter(QWidget):
         extra = chosen in self.extras and not words
         for key, (_title, widget) in self.extras.items():
             widget.setVisible(extra and key == chosen)
-        for part in (self.area_scroll, self.save_button, self.reload_button):
+        for part in (self.panel, self.save_button, self.reload_button):
             part.setVisible(not extra)             # those sections have their own buttons
         for group, section in getattr(self, "sections", {}).items():
             hits = 0
@@ -375,7 +376,7 @@ class ControlCenter(QWidget):
         def failed(message, error):
             if getattr(error, "status_code", 0) == 409 and not confirmed:
                 text = message.replace("Please confirm. ", "")
-                if QMessageBox.question(self, "Please confirm", f"{text}\n\nSave anyway?") == QMessageBox.StandardButton.Yes:
+                if confirm(self, "Please confirm", f"{text}\n\nSave anyway?"):
                     self.save(True, changes); return
                 message = "Not saved."
             self.status.setText(message)

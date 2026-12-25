@@ -211,6 +211,8 @@ def payment_status(*, mobile_provider: str, provider_health: dict, kiosk_count: 
     provider = str(mobile_provider or "simulated").lower()
     if provider == "simulated":
         mobile = {"state": "Simulated", "detail": "no real money; choose ClickPesa in Settings > Payments to go live"}
+    elif provider == "test":
+        mobile = {"state": "Simulated", "detail": "test money: nobody is charged and the exit still opens"}
     else:
         health = provider_health or {}
         if not health.get("configured"):

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
+from functools import lru_cache
 from typing import Any
 
 from sqlalchemy import select
@@ -51,6 +52,7 @@ def _aware(dt: datetime) -> datetime:
     return dt
 
 
+@lru_cache(maxsize=256)          # the same few times of day, thousands of times for a long list
 def _parse_hms(value: str) -> time:
     parts = [int(p) for p in str(value).split(":")[:3]]
     while len(parts) < 3:

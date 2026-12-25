@@ -141,16 +141,13 @@ TICKET_LANGUAGES = ("en", "sw", "both")
 # key: (English, Swahili)
 TICKET_TEXT = {
     "title": ("PARKING ENTRY TICKET", "TIKETI YA KUINGIA MAEGESHO"),
-    "keep": ("KEEP THIS TICKET", "HIFADHI TIKETI HII"),
     "entry": ("Entry", "Kuingia"),
     "gate": ("Gate", "Geti"),
     "rate": ("Rate", "Ada"),
     "ref": ("Ref", "Kumb"),
-    "how": ("HOW TO PAY", "JINSI YA KULIPA"),
-    "pay": ("Scan the QR with your phone, or pay at the kiosk before you exit.",
-            "Changanua QR kwa simu yako, au lipia kwenye kioski kabla ya kutoka."),
-    "valid": ("Valid at any exit. If the camera cannot read your plate, scan the QR at the exit.",
-              "Inatumika geti lolote la kutoka. Kamera isiposoma namba ya gari, changanua QR getini."),
+    # At most 32 characters each: one line on the narrowest roll.
+    "pay": ("Scan with your phone to pay.", "Changanua kwa simu kulipa."),
+    "valid": ("Scan it at the exit if asked.", "Changanua getini ukiombwa."),
     "plate_pending": ("Plate pending", "Namba haijasomwa"),
     "help": ("Help", "Msaada"),
 }
@@ -229,18 +226,12 @@ def render_entry_receipt(
     lines = [
         site_name or "Parking Site",
         " · ".join(ticket_phrases("title", language)),
-        " · ".join(ticket_phrases("keep", language)),
-        "",
         shown_plate,
-        "",
         f"{ticket_label('entry', language)}: {entry_time}",
         f"{ticket_label('gate', language)}: {entry_lane or '—'}",
         *([f"{ticket_label('rate', language)}: {rate}"] if rate else []),
-        "",
-        ticket_label("how", language),
-        *ticket_phrases("pay", language),
         f"{ticket_label('ref', language)}: {human_reference}",
-        "",
+        *ticket_phrases("pay", language),
         *ticket_phrases("valid", language),
     ]
     return ReceiptContent(

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from app.desktop.api import api
 from app.desktop.common import run_task, show_status
+from app.desktop.states import framed
 from app.desktop.fold_help import add_help, with_help
 from app.desktop.settings_help import HELP
 from app.services.recipient_check import checked_address
@@ -89,7 +90,7 @@ class Overview(QWidget):
         self.open_section, self.on_badge = open_section, on_badge
         self._loaded = False
         self.cards: dict[str, QFrame] = {}
-        box = QVBoxLayout(self)
+        box = framed(self, "Integrations", form=False)
         box.addWidget(words("What Zirp is connected to. Parking, cash and the gates work without any of it.", muted=True))
         self.grid = QGridLayout(); self.grid.setSpacing(12); box.addLayout(self.grid)
         self.status = words(); box.addWidget(self.status); box.addStretch(1)
@@ -101,8 +102,7 @@ class Overview(QWidget):
 
     def load(self):
         self._loaded = True
-        run_task(self, lambda: api.get("/settings/integrations"), self.show_cards,
-                 on_error=lambda message, _e: self.status.setText(message))
+        self.panel.read(self, lambda: api.get("/settings/integrations"), self.show_cards, self.load)
 
     def show_cards(self, data: dict | None):
         for card in self.cards.values():
@@ -237,7 +237,7 @@ class OwnerDigest(QWidget):
 
     def __init__(self):
         super().__init__()
-        box = QVBoxLayout(self)
+        box = framed(self, "Owner digest")
         box.addWidget(words("A short e-mail with the money, the cash, the cars and what needs attention. It has no plates and no photos. "
                             "It is about finished days: the daily one about the day before, the weekly one about the seven days before.", muted=True))
         self.problem = words(); self.problem.setAccessibleName("Owner digest: to do first"); self.problem.hide(); box.addWidget(self.problem)
@@ -263,7 +263,7 @@ class OwnerDigest(QWidget):
         self.facts = words(muted=True); box.addWidget(self.facts); box.addStretch(1)
 
     def load(self):
-        run_task(self, lambda: api.get("/settings/digest"), self.show_data, on_error=lambda message, _e: self.status.setText(message))
+        self.panel.read(self, lambda: api.get("/settings/digest"), self.show_data, self.load)
 
     def show_data(self, data: dict | None):
         data = data or {}
@@ -314,7 +314,7 @@ class InternetAccess(QWidget):
     def __init__(self, on_address: Callable[[str], None]):
         super().__init__()
         self.on_address = on_address
-        box = QVBoxLayout(self)
+        box = framed(self, "Internet access")
         box.addWidget(words("Lets drivers pay with their phone and lets ClickPesa report payments. Only the payment pages are published. "
                             "Without it, cash and the kiosks work as usual.", muted=True))
         form = QFormLayout()
@@ -335,7 +335,7 @@ class InternetAccess(QWidget):
         self.paths = words(muted=True); box.addWidget(self.paths); box.addStretch(1)
 
     def load(self):
-        run_task(self, lambda: api.get("/settings/public-access"), self.show_data, on_error=lambda message, _e: self.status.setText(message))
+        self.panel.read(self, lambda: api.get("/settings/public-access"), self.show_data, self.load)
 
     def show_data(self, data: dict | None):
         data = data or {}

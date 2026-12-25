@@ -131,7 +131,7 @@ function Payments({ data }: { data: PaymentSettings }) {
   function save(f: FormData) {
     const body: Body = {
       payments_mobile_provider: f.get("provider"), clickpesa_client_id: String(f.get("client") || "").trim(),
-      clickpesa_live_enabled: f.get("live") === "on", payments_live_provider_confirmed: f.get("ready") === "on",
+      clickpesa_live_enabled: f.get("live") === "on", clickpesa_bank_enabled: f.get("bank") === "on", payments_live_provider_confirmed: f.get("ready") === "on",
     };
     if (f.get("key")) body.clickpesa_api_key = String(f.get("key"));
     if (f.get("checksum")) body.clickpesa_checksum_key = String(f.get("checksum"));
@@ -142,7 +142,8 @@ function Payments({ data }: { data: PaymentSettings }) {
       <form key={JSON.stringify(data)} className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); save(new FormData(e.currentTarget)); }}>
         <label className={label}>Mobile money
           <select name="provider" className="input mt-1" defaultValue={data.payments_mobile_provider}>
-            <option value="simulated">Off: practice payments only (no real money)</option>
+            <option value="simulated">Off: no payment by phone or bank</option>
+            <option value="test">Test money: nobody is charged, the exit still opens</option>
             <option value="clickpesa">ClickPesa</option>
           </select>
         </label>
@@ -156,6 +157,7 @@ function Payments({ data }: { data: PaymentSettings }) {
         <div className="space-y-2 sm:col-span-2">
           <Check name="live" checked={data.clickpesa_live_enabled}>Collect real money with ClickPesa</Check>
           <Check name="ready" checked={data.payments_live_provider_confirmed}>I confirm this site is ready to take real payments</Check>
+          <Check name="bank" checked={Boolean(data.clickpesa_bank_enabled)}>Offer bank payment with a control number</Check>
         </div>
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           <button className="btn-ghost" disabled={busy}>Save mobile money</button>

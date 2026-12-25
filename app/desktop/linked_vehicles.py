@@ -10,13 +10,15 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QRadioButton, QSpinBox,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QRadioButton, QSpinBox,
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from app.desktop.api import api
 from app.desktop.common import run_task
 from app.desktop.presentation import configure_table
+from app.desktop.site_format import site_day, site_when
+from app.desktop.states import StatePanel, ask_and_save, hint
 
 STATE_TEXT = {
     "ACTIVE": "Inside",
@@ -155,7 +157,7 @@ class GroupsDialog(QDialog):
         note.setWordWrap(True); layout.addWidget(note)
         self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(["Group", "Belongs to", "Type", "Inside at once", "Cars", "Inside now", "Status", "Paid until"])
-        configure_table(self.table); layout.addWidget(self.table, 1)
+        configure_table(self.table); self.panel = StatePanel(self.table, what="Linked vehicles"); layout.addWidget(self.panel, 1)
         row = QHBoxLayout()
         manage = api.can("subscribers.manage")
         self.new_btn = QPushButton("New group…"); self.new_btn.clicked.connect(self.new); self.new_btn.setVisible(manage)
@@ -171,17 +173,19 @@ class GroupsDialog(QDialog):
         self.refresh()
 
     def refresh(self):
-        run_task(self, lambda: api.get("/vehicle-groups"), self._show, title="Linked vehicles")
+        self.panel.read(self, lambda: api.get("/vehicle-groups"), self._show, self.refresh)
 
     def _show(self, rows):
         self.rows = rows or []
+        self.panel.show_rows(self.rows, "No groups yet. A group links the cars of one owner or one company.",
+                             ("New group…", self.new) if api.can("subscribers.manage") else None)
         _fill(self.table, [[
             g.get("name"), g.get("display_name"), "Company fleet" if g.get("kind") == "FLEET" else "Private owner",
             (f"{g.get('effective_limit')} paid" if g.get("billing") == "SUBSCRIPTION" else (g.get("max_active_sessions") or "No limit")),
             ", ".join(m["plate"] for m in g.get("members") or []) or "—",
             ", ".join(f"{o['plate']} ({STATE_TEXT.get(o['state'], o['state'])})" for o in g.get("inside") or []) or "—",
             ("Full" if g.get("locked") else "Free") if g.get("enabled") else "Disabled",
-            ((g.get("subscription") or {}).get("paid_until") or "not paid")[:10] if g.get("billing") == "SUBSCRIPTION" else "—",
+            site_day((g.get("subscription") or {}).get("paid_until"), empty="not paid") if g.get("billing") == "SUBSCRIPTION" else "—",
         ] for g in self.rows])
 
     def _selected(self):
@@ -191,33 +195,27 @@ class GroupsDialog(QDialog):
     def subscription(self):
         g = self._selected()
         if not g:
-            QMessageBox.information(self, "Subscription", "Select a group first."); return
+            hint(self, "Subscription", "Select a group first."); return
         from app.desktop.subscriptions_ui import AccountSubscriptionDialog
 
         AccountSubscriptionDialog(self, g).exec()
         self.refresh()
 
     def new(self):
-        d = GroupEditDialog(self)
-        if d.exec():
-            payload = d.payload()
-            run_task(self, lambda: api.post("/vehicle-groups", payload), lambda _r: self.refresh(),
-                     buttons=self.new_btn, busy_text="Saving…", title="New group")
+        ask_and_save(self, GroupEditDialog(self), lambda payload: api.post("/vehicle-groups", payload), lambda _r: self.refresh(), buttons=self.new_btn)
 
     def edit(self):
         g = self._selected()
         if not g:
-            QMessageBox.information(self, "Edit", "Select a group first."); return
-        d = GroupEditDialog(self, g)
-        if d.exec():
-            payload = d.payload(); gid = g["id"]
-            run_task(self, lambda: api.patch(f"/vehicle-groups/{gid}", payload), lambda _r: self.refresh(),
-                     buttons=self.edit_btn, busy_text="Saving…", title="Edit group")
+            hint(self, "Edit", "Select a group first."); return
+        gid = g["id"]
+        ask_and_save(self, GroupEditDialog(self, g), lambda payload: api.patch(f"/vehicle-groups/{gid}", payload), lambda _r: self.refresh(),
+                     buttons=self.edit_btn)
 
     def members(self):
         g = self._selected()
         if not g:
-            QMessageBox.information(self, "Vehicles", "Select a group first."); return
+            hint(self, "Vehicles", "Select a group first."); return
 
         def loaded(vehicles):
             d = MembersDialog(self, g, vehicles or [])
@@ -252,10 +250,10 @@ class VisitorsDialog(QDialog):
         row.addWidget(self.add_btn); row.addWidget(self.revoke_btn); row.addStretch(); layout.addLayout(row)
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(["Plate", "Visitor", "Visiting", "Until", "Entries", "State", "Purpose"])
-        configure_table(self.table); layout.addWidget(self.table, 1)
+        configure_table(self.table); self.panel = StatePanel(self.table, what="Visitor passes"); layout.addWidget(self.panel, 1)
         self.rows: list[dict] = []
         self.host.addItem("—", None)
-        run_task(self, lambda: api.get("/vehicle-groups"), self._hosts, on_error=lambda _m, _e: None)
+        run_task(self, lambda: api.get("/vehicle-groups"), self._hosts, title="Companies and groups")
         self.refresh()
 
     def _hosts(self, groups):
@@ -263,19 +261,20 @@ class VisitorsDialog(QDialog):
             self.host.addItem(g.get("display_name") or g.get("name"), g.get("id"))
 
     def refresh(self):
-        run_task(self, lambda: api.get("/visitor-passes"), self._show, title="Visitor passes")
+        self.panel.read(self, lambda: api.get("/visitor-passes"), self._show, self.refresh)
 
     def _show(self, rows):
         self.rows = rows or []
+        self.panel.show_rows(self.rows, "No visitor passes yet. Fill in the plate above and press Create pass.")
         _fill(self.table, [[
             v["plate"], v.get("visitor_name") or "—", v.get("host_name") or v.get("belongs_to") or "—",
-            (v.get("valid_until") or "")[:16].replace("T", " "),
+            site_when(v.get("valid_until"), empty=""),
             f"{v.get('entries_used')}/{v.get('max_entries') or '∞'}", v.get("state"), v.get("purpose") or "",
         ] for v in self.rows])
 
     def create(self):
         if not self.plate.text().strip():
-            QMessageBox.information(self, "Visitor pass", "Enter the plate."); return
+            hint(self, "Visitor pass", "Enter the plate."); return
         payload = {
             "plate": self.plate.text().strip(), "visitor_name": self.name.text().strip(),
             "host_group_id": self.host.currentData(), "host_name": self.host_name.text().strip(),
@@ -291,7 +290,7 @@ class VisitorsDialog(QDialog):
     def revoke(self):
         r = self.table.currentRow()
         if not (0 <= r < len(self.rows)):
-            QMessageBox.information(self, "Revoke", "Select a pass first."); return
+            hint(self, "Revoke", "Select a pass first."); return
         pid = self.rows[r]["id"]
         run_task(self, lambda: api.post(f"/visitor-passes/{pid}/revoke", {"reason": "revoked at desk"}),
                  lambda _r: self.refresh(), buttons=self.revoke_btn, busy_text="Revoking…", title="Revoke")
@@ -319,7 +318,7 @@ class ManualExitDialog(QDialog):
         lines = [
             view.get("belongs_to") or (f"Owner: {view['owner_name']}" if view.get("owner_name") else "Not a linked vehicle"),
             f"Visit #{view.get('session_id')} · {view.get('parker_kind')} · {view.get('status')}",
-            f"Entered {(view.get('entry_time') or '')[:16].replace('T', ' ')} · {(view.get('stay') or {}).get('duration_label') or ''}",
+            f"Entered {site_when(view.get('entry_time'), empty='')} · {(view.get('stay') or {}).get('duration_label') or ''}",
         ]
         if occ:
             lines.append(f"Group place: {STATE_TEXT.get(occ.get('state'), occ.get('state'))}")
@@ -355,7 +354,7 @@ class ManualExitDialog(QDialog):
     def submit(self):
         reason = self.reason.text().strip()
         if len(reason) < 3:
-            QMessageBox.warning(self, "Confirm exit", "Enter a reason (at least 3 characters)."); return
+            hint(self, "Confirm exit", "Enter a reason (at least 3 characters)."); return
         payload = {"session_id": self.view["session_id"], "outcome": "LEFT" if self.left.isChecked() else "UNCERTAIN",
                    "reason": reason, "identified_by": self.view.get("identified_by") or "SESSION"}
 
@@ -373,7 +372,7 @@ def open_manual_exit(parent, query: str, on_done=None) -> None:
     def loaded(rows):
         rows = rows or []
         if not rows:
-            QMessageBox.information(parent, "Confirm exit", "No visit found."); return
+            hint(parent, "Confirm exit", "No visit found."); return
         view = rows[0]
         if len(rows) > 1:
             from PySide6.QtWidgets import QInputDialog
@@ -401,7 +400,7 @@ class PendingExitsDialog(QDialog):
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["Plate", "Belongs to", "State", "Since", "Visit", "Visit open"])
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        configure_table(self.table); layout.addWidget(self.table, 1)
+        configure_table(self.table); self.panel = StatePanel(self.table, what="Exits"); layout.addWidget(self.panel, 1)
         row = QHBoxLayout()
         self.confirm_btn = QPushButton("Confirm exit…"); self.confirm_btn.clicked.connect(self.confirm)
         self.reconcile_btn = QPushButton("Reconcile (supervisor)…"); self.reconcile_btn.clicked.connect(self.reconcile)
@@ -414,20 +413,22 @@ class PendingExitsDialog(QDialog):
 
     def refresh(self):
         include = "false" if self.only_waiting.isChecked() else "true"
-        run_task(self, lambda: api.get(f"/exits/pending?include_active={include}"), self._show, title="Exits")
+        self.panel.read(self, lambda: api.get(f"/exits/pending?include_active={include}"), self._show, self.refresh)
 
     def _show(self, rows):
         self.rows = rows or []
+        self.panel.show_rows(self.rows, "No linked vehicle is inside now.",
+                             clear=(lambda: self.only_waiting.setChecked(False)) if self.only_waiting.isChecked() else None)
         _fill(self.table, [[
             o["plate"], o.get("belongs_to") or o.get("group_name"), STATE_TEXT.get(o["state"], o["state"]),
-            (o.get("claimed_at") or "")[:16].replace("T", " "), f"#{o.get('session_id')}",
+            site_when(o.get("claimed_at"), empty=""), f"#{o.get('session_id')}",
             "Yes" if o.get("session_open") else "No",
         ] for o in self.rows])
 
     def _selected(self):
         r = self.table.currentRow()
         if not (0 <= r < len(self.rows)):
-            QMessageBox.information(self, "Exits", "Select a vehicle first."); return None
+            hint(self, "Exits", "Select a vehicle first."); return None
         return self.rows[r]
 
     def confirm(self):

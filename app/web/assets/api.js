@@ -100,6 +100,10 @@ function cameraHealth(status) {
   return [status, "c-wrn"];
 }
 
+function escapeHtml(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
 function detailMessage(detail, fallback) {
   if (typeof detail === "string") return detail;
   if (detail && typeof detail.message === "string") return detail.message;
@@ -137,11 +141,12 @@ async function loadSim() {
         const bits = [];
         if (row.is_usb) bits.push("USB");
         if (row.is_default) bits.push("default");
-        const label = bits.length ? `${row.name} (${bits.join(", ")})` : row.name;
-        options.push(`<option value="${row.name}">${label}</option>`);
+        if (row.offline) bits.push("switched off or not connected");
+        const label = row.label || row.name;
+        options.push(`<option value="${escapeHtml(row.name)}">${escapeHtml(bits.length ? `${label} (${bits.join(", ")})` : label)}</option>`);
       });
       if (chosen && !network && !(printers.printers || []).some((row) => row.name === chosen)) {
-        options.push(`<option value="${chosen}">${chosen}</option>`);
+        options.push(`<option value="${escapeHtml(chosen)}">${escapeHtml(chosen.startsWith("usb://") ? "USB printer" : chosen)} (not found now)</option>`);
       }
       select.innerHTML = options.join("");
       const site = await api("/settings/site");

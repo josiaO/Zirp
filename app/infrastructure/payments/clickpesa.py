@@ -37,6 +37,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import secrets
 import time
 from urllib.parse import urlparse
 from typing import Any
@@ -282,6 +283,46 @@ class ClickPesaPaymentProvider:
             "message": scrub_text(str(res.get("message") or ""), self.api_key),
             "raw": redact(res),
         }
+
+    # ------------------------------------------------ bank (BillPay) --
+    def offers_bank(self) -> bool:
+        return bool(settings.clickpesa_bank_enabled) and self.availability()[0]
+
+    def bank_reference(self, amount: Any, currency: str) -> str:
+        """Twelve digits: this is the number a driver types at the bank."""
+        return str(secrets.randbelow(9 * 10**11) + 10**11)
+
+    async def create_control_number(self, request: dict[str, Any]) -> dict[str, Any]:
+        """A number that takes one payment of exactly this amount. Moves no money by itself."""
+        ok, reason = self.availability()
+        if not ok:
+            return {"status": "BLOCKED", "error": reason}
+        amount = to_decimal(amount_string(request["amount"], request["currency"]))
+        body = self._signed({
+            "billReference": request["tx_ref"],
+            "billAmount": int(amount) if amount == amount.to_integral_value() else float(amount),
+            "billPaymentMode": "EXACT",
+            "billDescription": "Parking fee",
+        })
+        try:
+            code, res = await self.http.request(
+                "POST", f"{self.base_url}/billpay/create-order-control-number", headers=await self._authed(), json=body)
+        except ProviderError as exc:
+            return {"status": "FAILED", "error": str(exc)}
+        res = res if isinstance(res, dict) else {}
+        number = str(res.get("billPayNumber") or "").strip()
+        if code >= 400 or not number:
+            return {"status": "FAILED", "error": scrub_text(str(res.get("message") or f"HTTP {code}"), self.api_key)}
+        return {"status": "PENDING", "control_number": number}
+
+    async def close_control_number(self, number: str) -> bool:
+        """Stop a number that is no longer wanted. False: it may still take a payment, which is then credited late."""
+        try:
+            code, _ = await self.http.request("PATCH", f"{self.base_url}/billpay/{number}", headers=await self._authed(),
+                                              json=self._signed({"billStatus": "INACTIVE"}))
+        except ProviderError:
+            return False
+        return code < 400
 
     async def verify_callback(self, request: dict[str, Any]) -> dict[str, Any]:
         raw: bytes = request.get("raw_body") or b""

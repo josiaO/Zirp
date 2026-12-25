@@ -213,7 +213,7 @@ def test_zero_disables_the_timeouts(Session):
         _age(db, row, 10_000)
         assert lane_sweeper.sweep_once(db, cfg={"passage_timeout_seconds": 0, "stranded_entry_minutes": 0}) == {
             "entry_passage_assumed": 0, "exit_passage_assumed": 0, "entry_expired": 0, "gate_interrupted": 0,
-            "evidence_missing": 0}
+            "evidence_missing": 0, "ticket_wait_lost": 0}
 
 
 def test_one_car_read_twice_with_an_ocr_slip_opens_one_session(Session):

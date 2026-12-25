@@ -458,6 +458,9 @@ class EntryLaneController:
                     "session": snapshot(row),
                     "message": "A physical receipt printer must be configured before this lane can open.",
                 }
+            from app.services import ticket_watch
+
+            plan = await ticket_watch.prepare(db, printer) if need_receipt and not auto_take else None
             printed = await print_entry_receipt(db, row, printer=printer, policy=policy)
             db.refresh(row)
             if printed.get("assistance_required") and need_receipt:
@@ -481,11 +484,17 @@ class EntryLaneController:
                     "message": "Printer failed. Gate stays closed.",
                 }
             if need_receipt and not auto_take:
+                # Only a printer that proved it reports a taken ticket can open the gate by itself.
+                staff = plan is None and hasattr(printer, "line")
                 record_access_decision(
                     db, session=row, plate=row.plate, gate=gate, lane_direction="ENTRY",
-                    outcome="WAITING_RECEIPT", reason="receipt presented",
+                    outcome="WAITING_RECEIPT",
+                    reason="receipt presented; this printer does not report a taken ticket, staff must let the car in"
+                    if staff else "receipt presented",
                     parker_kind=parker_kind, barrier_opened=False,
                 )
+                if plan is not None:
+                    ticket_watch.start(plan, row, printer=printer, opener=self.opener, policy=policy, camera=camera)
                 return {
                     "ok": True,
                     "action": "ENTRY",
@@ -493,13 +502,14 @@ class EntryLaneController:
                     "created_session": True,
                     "duplicate": False,
                     "barrier_opened": False,
-                    "assistance_required": False,
+                    "assistance_required": staff,
                     "session": snapshot(row),
                     "print": printed,
                     "qr_payload": printed.get("qr_payload"),
                     "entitlement": entitlement.__dict__,
                     "source": source,
-                    "message": "Receipt printed. Take the receipt to open the barrier.",
+                    "message": "Ticket printed. This printer does not report when it is taken: let the car in from Sessions."
+                    if staff else "Ticket printed. The barrier opens when the driver takes it.",
                 }
             if need_receipt:
                 await mark_receipt_taken(db, row, printer=self._printer(), policy=policy)
