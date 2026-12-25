@@ -36,7 +36,7 @@ class Signal:
     def ticket_here(self, answer: bytes | None) -> bool | None:
         """None: no usable answer, which is never read as "taken"."""
         clean = usable(self.ask, answer)
-        return None if clean is None or len(clean) <= self.byte else clean[self.byte] & self.mask == self.here
+        return None if clean is None or self.disturbed(answer) or len(clean) <= self.byte else clean[self.byte] & self.mask == self.here
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -47,12 +47,12 @@ class Signal:
             found = cls(str(value["ask"]), int(value["byte"]), int(value["mask"]), int(value["here"]), bool(value.get("documented")))
         except (KeyError, TypeError, ValueError):
             return None
-        return found if found.ask in QUESTIONS and found.mask and not found.here & ~found.mask and not found.backwards else None
+        return found if found.ask in QUESTIONS and found.mask and not found.here & ~found.mask else None
 
-    @property
-    def backwards(self) -> bool:
-        """Cashino's bit the wrong way round: a ticket that was taken early and the next car's ticket look like this."""
-        return self.ask == PRINTER_STATUS and self.mask == NOT_TORN_AWAY and self.here == 0
+    def disturbed(self, answer: bytes | None) -> bool:
+        """The cover is open or the paper is out: a ticket that only moved then looks taken."""
+        clean = usable(self.ask, answer)
+        return self.ask == PRINTER_STATUS and clean is not None and bool(clean[0] & STOPPED)
 
 
 FULL_STATUS = "100414"
@@ -60,9 +60,11 @@ FULL_STATUS = "100414"
 TICKET_AT_OUTPUT = Signal(FULL_STATUS, 2, 0x20, 0x20, True)
 # Each question with the bits that may turn out to follow the ticket. Bits that makers use for paper, cover,
 # feed button and errors are left out: a cover opened during the wait must never look like a taken ticket.
-# Bit 0x80 of 100401 is Cashino's: "the paper hasn't been torn away".
-PRINTER_STATUS, NOT_TORN_AWAY = "100401", 0x80
-QUESTIONS: dict[str, int] = {FULL_STATUS: 0, PRINTER_STATUS: 0x24 | NOT_TORN_AWAY, "100405": 0x6C, "10040803": 0x6C}
+# Bit 0x80 of 100401 follows the ticket on Cashino printers. Their manuals say 1 is "not torn away yet"; a real one
+# answered the other way round (0x12 with a ticket, 0x92 without), so the test tickets decide which way it goes.
+# Bit 0x20 is set while the cover is open or the paper is out.
+PRINTER_STATUS, TORN_AWAY, STOPPED = "100401", 0x80, 0x20
+QUESTIONS: dict[str, int] = {FULL_STATUS: 0, PRINTER_STATUS: 0x04 | TORN_AWAY, "100405": 0x6C, "10040803": 0x6C}
 
 
 def usable(question: str, answer: bytes | None) -> bytes | None:
@@ -142,7 +144,9 @@ class TakenWatch:
 
     def feed(self, answer: bytes | None, now: float) -> bool:
         here = self.signal.ticket_here(answer)
-        if here is None:
+        if self.signal.disturbed(answer):
+            self.seen_at, self.gone = None, 0                   # somebody opened the printer: see the ticket again first
+        elif here is None:
             self.gone = 0
         elif here:
             self.gone = 0
@@ -164,4 +168,4 @@ def signals_that_changed(before: dict[str, bytes], after: dict[str, bytes]) -> l
             continue
         changed = (old[0] ^ new[0]) & mask
         found += [Signal(question, 0, bit, new[0] & bit) for bit in (1 << place for place in range(8)) if changed & bit]
-    return [signal for signal in found if not signal.backwards]
+    return [signal for signal in found if not signal.disturbed(before.get(signal.ask)) and not signal.disturbed(after.get(signal.ask))]

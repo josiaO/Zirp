@@ -125,27 +125,39 @@ def test_an_undocumented_signal_has_to_work_twice():
 
 
 class CashinoLine(FakeLine):
-    """Only answers 10 04 01, with 0x80 set until the paper is torn away."""
+    """Only answers 10 04 01. ``away``: its answer without a ticket; the other one is given with a ticket."""
+
+    away = b"\x92"
 
     def ask(self, question):
-        return (b"\x92" if self.present else b"\x12") if question == "100401" else b""
+        there = b"\x12" if self.away == b"\x92" else b"\x92"
+        return (there if self.present else self.away) if question == "100401" else b""
 
 
-def test_a_cashino_printer_reports_the_ticket_in_its_printer_status():
+@pytest.mark.parametrize("away, here", [(b"\x92", 0), (b"\x12", 0x80)])          # a real printer, and the maker's manual
+def test_a_cashino_printer_shows_by_itself_which_way_its_signal_goes(away, here):
     line = CashinoLine(full=False)
+    line.away = away
     assert _test_ticket(line)[0]["stage"] == "AGAIN"
     assert _test_ticket(line)[0]["stage"] == "PROVEN"
     with SessionLocal() as db:
         signal = ticket_watch.proven_signal(db, line)
-    assert signal == Signal("100401", 0, 0x80, 0x80)
-    assert signal.ticket_here(b"\x92") is True and signal.ticket_here(b"\x12") is False
+    assert signal == Signal("100401", 0, 0x80, here)
+    assert signal.ticket_here(away) is False
     assert signal.ticket_here(b"") is None and signal.ticket_here(b"\xff") is None
 
 
-def test_the_cashino_signal_is_never_learned_backwards():
-    """An older ticket hung there and both were pulled at once: 0x92, then 0x12. The next ticket must not look taken."""
-    assert signals_that_changed({"100401": b"\x92"}, {"100401": b"\x12"}) == []
-    assert Signal.from_dict({"ask": "100401", "byte": 0, "mask": 0x80, "here": 0}) is None
+def _cashino(answers):
+    follow = TakenWatch(Signal("100401", 0, 0x80, 0))
+    return [follow.feed(bytes([answer]), float(second)) for second, answer in enumerate(answers)]
+
+
+def test_an_opened_printer_never_looks_like_a_taken_ticket():
+    """Answers recorded from a real printer: cover opened and paper out (32), the ticket moved (b2), closed again (12), taken (92)."""
+    assert _cashino([0x92, 0x12, 0x12, 0x92, 0x92]) == [False, False, False, False, True]
+    assert _cashino([0x12, 0x32, 0xB2, 0xB2, 0xB2, 0x32, 0x12, 0x92, 0x92]) == [False] * 8 + [True]
+    assert not any(_cashino([0x12, 0x32, 0xB2, 0xB2, 0x92, 0x92, 0x92]))      # gone while it was open: staff decides
+    assert signals_that_changed({"100401": b"\x12"}, {"100401": b"\xb2"}) == []
 
 
 def test_a_printer_that_cannot_tell_loses_its_proof():
