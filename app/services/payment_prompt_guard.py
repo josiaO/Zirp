@@ -84,6 +84,17 @@ class PaymentPromptGuard:
                     for stale in [k for k, v in store.items() if not v or v[-1] <= now - self.hour]:
                         store.pop(stale, None)
 
+    def claim_receipt(self, session_id: int) -> None:
+        """Like claim, for a request that reaches no phone: a bank control number."""
+        now = self._clock()
+        with self._lock:
+            hits = self._sessions[int(session_id)]
+            self._prune(hits, now)
+            if len(hits) >= self.session_max_per_hour:
+                raise PaymentPromptCooldown(
+                    "Too many payment requests for this receipt. Try again later or pay at the kiosk.", hits[0] + self.hour - now)
+            hits.append(now)
+
     def reset(self) -> None:
         with self._lock:
             self._phones.clear()

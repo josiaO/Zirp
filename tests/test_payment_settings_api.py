@@ -68,7 +68,7 @@ def test_view_reports_mode_without_secrets():
     settings.clickpesa_api_key = "do-not-show"
     view = payment_settings_view()
     assert "do-not-show" not in repr(view)
-    assert view["mobile_providers"] == ["simulated", "clickpesa"]
+    assert view["mobile_providers"] == ["simulated", "test", "clickpesa"]
 
 
 def test_endpoint_requires_settings_manage():

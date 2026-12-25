@@ -292,9 +292,9 @@ class Settings(BaseSettings):
     bootstrap_password: str = ""
     mobile_money_webhook_secret: str = ""
     # --- External payment providers (Phase 2 §8) -------------------------
-    # Which provider backs the public "pay by phone" flow. simulated keeps the
-    # legacy instant path; clickpesa creates PENDING intents that
-    # only become SUCCEEDED after server-side verification.
+    # Which provider backs the public payment page. simulated: no online payment;
+    # test: test money, nothing leaves this server and nobody is charged;
+    # clickpesa: PENDING intents that only succeed after server-side verification.
     payments_mobile_provider: str = "simulated"
     # Browser-triggered fake payments are for explicit development only. A real
     # deployment must never let a public receipt URL mint SUCCEEDED ledger rows.
@@ -306,6 +306,8 @@ class Settings(BaseSettings):
     payments_reconcile_seconds: float = 60.0
     payments_intent_expiry_minutes: int = 30
     payments_http_timeout_seconds: float = 8.0
+    # Bank payment: ClickPesa issues a control number (BillPay) that the driver pays at a bank.
+    clickpesa_bank_enabled: bool = False
     clickpesa_client_id: str = ""
     clickpesa_api_key: str = ""
     clickpesa_checksum_key: str = ""

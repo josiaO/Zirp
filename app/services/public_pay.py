@@ -27,11 +27,11 @@ def public_session_payload(db: Session, row: ParkingSession, *, audience: str = 
     body = session_presentation(db, row, audience=audience)
     remaining = float(body["amount_remaining"])
     payable = remaining > 0.0001
-    from app.services.mobile_payments import active_mobile_provider_id, external_provider_ids
+    from app.services.mobile_payments import BANK, active_mobile_provider_id, bank_payment_offered, external_provider_ids
 
     mobile_provider = active_mobile_provider_id()
     if mobile_provider in external_provider_ids():
-        pay_methods = ["MOBILE_MONEY", "KIOSK_CASH"]
+        pay_methods = ["MOBILE_MONEY", *([BANK] if bank_payment_offered() else []), "KIOSK_CASH"]
         pay_endpoint = "/api/public/payment-intents"
     else:
         from app.config import settings

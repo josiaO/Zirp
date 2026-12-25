@@ -26,7 +26,7 @@ from app.models import User
 from app.security import require
 from app.services.step_up import require_confirmed
 
-MOBILE_PROVIDERS = ("simulated", "clickpesa")
+MOBILE_PROVIDERS = ("simulated", "test", "clickpesa")
 DEFAULT_CLICKPESA_URL = "https://api.clickpesa.com/third-parties"
 
 
@@ -37,6 +37,7 @@ class PaymentSettingsUpdate(BaseModel):
     clickpesa_checksum_key: str | None = Field(default=None, max_length=400)
     clickpesa_base_url: str | None = Field(default=None, max_length=300)
     clickpesa_live_enabled: bool | None = None
+    clickpesa_bank_enabled: bool | None = None
     payments_live_provider_confirmed: bool | None = None
     # {"provider": ..., "webhook_url": ...} as named in the 409 answer: see turns_on_real_money
     confirm_live: dict[str, str] | None = None
@@ -88,6 +89,7 @@ def payment_settings_view(db: Session | None = None) -> dict[str, Any]:
         "clickpesa_checksum_key_fingerprint": fingerprint((settings.clickpesa_checksum_key or "").strip()),
         "clickpesa_base_url": str(settings.clickpesa_base_url or ""),
         "clickpesa_live_enabled": bool(settings.clickpesa_live_enabled),
+        "clickpesa_bank_enabled": bool(settings.clickpesa_bank_enabled),
         "payments_live_provider_confirmed": bool(settings.payments_live_provider_confirmed),
         "mode": health.get("mode"),
         "badge": money_badge(str(health.get("mode") or "")),
@@ -199,7 +201,7 @@ def _environment_overrides() -> list[str]:
     from app.env_tool import env_key
 
     keys = ("payments_mobile_provider", "clickpesa_client_id", "clickpesa_api_key", "clickpesa_checksum_key",
-            "clickpesa_base_url", "clickpesa_live_enabled", "payments_live_provider_confirmed")
+            "clickpesa_base_url", "clickpesa_live_enabled", "clickpesa_bank_enabled", "payments_live_provider_confirmed")
     return [key for key in keys if env_key(key) in os.environ]
 
 
@@ -267,7 +269,7 @@ def save_payment_settings(data: dict[str, Any], *, env_path=None, db: Session | 
         value = data.get(key)
         if value is not None and str(value).strip():
             updates[key] = _clean(key, value)
-    for key in ("clickpesa_live_enabled", "payments_live_provider_confirmed"):
+    for key in ("clickpesa_live_enabled", "clickpesa_bank_enabled", "payments_live_provider_confirmed"):
         if data.get(key) is not None:
             updates[key] = bool(data[key])
     if not updates:
@@ -329,12 +331,15 @@ def register() -> APIRouter:
         if going_live:
             write_audit(db, user, "settings.payments.live_on", "site", "payments",
                         f"Real money confirmed: provider=clickpesa, webhook={named['webhook_url'] or 'none'}")
+        testing = settings.payments_mobile_provider == "test" != before["payments_mobile_provider"]
+        if testing:
+            write_audit(db, user, "settings.payments.test_on", "site", "payments", "Test money chosen: the exit opens without real money")
         db.commit()
         different = [key for key, value in before.items() if getattr(settings, key) != value]
         if different:
             from app.services.owner_alerts import tell
 
-            tell(db, user, "REAL MONEY switched on" if going_live else "mobile-money settings changed", different)
+            tell(db, user, "REAL MONEY switched on" if going_live else "TEST MONEY switched on, the exit opens without real money" if testing else "mobile-money settings changed", different)
         return saved
 
     @router.post("/settings/payments/test")

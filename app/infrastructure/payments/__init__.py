@@ -6,6 +6,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from app.infrastructure.payments.clickpesa import ClickPesaPaymentProvider
 from app.infrastructure.payments.mobile_money import MobileMoneyPaymentProvider
+from app.infrastructure.payments.test_money import TestMoneyProvider
 
 from app.infrastructure.payments.ledger import (  # noqa: F401
     apply_session_payment_state,
@@ -66,11 +67,13 @@ PROVIDERS: dict[str, PaymentProvider] = {
     "kiosk_manual": ManualKioskPaymentProvider(),
     "mobile_money": MobileMoneyPaymentProvider(),
     "clickpesa": ClickPesaPaymentProvider(),
+    "test": TestMoneyProvider(),
 }
 
-# Providers whose money movement happens outside this process. Their intents
-# stay PENDING until server-side verification (webhook hint or reconciliation).
-EXTERNAL_PROVIDERS: tuple[str, ...] = ("clickpesa",)
+# Providers a driver pays online with. Their intents stay PENDING until
+# server-side verification (webhook hint or reconciliation). "test" walks the
+# same path without money and without leaving this server.
+EXTERNAL_PROVIDERS: tuple[str, ...] = ("clickpesa", "test")
 
 
 def payment_provider_for(provider_id: str) -> PaymentProvider:

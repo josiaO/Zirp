@@ -244,7 +244,8 @@ class ExitQrScanRequest(BaseModel):
 class PublicPaymentIntentRequest(BaseModel):
     """Public 'pay by phone' request. Amount is a string so money never passes through float."""
     token: str
-    phone: str
+    phone: str = ""
+    method: str | None = None       # MOBILE_MONEY (default) or BANK
     provider: str | None = None
     network: str | None = None
     amount: str | None = None

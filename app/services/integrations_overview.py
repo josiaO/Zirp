@@ -13,8 +13,11 @@ READY, ATTENTION, OFF = "ready", "attention", "off"
 
 def money_badge(mode: str) -> dict[str, str]:
     """Whether a driver's real money can move now. *mode* is the ClickPesa mode."""
-    if str(settings.payments_mobile_provider or "simulated").lower() != "clickpesa":
-        return {"id": "test", "label": "TEST: practice payments, no real money"}
+    provider = str(settings.payments_mobile_provider or "simulated").lower()
+    if provider == "test":
+        return {"id": "test", "label": "TEST MONEY: nobody is charged, the exit still opens"}
+    if provider != "clickpesa":
+        return {"id": "off", "label": "OFF: phones can't pay"}
     if mode == "LIVE":
         return {"id": "live", "label": "LIVE: real money"}
     if mode == "MOCK":
@@ -28,9 +31,12 @@ def _money(db: Session) -> dict[str, Any]:
     view = payment_settings_view(db)
     badge = view["badge"]
     text = {"live": "Drivers pay with ClickPesa.",
-            "test": "Phones can be tried out. Nobody is charged."}.get(badge["id"]) or view["reason"] or "ClickPesa is chosen but not finished."
+            "test": "Phones can be tried out. Nobody is charged, and the exit still opens."}.get(badge["id"])
+    if not text and view["payments_mobile_provider"] != "clickpesa":
+        return {"id": "payments", "title": "Mobile money", "badge": badge, "state": OFF, "text": "Drivers pay cash or at a kiosk."}
+    text = text or view["reason"] or "ClickPesa is chosen but not finished."
     return {"id": "payments", "title": "Mobile money", "badge": badge,
-            "state": {"live": READY, "test": OFF}.get(badge["id"], ATTENTION), "text": text}
+            "state": {"live": READY, "test": ATTENTION}.get(badge["id"], ATTENTION), "text": text}
 
 
 def cards(db: Session) -> list[dict[str, Any]]:
